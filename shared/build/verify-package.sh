@@ -89,5 +89,31 @@ php "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tests/lang-lint.php" --pac
 
 echo "Verified de-DE/en-GB/fr-FR counterparts for $LANGUAGE_COUNT language files"
 
+# Every copy of the shared installer in the archive must be complete: script.php loads it before
+# Joomla copies any file, so a missing file stops the installation. The two retired entry points
+# are deliberately not shipped (see prepare-installer.php).
+SHARED_INSTALLER="$(cd "$(dirname "${BASH_SOURCE[0]}")/../installer" && pwd)"
+INSTALLER_COPIES=0
+while IFS= read -r -d '' copy; do
+    while IFS= read -r -d '' file; do
+        relative="${file#"$SHARED_INSTALLER/"}"
+        case "$relative" in
+            approve.php|export-backup.php) continue ;;
+        esac
+        if [ ! -f "$copy/$relative" ]; then
+            echo -e "${RED}Error: shared installer file missing: ${copy#"$LANGUAGE_WORK/"}/$relative${NC}"
+            exit 1
+        fi
+    done < <(find "$SHARED_INSTALLER" -type f -print0)
+    INSTALLER_COPIES=$((INSTALLER_COPIES + 1))
+done < <(find "$LANGUAGE_WORK" -type d -name advansinstaller -print0)
+
+if [ "$INSTALLER_COPIES" -eq 0 ] && [ -f "$LANGUAGE_WORK/script.php" ] && grep -q 'advansinstaller/load.php' "$LANGUAGE_WORK/script.php"; then
+    echo -e "${RED}Error: script.php loads the shared installer, but the package does not contain it${NC}"
+    exit 1
+fi
+
+echo "Verified $INSTALLER_COPIES complete shared installer copies"
+
 echo ""
 echo -e "${GREEN}Package verification complete${NC}"

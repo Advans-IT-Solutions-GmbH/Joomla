@@ -43,7 +43,7 @@ final class ScheduledTasks
     /** @return array<string, array<string, mixed>> Routine ID => definition, for the tasks the extension checks. */
     public static function routines(string $id): array
     {
-        $all = require __DIR__ . '/tasks.php';
+        $all = SystemCheck::tasks();
         $routines = [];
 
         foreach (SystemCheck::definition($id)['tasks'] ?? [] as $routine) {

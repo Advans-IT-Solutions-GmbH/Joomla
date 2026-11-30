@@ -17,20 +17,72 @@ use Joomla\Database\DatabaseInterface;
 
 final class SystemCheck
 {
+    /** @var array<string, array> Extension checks of every runtime copy loaded in this request. */
+    private static array $catalog = [];
+
+    /** @var array<string, array<string, mixed>> Scheduled task definitions of every runtime copy. */
+    private static array $tasks = [];
+
+    /** @var list<string> Runtime copies in load order; their language files are read from there. */
+    private static array $copies = [];
+
+    /**
+     * Read the data files of one runtime copy while it exists.
+     *
+     * Joomla extracts each update into its own temporary folder and deletes that folder when the
+     * update ends, while the classes loaded from it stay in the PHP request. When several Advans
+     * extensions are updated with one click, the next extension reuses those classes, so data
+     * files must not be read later through the class's own directory: that copy may be gone.
+     * Every copy registers its data on loading; the copy loaded last wins for the entries it
+     * ships, because it belongs to the extension being installed now.
+     */
+    public static function register(string $directory): void
+    {
+        $catalog = is_file($directory . '/catalog.php') ? require $directory . '/catalog.php' : [];
+        $tasks = is_file($directory . '/tasks.php') ? require $directory . '/tasks.php' : [];
+        self::$catalog = array_replace(self::$catalog, is_array($catalog) ? $catalog : []);
+        self::$tasks = array_replace(self::$tasks, is_array($tasks) ? $tasks : []);
+        self::$copies = array_values(array_diff(self::$copies, [$directory]));
+        self::$copies[] = $directory;
+    }
+
     public static function definition(string $id): array
     {
-        $catalog = require __DIR__ . '/catalog.php';
+        if (!isset(self::$catalog[$id])) {
+            self::register(__DIR__);
+        }
 
-        if (!isset($catalog[$id])) {
+        if (!isset(self::$catalog[$id])) {
             throw new \InvalidArgumentException('Unknown extension check: ' . $id);
         }
 
-        return $catalog[$id];
+        return self::$catalog[$id];
+    }
+
+    /** @return array<string, array<string, mixed>> Routine ID => definition of every known scheduled task. */
+    public static function tasks(): array
+    {
+        if (self::$tasks === []) {
+            self::register(__DIR__);
+        }
+
+        return self::$tasks;
     }
 
     public static function loadLanguage(): void
     {
-        Factory::getApplication()->getLanguage()->load('advans_installer', __DIR__);
+        $directory = __DIR__;
+
+        // The newest runtime copy that still exists: an earlier one may have been removed with
+        // its temporary update folder.
+        foreach (array_reverse(self::$copies) as $copy) {
+            if (is_dir($copy . '/language')) {
+                $directory = $copy;
+                break;
+            }
+        }
+
+        Factory::getApplication()->getLanguage()->load('advans_installer', $directory);
     }
 
     public static function root(array $definition): string

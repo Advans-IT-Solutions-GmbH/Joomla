@@ -363,6 +363,38 @@ namespace {
             $file = (new \ReflectionClass('Advans\\Installer\\V2\\' . $runtimeClass))->getFileName();
             $assert(realpath((string) $file) === realpath($legacyV2 . '/' . $runtimeClass . '.php'), 'The V3 loader replaced the installed V2 ' . $runtimeClass . '.');
         }
+        // Bulk update in one request: the first extension's update folder, from which the shared
+        // classes were loaded, is deleted before the next extension runs. The next one must read
+        // the catalog, the task list and the translations from its own copy.
+        $copyRuntime = static function (string $from, string $to) use (&$copyRuntime): void {
+            mkdir($to, 0700, true);
+            foreach (new \DirectoryIterator($from) as $entry) {
+                if (!$entry->isDot()) {
+                    $entry->isDir() ? $copyRuntime($entry->getPathname(), $to . '/' . $entry->getFilename())
+                        : copy($entry->getPathname(), $to . '/' . $entry->getFilename());
+                }
+            }
+        };
+        $firstUpdate = $work . '/tmp/install_first/advansinstaller';
+        $nextUpdate = $work . '/tmp/install_next/advansinstaller';
+        $copyRuntime($support, $firstUpdate);
+        $copyRuntime($support, $nextUpdate);
+        $bulkCode = 'define("_JEXEC", 1); eval("namespace Joomla\\\\CMS\\\\Installer; class InstallerScript {}"); '
+            . 'require ' . var_export($firstUpdate . '/load.php', true) . '; '
+            . '$remove = static function (string $d) use (&$remove): void { foreach (new DirectoryIterator($d) as $e) { if (!$e->isDot()) { $e->isDir() ? $remove($e->getPathname()) : unlink($e->getPathname()); } } rmdir($d); }; '
+            . '$remove(' . var_export(dirname($firstUpdate), true) . '); '
+            . 'require ' . var_export($nextUpdate . '/load.php', true) . '; '
+            . '$check = \\Advans\\Installer\\V3\\SystemCheck::definition("plg_j2commerce_productcompare"); '
+            . '$tasks = \\Advans\\Installer\\V3\\ScheduledTasks::routines("plg_task_dmarcreports"); '
+            . 'echo ($check["element"] ?? "") === "productcompare" && $tasks !== [] ? "BULK-OK" : "BULK-WRONG";';
+        $bulk = proc_open([PHP_BINARY, '-r', $bulkCode], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $bulkPipes);
+        $bulkOutput = stream_get_contents($bulkPipes[1]) . stream_get_contents($bulkPipes[2]);
+        fclose($bulkPipes[1]);
+        fclose($bulkPipes[2]);
+        $assert(proc_close($bulk) === 0 && trim($bulkOutput) === 'BULK-OK',
+            'A bulk update must not read installer data from an earlier, deleted update folder: ' . trim($bulkOutput));
+        echo "PASS bulk update: the next extension reads installer data from its own copy after the first update folder is deleted\n";
+
         $source = $work . '/source';
         $destination = JPATH_PLUGINS . '/ajax/joomlaajaxforms';
         $state = JPATH_ADMINISTRATOR . '/advans-installer-state/plg_ajax_joomlaajaxforms';
