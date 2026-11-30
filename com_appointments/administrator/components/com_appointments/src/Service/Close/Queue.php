@@ -487,8 +487,8 @@ final class Queue
                     return 'next';
                 }
                 if (isset($match['lead_id'])) {
-                    // Existing leads and contacts are never changed, except that mapped lead fields still empty
-                    // on the lead are filled; values already there are kept and the lead keeps its name. Like
+                    // Existing leads and contacts change only in their mapped fields: new form answers replace,
+                    // origin and campaign values fill empty fields only, and the lead keeps its name. Like
                     // the final send below, this update runs while the booking row is locked, so erasure cannot race it.
                     $fill = $client->fill($match['lead_id'], $opened, $this->translator());
                     $this->skipped($client, $id);
@@ -497,7 +497,7 @@ final class Queue
                     }
                 }
                 if (isset($match['contact_id'], $match['lead_id'])) {
-                    // The same for the mapped contact fields of the existing contact: only empty ones are filled.
+                    // The same for the mapped contact fields of the existing contact: new answers replace earlier ones.
                     $fill = $client->fillContact($match['contact_id'], $opened);
                     $this->skipped($client, $id);
                     if ($fill !== null) {

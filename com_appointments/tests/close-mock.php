@@ -1300,7 +1300,8 @@ namespace {
         && $fullClose->count('PUT', '/api/v1/activity/note/' . $state(80)['activity_id'] . '/') === 1,
         'a change of the booking updates the note, the task stays the one of the first transfer');
 
-    // An existing person (e-mail): only empty lead fields are filled; name and set values stay, a task is still created.
+    // An existing person (e-mail): a new form answer replaces the value in Close, origin fields are only filled
+    // while empty, the name stays, and a task is still created.
     $fullClose->objects['lead_fullknown'] = ['name' => 'Known Muster AG', 'custom.cf_size' => '11-50', 'custom.cf_herkunft' => ''];
     $fullClose->contacts['cont_fullknown'] = ['id' => 'cont_fullknown', 'lead_id' => 'lead_fullknown', 'name' => 'Known Person',
         'emails' => [['email' => 'known@muster-known.test']], 'title' => 'Old title'];
@@ -1313,18 +1314,27 @@ namespace {
     $check($state(81)['state'] === 'done' && $state(81)['match_rule'] === 'email' && $state(81)['lead_id'] === 'lead_fullknown'
         && $fullClose->count('POST', '/api/v1/lead/') === 1 && count($put81) === 1
         && $put81[0][2] === ['custom.cf_herkunft' => 'Bing', 'custom.cf_referrer' => 'search.example.test', 'custom.cf_landing' => '/b',
-            'custom.cf_topics' => ['Lizenz'], 'custom.cf_message' => 'Text'],
-        'an existing lead gets only its empty fields, never the company answer as its name');
-    $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '11-50'
+            'custom.cf_size' => '1-10', 'custom.cf_topics' => ['Lizenz'], 'custom.cf_message' => 'Text'],
+        'an existing lead gets its empty origin fields and the new answers, never the company answer as its name');
+    $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '1-10'
         && ($fullClose->objects[$state(81)['task_id']]['lead_id'] ?? '') === 'lead_fullknown',
-        'existing values and the lead name are never overwritten, and the booking still gets its review task');
+        'a new answer replaces the earlier value, the lead name stays, and the booking still gets its review task');
     $check(($fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] ?? '') === 'Owner' && $fullClose->contacts['cont_fullknown']['title'] === 'Old title',
         'an empty contact field of an existing contact is filled, its title stays');
-    $fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] = 'Kept';
-    $enrol($fullBooking(90, 'known@muster-known.test', ['72' => 'Changed']));
+    $enrol($fullBooking(90, 'known@muster-known.test', ['72' => 'Managing director'], $origin([], ['utm_source' => 'linkedin'])));
     $queue->run();
-    $check($state(90)['state'] === 'done' && $fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] === 'Kept'
-        && $fullClose->count('PUT', '/api/v1/contact/cont_fullknown/') === 1, 'a filled contact field is never overwritten');
+    $check($state(90)['state'] === 'done' && $fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] === 'Managing director'
+        && $fullClose->contacts['cont_fullknown']['title'] === 'Old title' && $fullClose->count('PUT', '/api/v1/contact/cont_fullknown/') === 2,
+        'a new answer replaces the contact field, the contact title stays');
+    $check($fullClose->objects['lead_fullknown']['custom.cf_herkunft'] === 'Bing' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '1-10'
+        && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Text',
+        'a later origin never replaces the first one, and answers left empty never clear a value');
+    $fieldPuts = static fn (): int => $fullClose->count('PUT', '/api/v1/lead/lead_fullknown/') + $fullClose->count('PUT', '/api/v1/contact/cont_fullknown/');
+    $putsBefore = $fieldPuts();
+    $enrol($fullBooking(95, 'known@muster-known.test', ['72' => 'Managing director', '73' => 'up to 10', '74' => ['Licence'], '75' => 'Text']));
+    $queue->run();
+    $check($state(95)['state'] === 'done' && $fieldPuts() === $putsBefore,
+'answers equal to the values in Close write nothing');
 
     // A new person of a known company domain: a new contact on that lead, no new lead, nothing merged.
     $leadsBefore = $fullClose->count('POST', '/api/v1/lead/');
@@ -1336,11 +1346,12 @@ namespace {
         && ($contact82['lead_id'] ?? '') === 'lead_fullknown' && ($contact82['title'] ?? '') === 'Head of IT'
         && ($contact82['emails'][0]['email'] ?? '') === 'new.person@Muster-Known.test' && ($contact82['custom.cf_functiontext'] ?? '') === 'Head of IT',
         'a new person whose company domain is known becomes a new contact of that lead');
-    $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_topics'] === ['Lizenz']
+    $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_topics'] === ['QR-Rechnung']
+        && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Text'
         && str_contains($fullNote(82), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_DOMAIN')
         && str_contains($fullNote(82), 'COM_APPOINTMENTS_CLOSE_NOTE_NEW_CONTACT: COM_APPOINTMENTS_CLOSE_NOTE_YES')
         && ($fullClose->objects[$state(82)['task_id']]['contact_id'] ?? '') === $state(82)['contact_id'],
-        'the lead of the domain keeps its name and values; note and task name the new contact');
+        'the lead of the domain keeps its name, takes the new answers, keeps unanswered ones; note and task name the new contact');
 
     // Free mail domains never identify a company: built-in and the profile's own list.
     $fullClose->contacts['cont_gmailx'] = ['id' => 'cont_gmailx', 'lead_id' => 'lead_gmailx', 'name' => 'Someone', 'emails' => [['email' => 'someone@gmail.com']]];

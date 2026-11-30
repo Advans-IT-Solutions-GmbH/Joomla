@@ -63,9 +63,10 @@ option, using only API features that every Close plan offers:
   answer of the Lead name field (typically the company), else like the person. Optionally the
   Contact title comes from a field such as the job title, and Lead custom fields from fixed values or
   from answers. Fixed values and "Lead fields from answers" are set on **new** Leads only. The newer
-  mappings (form answers in Lead and Contact fields, origin, campaign parameters and funnel, below)
-  are set on new Leads and Contacts and fill only **empty** fields of an existing Lead or Contact,
-  never overwriting a value. An existing Lead keeps its name. Each update sends only those fields in
+  mappings (below) are set on new Leads and Contacts. On an existing Lead or Contact, a new non-empty
+  form answer replaces the mapped field, an empty one never clears it. Origin and campaign fields keep
+  the first known value and are filled only while **empty**, the funnel value is added. An existing Lead
+  keeps its name. Each update sends only those fields in
   dot notation (`custom.cf_…`), never a whole `custom` object. No Opportunity is created.
 - **Review task (optional, "Review task for every booking"):** the first transfer of every booking
   creates one Close task on its Lead and Contact (`POST /api/v1/task/`), text "Check new booking:
@@ -140,8 +141,9 @@ Close custom field, so every answer becomes filterable in Close:
   given. A multi-value field receives every selected answer. A value that is no choice of a choices
   field is **left out** of the field and logged (`com_appointments`, profile key, booking ID and
   field ID, never the value); the booking is transferred and its Note keeps the answer.
-- New Leads and Contacts receive the values. On an existing Lead or Contact only **empty** fields are
-  filled; values already there are never overwritten. Fields of different event types may share one
+- New Leads and Contacts receive the values. On an existing Lead or Contact a **new, non-empty answer
+  replaces** the value in Close (the person's latest statement); an empty answer never clears a value,
+  and an unchanged answer writes nothing. Fields of different event types may share one
   Close field (the first answered question wins). A form field cannot also be in "Lead fields from
   answers", and an answer field cannot be an origin, campaign, funnel or fixed field.
 - Every mapped field is read before any personal data is sent; an unknown field blocks the transfer

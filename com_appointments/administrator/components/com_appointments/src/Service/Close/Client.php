@@ -451,8 +451,8 @@ final class Client
     }
 
     /**
-     * The lead fields that are set on new leads and filled where empty on existing ones: the campaign
-     * parameters mapped in the profile and the optional funnel field.
+     * The mapped fields of new leads and contacts that are also written to existing ones (fill(),
+     * fillContact(), funnel()): campaign parameters, origin values, the funnel and the form answers.
      *
      * @return array<string, string> campaign parameter or 'funnel' => cf_ ID or exact field name
      */
@@ -603,9 +603,9 @@ final class Client
     }
 
     /**
-     * The update that fills the mapped contact fields of the booking person's existing contact which
-     * are still empty, or null when there is nothing to fill. Like fill() for leads: values already in
-     * Close are never overwritten, nothing else of the contact changes.
+     * The update of the mapped contact fields of the booking person's existing contact, or null when
+     * nothing changes. Like the answers in fill(): a new non-empty answer replaces the value in Close,
+     * an empty answer never clears it, nothing else of the contact changes.
      */
     public function fillContact(string $contact, array $booking): ?array
     {
@@ -621,8 +621,8 @@ final class Client
         $payload = [];
         foreach ($values as $key => $value) {
             $id = $this->fillIds[$key];
-            $present = $current['custom.' . $id] ?? null;
-            if (($present === null || $present === '' || $present === []) && ($value = $this->leadValue($id, $value)) !== null) {
+            $update = self::changed($current['custom.' . $id] ?? null, true);
+            if (($value = $this->leadValue($id, $value)) !== null && $update($value)) {
                 $payload['custom.' . $id] = $value;
             }
         }
@@ -646,6 +646,32 @@ final class Client
         return $this->profile->originValues[$channel] ?? ($text !== null ? $text(self::ORIGIN_TEXTS[$channel]) : $channel);
     }
 
+    /**
+     * Whether a value is written over the one present in Close: into an empty field always, over a
+     * present value only for a form answer ($replace) and only when it differs. An empty answer never
+     * reaches this point, so it never clears a value.
+     *
+     * @return \Closure(string|array): bool
+     */
+    private static function changed(mixed $present, bool $replace): \Closure
+    {
+        $empty = $present === null || $present === '' || $present === [];
+        return static function (string|array $value) use ($present, $empty, $replace): bool {
+            if ($empty) {
+                return true;
+            }
+            if (!$replace) {
+                return false;
+            }
+            $normalise = static function (mixed $value): array {
+                $values = array_map('strval', is_array($value) ? $value : [$value]);
+                sort($values);
+                return $values;
+            };
+            return $normalise($present) !== $normalise($value);
+        };
+    }
+
     /** A lead read in full; Close leaves empty custom fields out, so only a full read shows them empty. */
     private function readLead(string $lead): array
     {
@@ -658,10 +684,10 @@ final class Client
     }
 
     /**
-     * The update that fills the mapped campaign fields of an existing lead which are still empty, or
-     * null when there is nothing to fill. Only these fields are sent, each in dot notation
-     * (`custom.cf_…`), never a whole `custom` object. Values already in Close are never overwritten, so
-     * the first known origin of a lead stays. Close offers no conditional update: a value another
+     * The update of the mapped fields of an existing lead, or null when nothing changes. Origin and
+     * campaign fields are filled only while empty, so the first known origin of a lead stays. A form
+     * answer replaces a different value, an empty answer never clears one. Only these fields are sent,
+     * each in dot notation (`custom.cf_…`), never a whole `custom` object. Close offers no conditional update: a value another
      * writer puts into the same field between this read and the write can be replaced (README).
      */
     public function fill(string $lead, array $booking, ?\Closure $text = null): ?array
@@ -678,8 +704,10 @@ final class Client
         $payload = [];
         foreach ($values as $parameter => $value) {
             $id = $this->fillIds[$parameter];
-            $present = $current['custom.' . $id] ?? null;
-            if (($present === null || $present === '' || $present === []) && ($value = $this->leadValue($id, $value)) !== null) {
+            // Form answers are the person's latest statement: a new answer replaces the value in Close.
+            // Origin and campaign values keep the first known value: only empty fields are filled.
+            $update = self::changed($current['custom.' . $id] ?? null, str_starts_with($parameter, 'answer_'));
+            if (($value = $this->leadValue($id, $value)) !== null && $update($value)) {
                 $payload['custom.' . $id] = $value;
             }
         }
