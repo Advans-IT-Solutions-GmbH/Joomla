@@ -69,7 +69,9 @@ entropy derived from the booking `uid` through an HMAC with a `KeyProvider` key 
 
 With JWT authentication the component signs a token per participant: a guest token that is valid
 from fifteen minutes before the start until the end plus a grace period, and a moderator token for
-the host. The secret lives in the component settings and is never written into a URL that is logged.
+the host. The secret lives in the component settings, sealed with a key derived from the site secret
+(`OptionSecretCipher`, field `JwtsecretField`: write-only, empty keeps, checkbox deletes), and is
+never rendered or written into a URL that is logged.
 
 `requiresOutboundAccess()` returns `false`: the component only builds a URL.
 `destroyMeeting()` is a no-op, since Jitsi rooms disappear when empty.

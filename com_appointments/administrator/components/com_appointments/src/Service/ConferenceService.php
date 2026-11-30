@@ -18,6 +18,7 @@ use Advans\Component\Appointments\Administrator\Helper\Conference\JitsiProvider;
 use Advans\Component\Appointments\Administrator\Helper\Conference\MeetingRequest;
 use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
+use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
 use Advans\Component\Appointments\Administrator\Helper\UtcTimestamp;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
 use Joomla\CMS\Factory;
@@ -412,7 +413,7 @@ final class ConferenceService
             'auth' => (string) $this->params->get('conference_jitsi_auth', 'none'),
             'host_lead_minutes' => $this->params->get('conference_jitsi_host_lead_minutes', 30),
             'grace_minutes' => $this->params->get('conference_jitsi_grace_minutes', 60),
-            'jwt_secret' => (string) $this->params->get('conference_jitsi_jwt_secret', ''),
+            'jwt_secret' => $this->jwtSecret(),
             'jwt_app_id' => (string) $this->params->get('conference_jitsi_jwt_app_id', ''),
             'jwt_audience' => (string) $this->params->get('conference_jitsi_jwt_audience', 'jitsi'),
         ];
@@ -434,6 +435,27 @@ final class ConferenceService
         $alias = preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) ($event['alias'] ?? 'event'));
 
         return trim(substr($alias, 0, 64), '-_') ?: 'event';
+    }
+
+    /**
+     * The JWT signing secret, stored sealed (OptionSecretCipher). A clear value from before sealing is
+     * used as it is until the update or the next save seals it. A sealed value that cannot be opened
+     * (changed site secret) or an installation without site secret yields an empty secret, which the
+     * Jitsi provider refuses as a configuration error, never a token signed with the wrong key.
+     */
+    private function jwtSecret(): string
+    {
+        $stored = (string) $this->params->get('conference_jitsi_jwt_secret', '');
+
+        if (!OptionSecretCipher::sealed($stored)) {
+            return $stored;
+        }
+
+        try {
+            return (new OptionSecretCipher($this->keyProvider()))->reveal('conference_jitsi_jwt_secret', $stored);
+        } catch (\Throwable $e) {
+            return '';
+        }
     }
 
     private function keyProvider(): KeyProvider

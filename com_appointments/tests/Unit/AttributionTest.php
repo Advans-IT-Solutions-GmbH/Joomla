@@ -376,7 +376,7 @@ final class AttributionTest extends TestCase
     public function testTheStatisticsNeverKeepAnAddressOrANumberAVisitorPutIntoALink(): void
     {
         $state = Attribution::visit(null, $this->request('/lp?utm_source=' . rawurlencode('Anna.Muster@example.org') . '&utm_medium=sms'
-            . '&utm_campaign=' . rawurlencode('call +41 79 123 45 67') . '&utm_term=kept', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            . '&utm_campaign=' . rawurlencode('call +41 99 123 45 67') . '&utm_term=kept', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         $campaign = Attribution::campaign(Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00')));
 
         self::assertSame(Attribution::REDACTED, $campaign['utm_source'], 'An e-mail address is not kept');
@@ -389,7 +389,7 @@ final class AttributionTest extends TestCase
         self::assertSame('kmu-it-2026-11', Attribution::campaign(Attribution::record($ordinary, $this->submit(), $this->at('2026-11-16 08:30:00')))['utm_campaign'],
             'An ordinary campaign name with a date stays');
 
-        $forms = ['079-123-45-67' => true, '+41-79-123-45-67' => true, '0041 79 123 45 67' => true, '(044) 123.45.67' => true,
+        $forms = ['099-123-45-67' => true, '+41-99-123-45-67' => true, '0041 99 123 45 67' => true, '(099) 123.45.67' => true,
             'launch-2026-11-16' => false, 'q4-2026' => false, 'webinar-20261116' => false];
         foreach ($forms as $value => $redacted) {
             $visit = Attribution::visit(null, $this->request('/lp?utm_campaign=' . rawurlencode($value), 'https://www.linkedin.com/'),
@@ -417,14 +417,14 @@ final class AttributionTest extends TestCase
             'A last visit without the five parameters falls back to the first one');
 
         $personal = Attribution::visit(null, $this->request('/lp?utm_source=' . rawurlencode('anna@example.org') . '&utm_term='
-            . rawurlencode('079 123 45 67') . '&utm_medium=email', 'https://mail.example.org/'), $this->at('2026-11-16 08:00:00'));
+            . rawurlencode('099 123 45 67') . '&utm_medium=email', 'https://mail.example.org/'), $this->at('2026-11-16 08:00:00'));
         $values = Attribution::utm(Attribution::record($personal, $this->submit(), $this->at('2026-11-16 08:30:00')));
         self::assertSame([Attribution::REDACTED, 'email', Attribution::REDACTED], [$values['utm_source'], $values['utm_medium'], $values['utm_term']]);
         self::assertSame(array_fill_keys(['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'], ''), Attribution::utm(null));
 
         // Cutting to the output length never hides an address or a number beyond the cut.
         foreach ([255, Attribution::AGGREGATE_LENGTH] as $max) {
-            self::assertSame(Attribution::REDACTED, Attribution::campaignValue(str_repeat('a', $max - 8) . '0791234567', $max));
+            self::assertSame(Attribution::REDACTED, Attribution::campaignValue(str_repeat('a', $max - 8) . '0991234567', $max));
             self::assertSame(Attribution::REDACTED, Attribution::campaignValue(str_repeat('a', $max - 2) . 'name@example.org', $max));
             self::assertSame(str_repeat('a', $max), Attribution::campaignValue(str_repeat('a', $max + 20), $max));
         }
@@ -436,7 +436,7 @@ final class AttributionTest extends TestCase
             }
             return '/lp?' . implode('&', $parts);
         };
-        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . '0791234567' . str_repeat('b', 1500);
+        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . '0991234567' . str_repeat('b', 1500);
         $big = Attribution::visit(null, $this->request($query($term), 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         $big = Attribution::visit($big, $this->request($query($term) . '&x=1', 'https://news.example.org/'), $this->at('2026-11-16 08:10:00'));
         $record = Attribution::record($big, $this->submit(), $this->at('2026-11-16 08:30:00'));

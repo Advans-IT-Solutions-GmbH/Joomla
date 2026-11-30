@@ -38,7 +38,7 @@ final class BookingInput
      * Calling codes whose national numbers keep their leading zero after the code
      * (Italy, San Marino, Vatican City, Côte d'Ivoire, Benin, Republic of the Congo). Everywhere
      * else a single leading zero is the national trunk prefix and is not dialled after
-     * the country code, so "+41 079 …" is stored as "+4179…".
+     * the country code, so "+41 099 …" is stored as "+4199…".
      */
     private const KEEP_LEADING_ZERO = ['39', '378', '379', '225', '229', '242'];
 
@@ -367,7 +367,7 @@ final class BookingInput
     }
 
     /**
-     * One telephone number in E.164 form ("+41791234567"), or null when the number is
+     * One telephone number in E.164 form ("+41991234567"), or null when the number is
      * empty. The visitor chooses a calling code and types the national number, or types
      * the whole international number starting with "+" or "00", in which case the
      * calling code is read from the number and the selector is ignored. Spaces,

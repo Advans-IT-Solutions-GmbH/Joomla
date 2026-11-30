@@ -248,7 +248,7 @@ return static function (TeamSuite $suite): void {
         $book = static function (array $row, string $hour, array $fields = []) use ($store, $now, $day, $fixture): array {
             return $fixture->stored((int) $store->create($row, array_replace([
                 'invitee_name' => 'Notify Invitee', 'invitee_first_name' => 'Notify', 'invitee_last_name' => 'Invitee',
-                'invitee_email' => 'notify-invitee@example.test', 'invitee_phone' => '+41 44 555 01 01',
+                'invitee_email' => 'notify-invitee@example.test', 'invitee_phone' => '+41 99 555 01 01',
                 'guest_emails' => 'notify-guest@example.test', 'invitee_timezone' => 'UTC', 'invitee_language' => 'en-GB',
             ], $fields), new DateTimeImmutable($day . ' ' . $hour, new DateTimeZone('UTC')), $now, [1, 2, 3, 5, 6], 'en-GB')['id']);
         };
@@ -287,7 +287,7 @@ return static function (TeamSuite $suite): void {
             $expect($hostUser->authorise('core.login.admin') && $hostUser->authorise('core.manage', 'com_appointments'),
                 'The fixture host must be able to open the administrator.');
             $expect(str_starts_with($hostMail['subject'], 'New appointment in ' . $tag . ' calendar: ' . $title), 'Host subject: ' . $hostMail['subject']);
-            $expect(str_contains($hostMail['body'], 'Notify Invitee') && str_contains($hostMail['body'], '+41 44 555 01 01')
+            $expect(str_contains($hostMail['body'], 'Notify Invitee') && str_contains($hostMail['body'], '+41 99 555 01 01')
                 && str_contains($hostMail['body'], $backendLink) && str_contains($hostMail['body'], 'view=mycalendars'), 'Host details');
             // French account language and time zone; what the calendar copy shows, no telephone, no administrator link.
             $expect(str_starts_with($readerMail['subject'], 'Nouveau rendez-vous dans ' . $tag . ' calendar'), 'Reader subject: ' . $readerMail['subject']);

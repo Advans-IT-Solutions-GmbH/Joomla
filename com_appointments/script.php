@@ -330,6 +330,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
         $this->initialiseLegacyFeedSetting($type);
         $this->encryptExistingBookings($type);
         $this->convertLegacyFeedTokens();
+        $this->sealOptionSecrets();
         // Also removes pages an earlier version answered that the strict menu views now refuse.
         $this->cleanPageCache();
         $this->ensureDeviceRemovalMode();
@@ -896,6 +897,56 @@ class Com_appointmentsInstallerScript extends InstallerScript
             $app = Factory::getApplication();
             $app->getLanguage()->load('com_appointments', JPATH_ADMINISTRATOR);
             $app->enqueueMessage(Text::_('COM_APPOINTMENTS_INSTALL_FEED_TOKENS_FAILED'), 'warning');
+        }
+    }
+
+    /**
+     * Up to 1.8 the Jitsi JWT signing secret was stored in clear in the component options (and
+     * rendered into the options page). Seal a clear value with a key derived from the site secret
+     * (OptionSecretCipher), as every save of the options does since. Idempotent: a sealed or empty
+     * value stays as it is. Until this succeeded, the clear value keeps working, so a failure never
+     * fails the installation; the next save of the options or installation of the package seals it.
+     */
+    private function sealOptionSecrets(): void
+    {
+        try {
+            $db = Factory::getContainer()->get(DatabaseInterface::class);
+            $params = $this->componentParams($db, 'com_appointments');
+            $option = 'conference_jitsi_jwt_secret';
+
+            if ($params === null || !\is_string($params[$option] ?? null) || $params[$option] === '') {
+                return;
+            }
+
+            // A new installation registers the component's namespace only after this script.
+            $source = JPATH_ADMINISTRATOR . '/components/com_appointments/src/';
+
+            foreach (['KeyProvider', 'OptionSecretCipher'] as $class) {
+                if (!class_exists('\\Advans\\Component\\Appointments\\Administrator\\Helper\\' . $class)) {
+                    require_once $source . 'Helper/' . $class . '.php';
+                }
+            }
+
+            $cipher = new \Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher(
+                new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) Factory::getApplication()->get('secret', ''))
+            );
+            $sealed = $cipher->migrate($option, $params[$option]);
+
+            if ($sealed !== $params[$option]) {
+                $params[$option] = $sealed;
+
+                // #__extensions.params is a TEXT column: a value that would no longer fit is never
+                // truncated (non-strict SQL mode would do that silently), the operator is told instead.
+                if (\strlen((string) json_encode($params)) > 65535) {
+                    throw new \LengthException('The sealed option no longer fits the parameter column.');
+                }
+
+                $this->saveComponentParams($db, 'com_appointments', $params);
+            }
+        } catch (\Throwable $e) {
+            $app = Factory::getApplication();
+            $app->getLanguage()->load('com_appointments', JPATH_ADMINISTRATOR);
+            $app->enqueueMessage(Text::_('COM_APPOINTMENTS_INSTALL_OPTION_SECRET_PENDING'), 'warning');
         }
     }
 

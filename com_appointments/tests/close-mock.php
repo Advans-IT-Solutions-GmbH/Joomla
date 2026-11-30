@@ -602,8 +602,8 @@ namespace {
     $noteOf = static fn (int $id): string => (string) ($main->objects[$state($id)['activity_id']]['note'] ?? '');
     $person = static fn (array $row, string $first, string $last): array => array_replace($row,
         ['invitee_first_name' => $first, 'invitee_last_name' => $last, 'invitee_name' => $first . ' ' . $last]);
-    $check(Client::e164('0041 79 123 45 67') === '+41791234567' && Client::e164('+41 (79) 123-45-67') === '+41791234567'
-        && Client::e164('079 123 45 67') === '' && Client::e164('') === '', 'telephone numbers are compared in E.164 form only');
+    $check(Client::e164('0041 99 123 45 67') === '+41991234567' && Client::e164('+41 (99) 123-45-67') === '+41991234567'
+        && Client::e164('099 123 45 67') === '' && Client::e164('') === '', 'telephone numbers are compared in E.164 form only');
     $check(str_contains((string) ($remote['qr']->objects['acti_qr1']['note'] ?? ''), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_EMAIL')
         && str_contains((string) ($remote['main']->objects['acti_main2']['note'] ?? ''), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_NONE'),
         'the note says whether the contact was found by its e-mail address or is new');
@@ -1082,7 +1082,7 @@ namespace {
     $params->values['close_profiles']['close_profiles3']['utm_touch'] = 'last';
     $check(Attribution::utm(Attribution::decode($origin($firstTouch, ['gclid' => 'x'])))['utm_source'] === 'linkedin'
         && Attribution::utm(Attribution::decode($origin([], [])))['utm_source'] === ''
-        && Attribution::utm(Attribution::decode($origin($firstTouch, ['utm_term' => '079 123 45 67'])))['utm_term'] === '(redacted)'
+        && Attribution::utm(Attribution::decode($origin($firstTouch, ['utm_term' => '099 123 45 67'])))['utm_term'] === '(redacted)'
         && Attribution::utm(null) === array_fill_keys(Profile::UTM, ''),
         'a visit without the five parameters falls back to the other one, a telephone number is redacted');
 

@@ -5,7 +5,15 @@ require __DIR__ . '/appointments-mail.php';
 require __DIR__ . '/appointments-joomla.php';
 require_once '/var/www/html/administrator/components/com_appointments/src/Service/ConferenceService.php';
 
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
+use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
 use Advans\Component\Appointments\Administrator\Service\ConferenceService;
+
+foreach (['KeyProvider', 'OptionSecretCipher'] as $helper) {
+    if (!class_exists('Advans\\Component\\Appointments\\Administrator\\Helper\\' . $helper)) {
+        require_once '/var/www/html/administrator/components/com_appointments/src/Helper/' . $helper . '.php';
+    }
+}
 
 $fixture = new AppointmentsFixture('conference');
 $admin = new AppointmentsHttp('http://localhost', 'conference-admin');
@@ -213,6 +221,10 @@ try {
         'conference_jitsi_jwt_issuer' => '', 'conference_jitsi_jwt_subject' => '',
         'conference_jitsi_host_lead_minutes' => 40, 'conference_jitsi_grace_minutes' => 20,
     ]);
+    $jwtOptions = $admin->request('/administrator/index.php?option=com_config&view=component&component=com_appointments');
+    $check($admin->status === 200 && str_contains($jwtOptions, 'jform[conference_jitsi_jwt_secret_delete]')
+        && !str_contains($jwtOptions, 'fixture-signing-secret'),
+        'The options page shows that a JWT signing secret is saved, offers to delete it and never renders its value');
     $before = AppointmentsMail::snapshot();
     $jwtCreated = $fixture->booking($event, $day . ' 12:00:00', ['guests' => 'guest@example.test']);
     $jwtBooking = $jwtCreated['booking'];
@@ -331,6 +343,28 @@ try {
         $check(!str_contains(AppointmentsMail::decoded($mime), 'https://meet.example.com/event-permanent'),
             'Erasure host-only calendar cancellation does not retain the removed room link');
     }
+
+    // A save of the options and the update store the secret sealed with a key derived from the site secret.
+    $cipher = new OptionSecretCipher(new KeyProvider((string) (new JConfig())->secret));
+    $sealed = $cipher->seal('conference_jitsi_jwt_secret', 'fixture-signing-secret');
+    $settings([
+        'conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com',
+        'conference_jitsi_auth' => 'jwt', 'conference_jitsi_jwt_secret' => $sealed,
+        'conference_jitsi_jwt_app_id' => 'fixture-app', 'conference_jitsi_jwt_audience' => 'jitsi',
+        'conference_jitsi_jwt_issuer' => '', 'conference_jitsi_jwt_subject' => '',
+        'conference_jitsi_host_lead_minutes' => 40, 'conference_jitsi_grace_minutes' => 20,
+    ]);
+    $stored = (string) $db->query("SELECT params FROM {$prefix}extensions WHERE type='component' AND element='com_appointments'")->fetch_assoc()['params'];
+    $sealedOptions = $admin->request('/administrator/index.php?option=com_config&view=component&component=com_appointments');
+    $check(!str_contains($stored, 'fixture-signing-secret') && $admin->status === 200
+        && !str_contains($sealedOptions, 'fixture-signing-secret') && !str_contains($sealedOptions, substr($sealed, 10, 24)),
+        'A sealed JWT signing secret is neither stored in clear nor rendered, sealed or in clear, on the options page');
+    // The booking form allows ten bookings per address and hour, and this suite books its ninth here.
+    $db->query("DELETE FROM {$prefix}appointments_ratelimit");
+    $sealedBooking = $fixture->booking($event, $day . ' 12:00:00')['booking'];
+    $sealedClaims = $claims((string) $sealedBooking['conference_url'], 'fixture-signing-secret');
+    $check($sealedBooking['conference_state'] === 'ok' && $sealedClaims && $sealedClaims['room'] === $sealedBooking['conference_room'],
+        'A booking JWT verifies with the secret opened from its sealed option value');
 } catch (Throwable $error) {
     // Exception text may contain URLs, JWTs or database credentials.
     echo 'FAIL Conferencing acceptance did not complete: ' . get_class($error)

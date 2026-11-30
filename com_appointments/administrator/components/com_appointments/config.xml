@@ -114,7 +114,7 @@
         <field name="conference_jitsi_auth" type="list" label="COM_APPOINTMENTS_CONFERENCE_AUTH" default="none" filter="cmd" validate="options" showon="conference_provider:jitsi">
             <option value="none">JNONE</option><option value="jwt">JWT</option>
         </field>
-        <field name="conference_jitsi_jwt_secret" type="password" label="COM_APPOINTMENTS_CONFERENCE_JWT_SECRET" filter="raw" showon="conference_provider:jitsi[AND]conference_jitsi_auth:jwt" />
+        <field name="conference_jitsi_jwt_secret" type="Jwtsecret" label="COM_APPOINTMENTS_CONFERENCE_JWT_SECRET" description="COM_APPOINTMENTS_CONFERENCE_JWT_SECRET_DESC" showon="conference_provider:jitsi[AND]conference_jitsi_auth:jwt" />
         <field name="conference_jitsi_jwt_app_id" type="text" label="COM_APPOINTMENTS_CONFERENCE_APP_ID" filter="string" showon="conference_provider:jitsi[AND]conference_jitsi_auth:jwt" />
         <field name="conference_jitsi_jwt_audience" type="text" label="COM_APPOINTMENTS_CONFERENCE_AUDIENCE" default="jitsi" filter="string" showon="conference_provider:jitsi[AND]conference_jitsi_auth:jwt" />
         <field name="conference_jitsi_jwt_issuer" type="text" label="COM_APPOINTMENTS_CONFERENCE_ISSUER" filter="string" showon="conference_provider:jitsi[AND]conference_jitsi_auth:jwt" />

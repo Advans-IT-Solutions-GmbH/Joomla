@@ -3,3 +3,4 @@
 828b8267fd21c22982b47dd67f15ca06f1fc18c1:com_appointments/administrator/components/com_appointments/lib/sabre/dav/lib/DAV/Server.php:generic-api-key:1323
 3d32fb59bb37d375db82903381366b34e43f9375:com_appointments/tests/Unit/Team/AuditChainTest.php:generic-api-key:23
 3d32fb59bb37d375db82903381366b34e43f9375:com_appointments/tests/Unit/Team/LockoutDelayTest.php:generic-api-key:22
+1bea8c9ef1e246cbda13df17418604407c6e18c3:com_appointments/tests/Unit/OptionSecretCipherTest.php:generic-api-key:23
