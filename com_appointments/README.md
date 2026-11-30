@@ -77,7 +77,9 @@ option, using only API features that every Close plan offers:
   the Leads of an ambiguous step, and, when no person and no company domain matched, Leads whose
   name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case, punctuation
   and spacing. It also lists every value of the existing Lead or Contact that a new answer replaced,
-  as «field label: old «…» → new «…»» (long values shortened), or that no value was replaced; the Note
+  as «field label: old «…» → new «…»» (long values shortened), or that no value was replaced, or, for a
+  record bound before these values were kept, that they can no longer be determined. The values are
+  committed, sealed, before the first update is sent, so a failed update cannot lose them; the Note
   carries the same lines. Rescheduling and cancellation update the Note, never the task. A task whose creation
   is uncertain is reconciled like a contact (`task_…`); the Note follows only after the task.
 - **The booking itself:** one **Note** on that Lead and Contact per booking, with status, start and end

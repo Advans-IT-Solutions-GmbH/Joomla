@@ -663,16 +663,20 @@ final class Client
 
     /**
      * The lines that name each replaced value, «label: old «…» → new «…»» in the site's language, long
-     * values shortened, or the one line that nothing was replaced.
+     * values shortened, the one line that nothing was replaced, or, without a record ($changes null),
+     * the one line that the replaced values can no longer be told.
      *
-     * @param list<array{question: int, old: string, new: string}> $changes
+     * @param ?list<array{question: int, old: string, new: string}> $changes
      * @param array<int, string>                                    $labels  question ID => field label
      * @param \Closure(string): string                              $text    translation of the component's language keys
      *
      * @return list<string>
      */
-    public static function changeLines(array $changes, array $labels, \Closure $text): array
+    public static function changeLines(?array $changes, array $labels, \Closure $text): array
     {
+        if ($changes === null) {
+            return [$text('COM_APPOINTMENTS_CLOSE_CHANGES_UNKNOWN')];
+        }
         if ($changes === []) {
             return [$text('COM_APPOINTMENTS_CLOSE_CHANGES_NONE')];
         }
@@ -898,7 +902,7 @@ final class Client
             $body .= "\n" . sprintf($text('COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES'), implode(', ', $names));
         }
         // The values of the existing lead and contact that new answers replaced, so they can be checked.
-        if (is_array($context['changes'] ?? null)) {
+        if (array_key_exists('changes', $context)) {
             $body .= "\n" . implode("\n", self::changeLines($context['changes'], $context['labels'] ?? [], $text));
         }
         $payload = ['_type' => 'lead', 'lead_id' => Settings::id($lead, 'lead'), 'contact_id' => Settings::id($contact, 'cont'),
@@ -964,7 +968,7 @@ final class Client
             $line('COM_APPOINTMENTS_CLOSE_NOTE_MATCH', $text(self::MATCH_TEXTS[$rule]));
         }
         $line('COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES', str_replace(',', ', ', (string) ($context['match_candidates'] ?? '')));
-        if (is_array($context['changes'] ?? null)) {
+        if (array_key_exists('changes', $context)) {
             $lines[] = $text('COM_APPOINTMENTS_CLOSE_NOTE_CHANGES') . ':';
             foreach (self::changeLines($context['changes'], $context['labels'] ?? [], $text) as $change) {
                 $lines[] = '- ' . $change;

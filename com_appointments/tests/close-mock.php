@@ -312,6 +312,9 @@ namespace {
                     'has_more' => count($fields) > (int) $match[2] + (int) $match[1]]];
             }
             if ($method === 'PUT' && preg_match('~^/api/v1/contact/(cont_\w+)/$~', $path, $match) && isset($this->contacts[$match[1]])) {
+                if ($this->mode === 'contact503') {
+                    return ['code' => 503];
+                }
                 $this->contacts[$match[1]] = array_replace($this->contacts[$match[1]], $payload);
                 return ['code' => 200, 'data' => $this->contacts[$match[1]]];
             }
@@ -1337,6 +1340,29 @@ namespace {
         'a new answer replaces the contact field, the contact title stays');
     $check(str_contains((string) ($fullClose->objects[$state(90)['task_id']]['text'] ?? ''), 'Function: old «Owner» → new «Managing director»'),
         'a replaced contact field is named in the task');
+    // The replaced values are committed before the first write: a failed contact update after a written lead
+    // update loses none of them, and the retry names both.
+    $fullClose->objects['lead_retry'] = ['name' => 'Retry AG', 'custom.cf_size' => '11-50'];
+    $fullClose->contacts['cont_retry'] = ['id' => 'cont_retry', 'lead_id' => 'lead_retry', 'name' => 'Retry Person',
+        'emails' => [['email' => 'retry@retry-ag.test']], 'custom.cf_functiontext' => 'Old function'];
+    $fullClose->mode = 'contact503';
+    $enrol($fullBooking(96, 'retry@retry-ag.test', ['72' => 'New function', '73' => 'up to 10']));
+    $queue->run();
+    $check($state(96)['state'] === 'retry' && $state(96)['contact_id'] === '' && $fullClose->objects['lead_retry']['custom.cf_size'] === '1-10'
+        && $fullClose->contacts['cont_retry']['custom.cf_functiontext'] === 'Old function' && str_starts_with((string) $state(96)['changes'], 'v1:'),
+        'a failed contact update after a written lead update keeps the sealed replaced values');
+    $fullClose->mode = 'ok';
+    $GLOBALS['close_mock_time'] = ($GLOBALS['close_mock_time'] ?? time()) + 3600;
+    $queue->run();
+    // A run that resumed the matching phase stops after it; the next run continues.
+    $queue->run();
+    $task96 = (string) ($fullClose->objects[$state(96)['task_id']]['text'] ?? '');
+    $check($state(96)['state'] === 'done' && str_contains($task96, 'Invoices per month: old «11-50» → new «1-10»')
+        && str_contains($task96, 'Function: old «Old function» → new «New function»') && !str_contains($task96, 'CHANGES_NONE')
+        && str_contains($fullNote(96), 'Invoices per month: old «11-50» → new «1-10»'),
+        'the retry names the lead value written by the failed attempt and the contact value it writes now');
+    $check(Client::changeLines(null, [], static fn (string $key): string => $key) === ['COM_APPOINTMENTS_CLOSE_CHANGES_UNKNOWN'],
+        'replaced values that were not recorded are reported as not determinable, never as none');
     $long = str_repeat('x', 300);
     $lines = Client::changeLines([['question' => 73, 'old' => $long, 'new' => 'b'], ['question' => 77, 'old' => 'a', 'new' => 'c']],
         [73 => 'Invoices per month'], static fn (string $key): string => '%1$s: old «%2$s» → new «%3$s»');

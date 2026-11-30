@@ -473,17 +473,7 @@ final class Queue
                 $db->transactionStart();
                 $currentBooking = $this->booking($id);
                 $current = $this->find($id, true);
-                if ($current === null || !$currentBooking
-                    || (int) $current['target_sequence'] !== $sequence
-                    || $current['state'] === 'uncertain'
-                    || (string) $current['operation'] !== 'matching'
-                    || $current['contact_id'] !== ''
-                    || !hash_equals($current['uid'], (string) $currentBooking['uid'])
-                    || !hash_equals($current['uid'], (string) $booking['uid'])
-                    || (int) $currentBooking['sequence'] !== $sequence
-                    || $currentBooking['anonymised_utc'] !== null
-                    || !hash_equals((string) $current['profile'], $profile->key)
-                    || ($current['binding'] !== '' && !hash_equals($current['binding'], $profile->binding))) {
+                if (!$this->matchingCurrent($current, $currentBooking, $booking, $sequence, $profile)) {
                     if ($current !== null) {
                         $this->save($id, ['operation' => '', 'state' => 'pending', 'reason' => '']);
                     }
@@ -491,25 +481,41 @@ final class Queue
                     return 'next';
                 }
                 $client->changes = [];
+                $changes = '';
                 if (isset($match['lead_id'])) {
                     // Existing leads and contacts change only in their mapped fields: new form answers replace,
-                    // origin and campaign values fill empty fields only, and the lead keeps its name. Like
-                    // the final send below, this update runs while the booking row is locked, so erasure cannot race it.
-                    $fill = $client->fill($match['lead_id'], $opened, $this->translator());
+                    // origin and campaign values fill empty fields only, and the lead keeps its name. Both updates
+                    // and the values they replace are read first. The replaced values are committed, sealed, before
+                    // the first write, so a failed or interrupted write cannot lose them for the task and the note.
+                    $leadFill = $client->fill($match['lead_id'], $opened, $this->translator());
+                    $contactFill = isset($match['contact_id']) ? $client->fillContact($match['contact_id'], $opened) : null;
                     $this->skipped($client, $id);
-                    if ($fill !== null) {
-                        $client->request('PUT', '/api/v1/lead/' . Settings::id($match['lead_id'], 'lead') . '/', $fill);
+                    $changes = $this->keptChanges($id, $client, $current, $match['lead_id']);
+                    if ($leadFill !== null || $contactFill !== null) {
+                        $this->save($id, ['lead_id' => $match['lead_id'], 'changes' => $changes]);
+                        $db->transactionCommit();
+                        // Like the final send below, the writes run while the booking row is locked, so erasure cannot race them.
+                        $db->transactionStart();
+                        $currentBooking = $this->booking($id);
+                        $current = $this->find($id, true);
+                        if (!$this->matchingCurrent($current, $currentBooking, $booking, $sequence, $profile)) {
+                            if ($current !== null) {
+                                $this->save($id, ['operation' => '', 'state' => 'pending', 'reason' => '']);
+                            }
+                            $db->transactionCommit();
+                            return 'next';
+                        }
+                    }
+                    if ($leadFill !== null) {
+                        $client->request('PUT', '/api/v1/lead/' . Settings::id($match['lead_id'], 'lead') . '/', $leadFill);
+                    }
+                    if ($contactFill !== null) {
+                        $client->request('PUT', '/api/v1/contact/' . Settings::id($match['contact_id'], 'cont') . '/', $contactFill);
                     }
                 }
                 if (isset($match['contact_id'], $match['lead_id'])) {
-                    // The same for the mapped contact fields of the existing contact: new answers replace earlier ones.
-                    $fill = $client->fillContact($match['contact_id'], $opened);
-                    $this->skipped($client, $id);
-                    if ($fill !== null) {
-                        $client->request('PUT', '/api/v1/contact/' . Settings::id($match['contact_id'], 'cont') . '/', $fill);
-                    }
                     $this->save($id, ['contact_id' => $match['contact_id'], 'lead_id' => $match['lead_id'],
-                        'changes' => $this->keptChanges($id, $client, $current, $match['lead_id'])] + $assignment
+                        'changes' => $changes] + $assignment
                         + ['operation' => '', 'binding' => $profile->binding, 'state' => 'pending', 'reason' => '']);
                     $db->transactionCommit();
                     return 'next';
@@ -520,7 +526,7 @@ final class Queue
                     $this->skipped($client, $id);
                     $path = '/api/v1/contact/';
                     $assignment['lead_id'] = $match['lead_id'];
-                    $assignment['changes'] = $this->keptChanges($id, $client, $current, $match['lead_id']);
+                    $assignment['changes'] = $changes;
                 } else {
                     $payload = $client->lead($opened, $this->translator());
                     $this->skipped($client, $id);
@@ -534,8 +540,13 @@ final class Queue
             } else {
                 $context = $this->context($opened, $client, (int) $row['contact_created'] === 1)
                     + ['match_rule' => (string) ($row['match_rule'] ?? ''), 'match_candidates' => (string) ($row['match_candidates'] ?? '')];
-                if ($profile->answerFields !== [] && ($changes = $this->openChanges($id, (string) ($row['changes'] ?? ''))) !== null) {
-                    $context['changes'] = $changes;
+                if ($profile->answerFields !== []) {
+                    // null: the replaced values cannot be told (a record bound to an existing contact before they
+                    // were kept, or a value that no longer opens); the task and note then say so.
+                    $sealed = (string) ($row['changes'] ?? '');
+                    $existing = in_array((string) ($row['match_rule'] ?? ''), [Client::MATCH_EMAIL, Client::MATCH_PHONE,
+                        Client::MATCH_NAME_COMPANY, Client::MATCH_DOMAIN], true);
+                    $context['changes'] = $sealed === '' && $existing ? null : $this->openChanges($id, $sealed);
                 }
                 if ($profile->utmFields !== [] || $profile->funnelField !== '' || $profile->originFields !== [] || $profile->answerFields !== []) {
                     // The lead field mappings may have changed since the contact was bound:
@@ -704,29 +715,46 @@ final class Queue
     }
 
     /**
-     * The replaced values to store for this assignment. A retry after a failed request finds the values
-     * already written and nothing to replace: the values recorded for the same lead then stay.
+     * The replaced values to store for this assignment, sealed, also when there are none. A retry of the
+     * same assignment finds the values its earlier attempt already wrote unchanged now: the values recorded
+     * for the same lead are kept and joined with any found now, each question once.
      */
     private function keptChanges(int $id, Client $client, array $row, string $lead): string
     {
-        if ($client->changes === [] && (string) ($row['changes'] ?? '') !== '' && $row['lead_id'] === $lead) {
-            return (string) $row['changes'];
+        $changes = $client->changes;
+        if ((string) ($row['changes'] ?? '') !== '' && $row['lead_id'] === $lead) {
+            $recorded = $this->openChanges($id, (string) $row['changes']) ?? [];
+            $questions = array_column($recorded, 'question');
+            $changes = [...$recorded, ...array_filter($changes, static fn (array $change): bool => !in_array($change['question'], $questions, true))];
         }
-        return $this->sealChanges($id, $client->changes);
+        return $this->sealChanges($id, $changes);
+    }
+
+    /** Whether the locked delivery and booking rows still belong to the matching phase of this snapshot. */
+    private function matchingCurrent(?array $current, ?array $currentBooking, array $booking, int $sequence, Profile $profile): bool
+    {
+        return $current !== null && $currentBooking
+            && (int) $current['target_sequence'] === $sequence
+            && $current['state'] !== 'uncertain'
+            && (string) $current['operation'] === 'matching'
+            && $current['contact_id'] === ''
+            && hash_equals($current['uid'], (string) $currentBooking['uid'])
+            && hash_equals($current['uid'], (string) $booking['uid'])
+            && (int) $currentBooking['sequence'] === $sequence
+            && $currentBooking['anonymised_utc'] === null
+            && hash_equals((string) $current['profile'], $profile->key)
+            && ($current['binding'] === '' || hash_equals($current['binding'], $profile->binding));
     }
 
     /**
      * The replaced values of a booking as stored: a sodium secretbox keyed for this booking from the
-     * site secret, '' when nothing was replaced. Values are cut and entries dropped until the record
-     * fits its column.
+     * site secret, sealed also when nothing was replaced, so '' only means "not recorded". Values are
+     * cut and entries dropped until the record fits its column.
      *
      * @param list<array{question: int, old: string, new: string}> $changes
      */
     private function sealChanges(int $id, array $changes): string
     {
-        if ($changes === []) {
-            return '';
-        }
         $changes = array_map(static fn (array $change): array => ['question' => (int) $change['question'],
             'old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)], array_slice($changes, 0, 30));
         while (strlen($json = json_encode($changes, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 5000) {
