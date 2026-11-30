@@ -18,7 +18,8 @@ defined('_JEXEC') or die;
  * The date-and-time part of the reschedule page on its own (`format=raw`), for the background
  * update of the booking script, like the booking page's own raw view: the same partials, the same
  * data. A link that no longer applies, or an appointment that is no longer open for a change,
- * gets an empty answer; the script then falls back to the full page.
+ * gets an empty 404, an invalid time zone, month, day or time an empty 400 and too many requests
+ * an empty 429; the script then falls back to the full page, which shows the reason.
  */
 class RawView extends HtmlView
 {
@@ -52,7 +53,23 @@ class RawView extends HtmlView
         $this->itemId = $active !== null && ($active->query['option'] ?? '') === 'com_appointments' ? (int) $active->id : 0;
         $invitee = (string) $this->item->invitee_timezone;
         $this->zone = new \DateTimeZone(in_array($invitee, \DateTimeZone::listIdentifiers(), true) ? $invitee : 'UTC');
-        $this->prepareReschedule();
+        try {
+            $this->prepareReschedule();
+        } catch (\InvalidArgumentException $e) {
+            // An invalid time zone, month, day or time in the address: an empty 400, not the error page.
+            $app->setHeader('status', '400', true);
+
+            return null;
+        } catch (\RuntimeException $e) {
+            if ($e->getCode() !== 429) {
+                throw $e;
+            }
+
+            // Too many requests for times from this address (RateLimiter): an empty 429.
+            $app->setHeader('status', '429', true);
+
+            return null;
+        }
 
         echo $this->loadTemplate('picker') . $this->loadTemplate('zone_note');
 

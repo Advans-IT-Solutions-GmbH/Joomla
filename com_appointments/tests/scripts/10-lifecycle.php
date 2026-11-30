@@ -22,6 +22,29 @@ try {
         && str_contains($html, 'com-appointments-day-available')
         && !str_contains($html, 'type="month"') && !str_contains($html, 'id="new-start"'),
         'Signed reschedule page uses the booking calendar without a raw month field or slot dropdown');
+    // The background update of the times (format=raw, Manage\RawView): the date-and-time part of a
+    // valid reschedule link, an empty 404 for every link that opens no reschedule form, an empty
+    // 400 for an invalid parameter, never the error page or a 500.
+    $raw = new AppointmentsHttp('http://localhost', 'lifecycle-raw');
+    $rawPart = $raw->request($reschedule . '&format=raw&month=' . substr($day, 0, 7) . '&day=' . $day);
+    $check($raw->status === 200 && str_contains($rawPart, 'id="appointment-picker"') && !str_contains($rawPart, '<html'),
+        'The reschedule link with format=raw answers the date-and-time part on its own');
+    $rawRefusals = [
+        'a wrong signature' => [str_replace('signature=', 'signature=x', $reschedule) . '&format=raw', 404],
+        'a cancel link' => [$cancel . '&format=raw', 404],
+        'an erase link' => [$fixture->link($booking, 'erase') . '&format=raw', 404],
+        'an unknown time zone' => [$reschedule . '&format=raw&timezone=Mars%2FOlympus', 400],
+        'an invalid month' => [$reschedule . '&format=raw&month=2026-13', 400],
+        'a day outside the month' => [$reschedule . '&format=raw&month=' . substr($day, 0, 7) . '&day=1999-01-01', 400],
+    ];
+    foreach ($rawRefusals as $case => [$address, $status]) {
+        $body = $raw->request($address);
+        $check($raw->status === $status && trim($body) === '', 'The raw reschedule part answers an empty ' . $status . ' for ' . $case);
+    }
+    $fixture->update((int) $booking['id'], ['state' => 2]);
+    $body = $raw->request($reschedule . '&format=raw');
+    $fixture->update((int) $booking['id'], ['state' => (int) $booking['state']]);
+    $check($raw->status === 404 && trim($body) === '', 'The raw reschedule part answers an empty 404 for a cancelled appointment');
     $calendarDocument = new DOMDocument();
     @$calendarDocument->loadHTML($html);
     $calendarXpath = new DOMXPath($calendarDocument);

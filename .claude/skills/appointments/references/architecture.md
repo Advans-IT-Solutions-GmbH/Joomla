@@ -109,7 +109,9 @@ show it.
 «My calendars» open only through the active menu item of their own type, with its event type,
 layout and format (`format=raw` only for the booking page's date-and-time part); an "Event types"
 item also opens the booking pages of the event types it lists. `booking`, `manage` and
-`activation` need no menu item (session, signature, token). Tasks are an explicit list
+`activation` need no menu item (session, signature, token) and open as HTML only, except
+`format=raw` for `manage`: the date-and-time part of the reschedule page (`Manage\RawView`),
+which answers only a valid reschedule link and refuses every other action with 404. Tasks are an explicit list
 (`MenuViews::TASKS`); every other task, including the inherited `display` task of each controller
 and the default task an unknown task falls back to, is refused. Refusals are
 `RouteNotFoundException` (404, `JERROR_PAGE_NOT_FOUND`), like an unknown address. A new view,
