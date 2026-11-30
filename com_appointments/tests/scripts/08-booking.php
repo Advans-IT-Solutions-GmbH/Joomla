@@ -599,7 +599,7 @@ try {
             && $bookings($phoneEvent) === 0, $location . ': a number too short for its calling code is refused at the telephone field');
 
         // One location books a Swiss number, the other a foreign one typed with "+" while +41 stays preselected.
-        [$typed, $expected] = $location === 'phone_host_calls' ? ['079 123 45 67', '+41791234567'] : ['+1 202 555 0100', '+12025550100'];
+        [$typed, $expected] = $location === 'phone_host_calls' ? ['099 123 45 67', '+41991234567'] : ['+1 202 555 0100', '+12025550100'];
         $request = $prepare($phoneEvent, $phoneSlot);
         $request[2]['booking']['phone'] = ['country' => '41', 'number' => $typed];
         $before = AppointmentsMail::snapshot();

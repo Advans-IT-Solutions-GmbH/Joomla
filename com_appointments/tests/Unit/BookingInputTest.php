@@ -180,8 +180,8 @@ final class BookingInputTest extends TestCase
             self::assertSame(['phone' => 'COM_APPOINTMENTS_BOOKING_ERROR_FIELD_REQUIRED'], $error->fieldErrors);
         }
 
-        foreach ([['country' => '41', 'number' => '12'], ['country' => '999', 'number' => '791234567'],
-            ['country' => '41', 'number' => 'call me'], ['country' => '', 'number' => '791234567'],
+        foreach ([['country' => '41', 'number' => '12'], ['country' => '999', 'number' => '991234567'],
+            ['country' => '41', 'number' => 'call me'], ['country' => '', 'number' => '991234567'],
             ['country' => '41', 'number' => '+999 1234567'], 'not-an-array'] as $phone) {
             $error = $this->refusal($this->input() + ['phone' => $phone], [], true);
             self::assertSame(['phone'], array_keys($error->fieldErrors));
@@ -211,9 +211,9 @@ final class BookingInputTest extends TestCase
         yield 'Switzerland, eight digits' => [['country' => '41', 'number' => '061 000 00 0']];
         yield 'Switzerland, ten digits' => [['country' => '41', 'number' => '61 000 00 000']];
         yield 'Switzerland, ten digits after a trunk zero' => [['country' => '', 'number' => '+41 0 61 000 00 000']];
-        yield 'Switzerland, voicemail one digit short' => [['country' => '', 'number' => '+41 860 79 123 45 6']];
-        yield 'Switzerland, voicemail prefix with only nine digits' => [['country' => '', 'number' => '+41 860791234']];
-        yield 'Switzerland, twelve digits without the voicemail prefix' => [['country' => '41', 'number' => '79 123 45 67 891']];
+        yield 'Switzerland, voicemail one digit short' => [['country' => '', 'number' => '+41 860 99 123 45 6']];
+        yield 'Switzerland, voicemail prefix with only nine digits' => [['country' => '', 'number' => '+41 860991234']];
+        yield 'Switzerland, twelve digits without the voicemail prefix' => [['country' => '41', 'number' => '99 123 45 67 891']];
         yield 'North America, nine digits' =>[['country' => '1', 'number' => '202 555 010']];
         yield 'North America, eleven digits' => [['country' => '', 'number' => '+1 202 555 01000']];
         yield 'France, eight digits' => [['country' => '33', 'number' => '01 23 45 67 8']];
@@ -234,8 +234,8 @@ final class BookingInputTest extends TestCase
     {
         yield 'Switzerland' => [['country' => '41', 'number' => '+41 61 000 00 00'], '+41610000000'];
         yield 'Switzerland, national with trunk zero' => [['country' => '41', 'number' => '061 000 00 00'], '+41610000000'];
-        yield 'Switzerland, voicemail' => [['country' => '', 'number' => '+41 860 79 123 45 67'], '+41860791234567'];
-        yield 'Switzerland, voicemail national with trunk zero' => [['country' => '41', 'number' => '0860 79 123 45 67'], '+41860791234567'];
+        yield 'Switzerland, voicemail' => [['country' => '', 'number' => '+41 860 99 123 45 67'], '+41860991234567'];
+        yield 'Switzerland, voicemail national with trunk zero' => [['country' => '41', 'number' => '0860 99 123 45 67'], '+41860991234567'];
         yield 'Germany, short Berlin number' => [['country' => '41', 'number' => '+49 30 000000'], '+4930000000'];
         yield 'Germany, chosen code' => [['country' => '49', 'number' => '030 000000'], '+4930000000'];
         yield 'United States' => [['country' => '41', 'number' => '+1 202 555 0100'], '+12025550100'];
@@ -255,9 +255,9 @@ final class BookingInputTest extends TestCase
 
     public static function phoneNumbers(): iterable
     {
-        yield 'national with trunk zero' => [['country' => '41', 'number' => '079 123 45 67'], '+41791234567'];
-        yield 'national without trunk zero' => [['country' => '41', 'number' => '79 123 45 67'], '+41791234567'];
-        yield 'international plus wins over the selector' => [['country' => '49', 'number' => '+41 (0)79 123-45-67'], '+41791234567'];
+        yield 'national with trunk zero' => [['country' => '41', 'number' => '099 123 45 67'], '+41991234567'];
+        yield 'national without trunk zero' => [['country' => '41', 'number' => '99 123 45 67'], '+41991234567'];
+        yield 'international plus wins over the selector' => [['country' => '49', 'number' => '+41 (0)99 123-45-67'], '+41991234567'];
         yield 'international 00 prefix' => [['country' => '', 'number' => '0044 20 7946 0958'], '+442079460958'];
         yield 'three-digit code' => [['country' => '423', 'number' => '234 56 78'], '+4232345678'];
         yield 'Italy keeps its leading zero' => [['country' => '39', 'number' => '06 1234 5678'], '+390612345678'];
@@ -280,8 +280,8 @@ final class BookingInputTest extends TestCase
     public function testFixedDialCodeRefusesAnyOtherCodeInEveryTelephoneField(): void
     {
         $validate = fn (array $input, array $fields = []): array => (new BookingInput())->validate($input, $fields, 'en-GB', true, 10, '41');
-        self::assertSame('+41791234567', $validate($this->input() + ['phone' => ['country' => '', 'number' => '079 123 45 67']])['invitee_phone']);
-        self::assertSame('+41791234567', $validate($this->input() + ['phone' => ['country' => '41', 'number' => '+41 79 123 45 67']])['invitee_phone']);
+        self::assertSame('+41991234567', $validate($this->input() + ['phone' => ['country' => '', 'number' => '099 123 45 67']])['invitee_phone']);
+        self::assertSame('+41991234567', $validate($this->input() + ['phone' => ['country' => '41', 'number' => '+41 99 123 45 67']])['invitee_phone']);
 
         foreach ([['country' => '49', 'number' => '30 1234567'], ['country' => '41', 'number' => '+49 30 1234567'],
             ['country' => '', 'number' => '0049 30 1234567']] as $phone) {
@@ -295,7 +295,7 @@ final class BookingInputTest extends TestCase
 
         $fields = [['id' => 3, 'type' => 'tel', 'required' => 0, 'options' => null]];
         try {
-            $validate($this->input() + ['phone' => ['country' => '41', 'number' => '791234567'], 'fields' => [3 => ['country' => '', 'number' => '+44 20 7946 0958']]], $fields);
+            $validate($this->input() + ['phone' => ['country' => '41', 'number' => '991234567'], 'fields' => [3 => ['country' => '', 'number' => '+44 20 7946 0958']]], $fields);
             self::fail('A custom telephone field accepted another calling code.');
         } catch (BookingValidationException $e) {
             self::assertSame(['field-3' => 'COM_APPOINTMENTS_BOOKING_ERROR_FIELD_INVALID'], $e->fieldErrors);
@@ -308,10 +308,10 @@ final class BookingInputTest extends TestCase
     public function testFixedPhoneTakesPrecedenceOverACustomTelephoneField(): void
     {
         $fields = [['id' => 3, 'type' => 'tel', 'required' => 0, 'options' => null]];
-        $input = $this->input() + ['phone' => ['country' => '41', 'number' => '791234567'],
+        $input = $this->input() + ['phone' => ['country' => '41', 'number' => '991234567'],
             'fields' => [3 => ['country' => '49', 'number' => '30 1234567']]];
         $row = (new BookingInput())->validate($input, $fields, 'en-GB', true);
-        self::assertSame('+41791234567', $row['invitee_phone']);
+        self::assertSame('+41991234567', $row['invitee_phone']);
         self::assertSame('+49301234567', json_decode($row['custom_fields'], true)['3']);
 
         // Without a telephone location the fixed field is not part of the form and is ignored.
