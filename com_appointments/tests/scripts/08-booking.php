@@ -663,6 +663,46 @@ try {
     } finally {
         $db->query("DELETE FROM {$prefix}appointments_fields WHERE label LIKE '" . $db->real_escape_string($fieldTitle) . "%'");
     }
+
+    // «Prefill link» of a custom field: company or title of a text field, one field per value and
+    // event type, marked on the booking form for booking.js. Other types never carry a value.
+    $prefillTitle = $tag . '-prefill';
+    $prefillRow = static fn (string $label): ?array => $db->query("SELECT id, prefill_key FROM {$prefix}appointments_fields WHERE label='"
+        . $db->real_escape_string($label) . "'")->fetch_assoc();
+    try {
+        $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-company', 'type' => 'text', 'prefill_key' => 'company',
+            'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
+        $companyField = $prefillRow($prefillTitle . '-company');
+        $check($companyField !== null && $companyField['prefill_key'] === 'company', 'The field form stores the prefill value of a text field');
+        $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-second', 'type' => 'textarea', 'prefill_key' => 'company',
+            'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
+        $check($prefillRow($prefillTitle . '-second') === null, 'A second field of the event type for the same prefill value is refused');
+        // A field in the trash no longer holds its prefill value.
+        $db->query("UPDATE {$prefix}appointments_fields SET published=-2 WHERE id=" . (int) ($companyField['id'] ?? 0));
+        $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-replacement', 'type' => 'text', 'prefill_key' => 'company',
+            'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
+        $replacement = $prefillRow($prefillTitle . '-replacement');
+        $check($replacement !== null && $replacement['prefill_key'] === 'company', 'A trashed field leaves its prefill value to another field');
+        $db->query("DELETE FROM {$prefix}appointments_fields WHERE id=" . (int) ($replacement['id'] ?? 0));
+        $db->query("UPDATE {$prefix}appointments_fields SET published=1 WHERE id=" . (int) ($companyField['id'] ?? 0));
+        $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-choice', 'type' => 'checkbox', 'prefill_key' => 'title',
+            'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
+        $choiceField = $prefillRow($prefillTitle . '-choice');
+        $check($choiceField !== null && $choiceField['prefill_key'] === '', 'A checkbox never takes a prefill value');
+        $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-unknown', 'type' => 'text', 'prefill_key' => 'email',
+            'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
+        $unknownField = $prefillRow($prefillTitle . '-unknown');
+        $check($unknownField === null || $unknownField['prefill_key'] === '', 'An unknown prefill value is never stored');
+        $xpath = $show($eventIds[1], $freeSlot);
+        $input = $xpath->query('//input[@id="booking-field-' . (int) ($companyField['id'] ?? 0) . '"]')->item(0);
+        $root = $xpath->query('//*[@data-appointments-booking]')->item(0);
+        $check($input instanceof DOMElement && $input->getAttribute('data-appointments-prefill') === 'company'
+            && $xpath->query('//*[@data-appointments-prefill="title"]')->length === 0
+            && $root instanceof DOMElement && $root->getAttribute('data-appointments-eventtype') === (string) $eventIds[1],
+            'The booking form marks the company field and names the event type for the prefill link');
+    } finally {
+        $db->query("DELETE FROM {$prefix}appointments_fields WHERE label LIKE '" . $db->real_escape_string($prefillTitle) . "%'");
+    }
 } catch (Throwable $e) {
     echo 'FAIL ' . $e->getMessage() . "\n";
     $failures++;

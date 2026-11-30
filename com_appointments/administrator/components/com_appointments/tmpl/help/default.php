@@ -46,6 +46,8 @@ $sections = [
     ]],
     // Optional direct CRM transfer (Service/Close, CloseController, dashboard section).
     'close' => ['COM_APPOINTMENTS_HELP_CLOSE_TITLE', []],
+    // Prefill link: the visitor's details in the address fragment of the booking page (booking.js, FieldTable).
+    'prefill' => ['COM_APPOINTMENTS_HELP_PREFILL_TITLE', []],
     // The routines of plg_task_appointments and the tasks the installer creates (script.php).
     'tasks' => ['COM_APPOINTMENTS_HELP_TASKS_TITLE', []],
     // The bundled plugins link their Help button and option note to this anchor (#help-plugins).
@@ -221,7 +223,10 @@ $blocks = [
         ]],
         ['p', 'COM_APPOINTMENTS_HELP_CLOSE_SETUP_INVALID'],
         ['h3', 'COM_APPOINTMENTS_HELP_CLOSE_SENT_TITLE'],
-        ['ul', ['COM_APPOINTMENTS_HELP_CLOSE_SENT_PERSON', 'COM_APPOINTMENTS_HELP_CLOSE_SENT_BOOKING', 'COM_APPOINTMENTS_HELP_CLOSE_SENT_NEVER']],
+        ['ul', [
+            'COM_APPOINTMENTS_HELP_CLOSE_SENT_PERSON', 'COM_APPOINTMENTS_HELP_CLOSE_SENT_BOOKING', 'COM_APPOINTMENTS_HELP_CLOSE_FIELDS',
+            'COM_APPOINTMENTS_HELP_CLOSE_TASK', 'COM_APPOINTMENTS_HELP_CLOSE_SENT_NEVER',
+        ]],
         ['p', 'COM_APPOINTMENTS_HELP_CLOSE_WHEN'],
         ['p', 'COM_APPOINTMENTS_HELP_CLOSE_NOTHING_DELETED'],
         ['p', 'COM_APPOINTMENTS_HELP_CLOSE_RETENTION'],
@@ -238,6 +243,18 @@ $blocks = [
             'COM_APPOINTMENTS_HELP_CLOSE_RECONCILE_1', 'COM_APPOINTMENTS_HELP_CLOSE_RECONCILE_2', 'COM_APPOINTMENTS_HELP_CLOSE_RECONCILE_3',
         ]],
         ['p', 'COM_APPOINTMENTS_HELP_CLOSE_RECONCILE_LIMIT'],
+    ],
+    'prefill' => [
+        ['p', 'COM_APPOINTMENTS_HELP_PREFILL_INTRO'],
+        ['ul', [
+            'COM_APPOINTMENTS_HELP_PREFILL_KEY_NAMES', 'COM_APPOINTMENTS_HELP_PREFILL_KEY_PHONE',
+            'COM_APPOINTMENTS_HELP_PREFILL_KEY_COMPANY', 'COM_APPOINTMENTS_HELP_PREFILL_KEY_FIELD',
+        ]],
+        ['p', 'COM_APPOINTMENTS_HELP_PREFILL_BEHAVIOUR'],
+        ['h3', 'COM_APPOINTMENTS_HELP_PREFILL_CLOSE_TITLE'],
+        ['p', 'COM_APPOINTMENTS_HELP_PREFILL_CLOSE_EXAMPLE'],
+        ['p', 'COM_APPOINTMENTS_HELP_PREFILL_CLOSE_LINK'],
+        ['p', 'COM_APPOINTMENTS_HELP_PREFILL_CLOSE_NOTE'],
     ],
     'tasks' => [
         ['p', 'COM_APPOINTMENTS_HELP_TASKS_INTRO'],

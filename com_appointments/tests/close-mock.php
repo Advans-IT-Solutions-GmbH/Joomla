@@ -87,7 +87,7 @@ namespace {
             $this->pdo->exec('CREATE TABLE test_appointments_close_delivery (
                 booking_id INTEGER PRIMARY KEY, profile TEXT, uid TEXT, target_sequence INTEGER, state TEXT, operation TEXT,
                 reason TEXT, binding TEXT, organization_id TEXT, lead_id TEXT, contact_id TEXT, contact_created INTEGER, activity_id TEXT,
-                attempts INTEGER, next_attempt INTEGER, last_attempt INTEGER, mac TEXT, match_rule TEXT, match_candidates TEXT)');
+                attempts INTEGER, next_attempt INTEGER, last_attempt INTEGER, mac TEXT, match_rule TEXT, match_candidates TEXT, task_id TEXT, changes TEXT)');
             $this->pdo->exec('CREATE TABLE test_appointments_close_limits (profile TEXT PRIMARY KEY, paused_until INTEGER)');
             $this->pdo->exec('CREATE TABLE test_appointments_close_credentials (eventtype_id INTEGER PRIMARY KEY, secret TEXT,
                 modified_utc TEXT, modified_by INTEGER)');
@@ -97,10 +97,10 @@ namespace {
                 state INTEGER, custom_fields TEXT, guest_emails TEXT, conference_url TEXT, attribution TEXT)');
             $this->pdo->exec('CREATE TABLE test_appointments_eventtypes (id INTEGER PRIMARY KEY, title TEXT)');
             $this->pdo->exec("INSERT INTO test_appointments_eventtypes VALUES (1,'Synthetic first call'),(2,'Synthetic IT call'),"
-                . "(3,'Synthetic product call'),(4,'Synthetic unrouted call'),(5,'Synthetic activity call'),(6,'Synthetic campaign call')");
+                . "(3,'Synthetic product call'),(4,'Synthetic unrouted call'),(5,'Synthetic activity call'),(6,'Synthetic campaign call'),(7,'Synthetic review call')");
             $this->pdo->exec('CREATE TABLE test_appointments_fields (id INTEGER PRIMARY KEY, label TEXT)');
             $this->pdo->exec("INSERT INTO test_appointments_fields VALUES (11,'Company'),(12,'Role'),(13,'Topic'),(14,'Systems'),"
-                . "(31,'Company or club'),(32,'Request type'),(33,'Excel version'),(99,'Never transferred')");
+                . "(31,'Company or club'),(32,'Request type'),(33,'Excel version'),(71,'Company'),(72,'Function'),(73,'Employees'),(74,'Topics'),(75,'Message'),(99,'Never transferred')");
             $this->pdo->exec('CREATE TABLE test_appointments_privacy_cleanup (request_id INTEGER)');
             $this->pdo->exec('CREATE TABLE test_appointments_privacy_outcomes (request_id INTEGER PRIMARY KEY, complete INTEGER)');
             $this->pdo->exec('CREATE TABLE test_appointments_privacy_staff (request_id INTEGER PRIMARY KEY, payload TEXT)');
@@ -180,6 +180,8 @@ namespace {
         public string $mode = 'ok';
         public ?string $orgId = null;
         public array $leadFields = ['cf_origin' => false, 'cf_funnel' => false, 'cf_systems' => true, 'cf_product' => false];
+        /** Contact custom fields: cf_ ID => accepts multiple values. */
+        public array $contactFields = [];
         /** cf_ ID => name in the lead field catalog; the ID itself where none is set. */
         public array $fieldNames = [];
         /** cf_ ID => the choices a choices field accepts. */
@@ -212,14 +214,27 @@ namespace {
                 $queryWords = $mode === 'full_words'
                     ? array_values(array_filter(preg_split('/\s+/u', mb_strtolower(trim($value))) ?: []))
                     : [];
-                $found = array_values(array_filter($this->contacts, static function (array $contact) use ($condition, $value): bool {
+                $found = array_values(array_filter($this->contacts, static function (array $contact) use ($condition, $value, $mode): bool {
                     return match ($condition['related_object_type'] ?? '') {
-                        'contact_email' => in_array(strtolower($value), array_map(static fn ($e) => strtolower($e['email']), $contact['emails'] ?? []), true),
+                        // A domain asked for as words finds the addresses at that domain, like Close's word search.
+                        'contact_email' => $mode === 'full_words'
+                            ? array_filter($contact['emails'] ?? [], static fn ($e) => str_ends_with(strtolower($e['email']), '@' . strtolower($value))) !== []
+                            : in_array(strtolower($value), array_map(static fn ($e) => strtolower($e['email']), $contact['emails'] ?? []), true),
                         'contact_phone' => in_array($value, array_column($contact['phones'] ?? [], 'phone'), true),
                         default => false,
                     };
                 }));
-                if ($this->searches[array_key_last($this->searches)] === 'contact_name' && $mode === 'full_words') {
+                if (($condition['field']['object_type'] ?? '') === 'lead') {
+                    // The lead name search of the duplicate check: leads whose name has all the words.
+                    $this->searches[array_key_last($this->searches)] = 'lead_name';
+                    $found = [];
+                    foreach ($this->objects as $id => $object) {
+                        $words = array_values(array_filter(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower((string) ($object['name'] ?? ''))) ?: []));
+                        if (str_starts_with($id, 'lead_') && array_diff($queryWords, $words) === []) {
+                            $found[] = ['id' => $id, 'name' => $object['name']];
+                        }
+                    }
+                } elseif ($this->searches[array_key_last($this->searches)] === 'contact_name' && $mode === 'full_words') {
                     $found = array_values(array_filter($this->contacts, static function (array $contact) use ($queryWords): bool {
                         $nameWords = array_values(array_filter(preg_split('/\s+/u',
                             mb_strtolower(trim((string) ($contact['name'] ?? '')))) ?: []));
@@ -284,9 +299,29 @@ namespace {
                 }
                 return ['code' => 200, 'data' => ['id' => $match[1]] + $this->objects[$match[1]]];
             }
+            if ($method === 'GET' && preg_match('~^/api/v1/custom_field/contact/(cf_\w+)/$~', $path, $match)) {
+                return isset($this->contactFields[$match[1]]) ? ['code' => 200, 'data' => ['id' => $match[1], 'type' => 'text',
+                    'accepts_multiple_values' => $this->contactFields[$match[1]]]] : ['code' => 404, 'body' => '{}'];
+            }
+            if ($method === 'GET' && preg_match('~^/api/v1/custom_field/contact/\?_limit=(\d+)&_skip=(\d+)$~', $path, $match)) {
+                $fields = [];
+                foreach ($this->contactFields as $id => $multiple) {
+                    $fields[] = ['id' => $id, 'name' => $this->fieldNames[$id] ?? $id, 'type' => 'text', 'accepts_multiple_values' => $multiple];
+                }
+                return ['code' => 200, 'data' => ['data' => array_slice($fields, (int) $match[2], (int) $match[1]),
+                    'has_more' => count($fields) > (int) $match[2] + (int) $match[1]]];
+            }
+            if ($method === 'PUT' && preg_match('~^/api/v1/contact/(cont_\w+)/$~', $path, $match) && isset($this->contacts[$match[1]])) {
+                if ($this->mode === 'contact503') {
+                    return ['code' => 503];
+                }
+                $this->contacts[$match[1]] = array_replace($this->contacts[$match[1]], $payload);
+                return ['code' => 200, 'data' => $this->contacts[$match[1]]];
+            }
             if ($method === 'GET' && preg_match('~^/api/v1/custom_field/lead/(cf_\w+)/$~', $path, $match)) {
                 return isset($this->leadFields[$match[1]]) ? ['code' => 200, 'data' => ['id' => $match[1],
-                    'accepts_multiple_values' => $this->leadFields[$match[1]]]] : ['code' => 404, 'body' => '{}'];
+                    'accepts_multiple_values' => $this->leadFields[$match[1]]] + (isset($this->choices[$match[1]])
+                        ? ['type' => 'choices', 'choices' => $this->choices[$match[1]]] : ['type' => 'text'])] : ['code' => 404, 'body' => '{}'];
             }
             if ($method === 'GET' && $path === '/api/v1/custom_activity/actitype_synthetic/') {
                 return ['code' => 200, 'data' => ['id' => 'actitype_synthetic', 'fields' => array_map(static fn ($id) =>
@@ -294,11 +329,45 @@ namespace {
                         'cf_event', 'cf_campaign', 'cf_new', 'cf_topic', 'cf_match'])]];
             }
             if ($method === 'POST' && $path === '/api/v1/lead/') {
+                foreach ($this->choices as $field => $allowed) {
+                    foreach ((array) ($payload['custom.' . $field] ?? []) as $value) {
+                        if (!in_array($value, $allowed, true)) {
+                            return ['code' => 400, 'body' => '{"field-errors":{}}'];
+                        }
+                    }
+                }
                 $lead = 'lead_' . $this->org . ++$this->next;
                 $contact = 'cont_' . $this->org . $this->next;
                 $this->objects[$lead] = $payload;
                 $this->contacts[$contact] = ['id' => $contact, 'lead_id' => $lead] + $payload['contacts'][0];
+                if ($this->mode === 'leadtimeout') {
+                    throw new \RuntimeException('Synthetic timeout after remote write.');
+                }
                 return ['code' => 200, 'data' => ['id' => $lead, 'contacts' => [['id' => $contact]]]];
+            }
+            if ($method === 'POST' && $path === '/api/v1/contact/') {
+                // A new contact on an existing lead.
+                if (!isset($this->objects[$payload['lead_id'] ?? '']) || $this->mode === 'contact400') {
+                    return ['code' => 400, 'body' => '{}'];
+                }
+                $contact = 'cont_' . $this->org . ++$this->next;
+                $this->contacts[$contact] = ['id' => $contact] + $payload;
+                return ['code' => 200, 'data' => $this->contacts[$contact]];
+            }
+            if ($method === 'POST' && $path === '/api/v1/task/') {
+                $id = 'task_' . $this->org . ++$this->next;
+                $this->objects[$id] = $payload + ['id' => $id];
+                if ($this->mode === 'tasktimeout') {
+                    throw new \RuntimeException('Synthetic timeout after remote write.');
+                }
+                if (isset($payload['assigned_to']) && $payload['assigned_to'] === 'user_unknown') {
+                    unset($this->objects[$id]);
+                    return ['code' => 400, 'body' => '{}'];
+                }
+                return ['code' => 200, 'data' => $this->objects[$id]];
+            }
+            if ($method === 'GET' && preg_match('~^/api/v1/task/(task_\w+)/$~', $path, $match)) {
+                return isset($this->objects[$match[1]]) ? ['code' => 200, 'data' => $this->objects[$match[1]]] : ['code' => 404, 'body' => '{}'];
             }
             if ($method === 'GET' && preg_match('~^/api/v1/contact/(cont_\w+)/$~', $path, $match)) {
                 return isset($this->contacts[$match[1]]) ? ['code' => 200, 'data' => $this->contacts[$match[1]]] : ['code' => 404, 'body' => '{}'];
@@ -369,7 +438,8 @@ namespace {
             return $remote[$profile->key]->handle($method, $path, $payload);
         };
     };
-    $translate = static fn (string $key): string => $key;
+    $translate = static fn (string $key): string => ['COM_APPOINTMENTS_CLOSE_CHANGE_LINE' => '%1$s: old «%2$s» → new «%3$s»',
+    'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT' => '%1$s: kept «%2$s», not applied «%3$s»'][$key] ?? $key;
     $queue = new Queue($db, $params, $factory, static fn (array $row): array => $row, $translate, 'Europe/Zurich');
     $all = static function () use (&$remote): array {
         return array_merge(...array_map(static fn (FakeClose $close) => $close->requests, array_values($remote)));
@@ -621,28 +691,43 @@ namespace {
         && $state(47)['match_candidates'] === 'lead_name47a,lead_name47b' && !in_array($state(47)['lead_id'], ['lead_name47a', 'lead_name47b'], true)
         && str_contains($noteOf(47), 'COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES: lead_name47a, lead_name47b'),
         'several name and company matches create a new lead and name the candidates');
-    // Review finding: more contacts with the name than one search page of the e-mail step, only the last
-    // one in the company. The company is checked on every contact with the name before anything is capped.
+    // The name step is bounded: the company of at most 10 leads is read. Here the only contact of the company is
+    // the 11th lead: the step does not ask further, has its own reason, and the leads read are possible duplicates.
     for ($i = 1; $i <= 11; $i++) {
         $seed('cont_same48x' . $i, 'lead_same48x' . $i, $i === 11 ? 'Target AG' : 'Elsewhere ' . $i, 'Sam Same', 'same' . $i . '@example.test', '');
     }
     $leadsBefore = $main->count('POST', '/api/v1/lead/');
+    $requestsBefore = count($main->requests);
     $enrol($person($booking(48, 1, 'sam.private@example.test', ['11' => 'Target AG'] + $lifeSciences), 'Sam', 'Same'));
     $queue->run();
-    $check($state(48)['match_rule'] === 'name_company' && $state(48)['lead_id'] === 'lead_same48x11'
-        && $main->count('POST', '/api/v1/lead/') === $leadsBefore,
-        'the only contact of the company is found among more same-named contacts than one page of the other steps');
-    // Name results beyond one page are read page by page.
+    // Distinct leads: the review task reads the names of the same candidates again.
+    $leadReads = count(array_unique(array_column(array_filter(array_slice($main->requests, $requestsBefore), static fn (array $r): bool => $r[0] === 'GET'
+        && preg_match('~^/api/v1/lead/lead_same48x\d+/\?_fields=id,name$~', $r[1]) === 1), 1)));
+    $check($state(48)['match_rule'] === 'ambiguous_name_limit' && $leadReads === 10
+        && count(explode(',', $state(48)['match_candidates'])) === 10 && !str_contains($state(48)['match_candidates'], 'lead_same48x11')
+        && $main->count('POST', '/api/v1/lead/') === $leadsBefore + 1
+        && str_contains($noteOf(48), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT')
+        && !str_contains($noteOf(48), 'AMBIGUOUS_NAME_COMPANY'),
+        'beyond 10 leads with the name the step stops reading, names its own reason and the leads read');
+    // At most one search page: more contacts with the name than one page are ambiguous, no further page is read.
     for ($i = 1; $i <= 105; $i++) {
         $seed('cont_many49x' . $i, 'lead_many49x' . ($i % 40), $i === 105 ? 'Paged AG' : 'Other ' . ($i % 40), 'Pat Paged', 'pat' . $i . '@example.test', '');
     }
-    $main->objects['lead_many49x25'] = ['name' => 'Paged AG'];
     $main->pages = [];
+    $requestsBefore = count($main->requests);
     $enrol($person($booking(49, 1, 'pat.private@example.test', ['11' => 'Paged AG'] + $lifeSciences), 'Pat', 'Paged'));
     $queue->run();
-    $check(count(array_filter($main->pages, static fn (array $page): bool => is_string($page[0]) && !ctype_digit($page[0]))) >= 1
-        && $state(49)['match_rule'] === 'ambiguous_name_company' && str_contains($state(49)['match_candidates'], 'lead_many49x25'),
-        'the name step follows opaque Close search cursors and decides over all contacts with the name');
+    $leadReads = count(array_unique(array_column(array_filter(array_slice($main->requests, $requestsBefore), static fn (array $r): bool => $r[0] === 'GET'
+        && str_starts_with($r[1], '/api/v1/lead/lead_many49x')), 1)));
+    $check(array_filter($main->pages, static fn (array $page): bool => $page[0] !== null) === [] && $leadReads <= 10
+        && $state(49)['match_rule'] === 'ambiguous_name_limit' && $state(49)['match_candidates'] !== ''
+        && str_contains($noteOf(49), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT'),
+        'the name step reads one search page and at most 10 leads, then stops with its own reason');
+    $limitTask = (new Client(new Profile(['key' => 'limit', 'origin' => 'https://api.close.test', 'eventtypes' => [1], 'review_task' => '1']),
+        static fn (): array => ['code' => 200, 'data' => ['id' => 'lead_x', 'name' => 'X AG']]))
+        ->task(['event_title' => 'Call', 'match_rule' => Client::MATCH_NAME_LIMIT, 'match_candidates' => ''], 'lead_x', 'cont_x', static fn (string $key): string => $key);
+    $check($limitTask['text'] === "COM_APPOINTMENTS_CLOSE_TASK_TEXT\nCOM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT",
+        'the review task names the bounded name step as its reason');
     $check(!str_contains(json_encode($all()), 'NEVER_'), 'the matching sends no unlisted answer, guest or conference capability');
 
     // Rate limits are per profile.
@@ -952,8 +1037,13 @@ namespace {
     $utmSent = json_encode($utmClose->requests);
     $check(!str_contains($utmSent, 'SyntheticClickIdNeverSent') && !str_contains($utmSent, '203.0.113.7')
         && !str_contains($utmSent, 'SyntheticAgentNeverSent') && !str_contains($utmSent, 'ad@example.test')
-        && !str_contains($utmSent, 'search.example.test') && !str_contains($utmSent, 'linkedin'),
-        'no click ID, address, User-Agent, referrer or value of the other visit leaves the website');
+        && !str_contains($utmSent, 'search.example.test\/q') && !str_contains($utmSent, 'linkedin') && !str_contains($utmNote(60), ': /a')
+        && !str_contains($utmSent, 'utm_source=x'),
+        'no click ID, address, User-Agent, referrer URL, query or value of the other visit leaves the website');
+    $check(str_contains($utmNote(60), 'COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN: COM_APPOINTMENTS_CLOSE_ORIGIN_GOOGLE')
+        && str_contains($utmNote(60), 'COM_APPOINTMENTS_CLOSE_NOTE_REFERRER: search.example.test')
+        && str_contains($utmNote(60), 'COM_APPOINTMENTS_CLOSE_NOTE_LANDING: /b'),
+        'the note names the origin channel, the referring domain only and the landing path of the same visit');
 
     // An existing lead: empty campaign fields are filled, a value already there is never overwritten.
     $utmClose->objects['lead_utm61'] = ['name' => 'Known AG', 'custom.cf_utmsource' => 'newsletter', 'custom.cf_utmcampaign' => ''];
@@ -978,7 +1068,9 @@ namespace {
     $queue->run();
     $check($state(62)['state'] === 'done' && $state(63)['state'] === 'done'
         && $utmClose->count('PUT', '/api/v1/lead/lead_utm61/') === $putsBefore
-        && !str_contains($utmNote(63), 'UTM_'), 'a lead with all campaign fields set, or a booking without origin, changes nothing');
+        && str_contains($utmNote(63), 'COM_APPOINTMENTS_CLOSE_NOTE_UTM_SOURCE: –') && str_contains($utmNote(63), 'COM_APPOINTMENTS_CLOSE_NOTE_LANDING: –')
+        && str_contains($utmNote(63), 'COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN: COM_APPOINTMENTS_CLOSE_ORIGIN_UNKNOWN'),
+        'a lead with all campaign fields set, or a booking without origin, changes nothing; the note shows every origin line, unknown ones as –');
 
     // The first campaign visit on request; a last visit without parameters falls back to the first.
     $params->values['close_profiles']['close_profiles3']['utm_touch'] = 'first';
@@ -1142,9 +1234,9 @@ namespace {
         'no request ever writes a custom field definition or a choices list');
     $closeSources = implode("\n", array_map('file_get_contents', glob(dirname(__DIR__) . '/administrator/components/com_appointments/src/Service/Close/*.php')));
     $check(preg_match_all("~request\\('(?:POST|PUT)',\\s*'([^']*)~", $closeSources, $paths) > 0
-        && array_filter($paths[1], static fn (string $path): bool => !preg_match('~^/api/v1/(lead|data/search)/$~', $path)) === []
+        && array_filter($paths[1], static fn (string $path): bool => !preg_match('~^/api/v1/(lead|contact|data/search)/$~', $path)) === []
         && !preg_match('~custom_field[^\n]*(POST|PUT)|(POST|PUT)[^\n]*custom_field~', $closeSources),
-        'no code path writes to a field definition: POST and PUT go to leads, notes, activities and searches only');
+        'no code path writes to a field definition: POST and PUT go to leads, contacts, tasks, notes, activities and searches only');
     foreach ([
         'a funnel field without a value' => ['funnel_value' => ''],
         'a funnel value without a field' => ['funnel_field' => ''],
@@ -1156,6 +1248,345 @@ namespace {
     }
     unset($params->values['close_profiles']['close_profiles3']);
 
+    // Full transfer profile: every form answer in its own lead field (choices through a value mapping), origin
+    // channel, referring domain and landing page as lead fields, all answers in the note, company domain
+    // matching and a review task for every booking.
+    $remote['full'] = new FakeClose('full');
+    $fullClose = $remote['full'];
+    $fullClose->leadFields = ['cf_size' => false, 'cf_topics' => true, 'cf_message' => false, 'cf_herkunft' => false,
+        'cf_referrer' => false, 'cf_landing' => false];
+    $fullClose->contactFields = ['cf_functiontext' => false];
+    $fullClose->fieldNames = ['cf_herkunft' => 'S - Herkunft', 'cf_functiontext' => 'Funktion im eigenen Wortlaut'];
+    $fullClose->choices = ['cf_size' => ['1-10', '11-50'], 'cf_topics' => ['Schulung', 'Beratung', 'Support'],
+        'cf_herkunft' => ['Google', 'Bing', 'LinkedIn', 'Direkt', 'E-Mail', 'Andere Website', 'Unbekannt']];
+    $profileFull = ['key' => 'full', 'eventtypes' => ['7'], 'origin' => 'https://full.example.test', 'credential_env' => 'SYNTHETIC_FULL_KEY',
+        'delivery' => 'note', 'lead_name' => '71', 'contact_title' => '72', 'note_all_answers' => '1', 'utm_transfer' => '1',
+        'origin_field' => 's - herkunft', 'referrer_field' => 'cf_referrer', 'landing_field' => 'cf_landing',
+        'origin_values' => '{"google":"Google","bing":"Bing","linkedin":"LinkedIn","direct":"Direkt","email":"E-Mail","other_website":"Andere Website","unknown":"Unbekannt"}',
+        'answer_fields' => '{"73":{"field":"cf_size","values":{"up to 10":"1-10","11 to 50":"11-50"}},'
+            . '"74":{"field":"cf_topics","values":{"Training":"Schulung","Consulting":"Beratung"}},"75":"cf_message",'
+            . '"72":{"field":"funktion im eigenen  wortlaut","object":"contact"}}',
+        'match_domain' => '1', 'free_domains' => 'free-provider.test', 'review_task' => '1', 'review_task_user' => 'user_reviewer'];
+    $params->values['close_profiles']['close_profiles4'] = $profileFull;
+    $fullBooking = static fn (int $id, string $email, array $answers, ?string $attribution = null): array => ['attribution' => $attribution]
+        + $booking($id, 7, $email, $answers);
+    $fullNote = static fn (int $id): string => (string) ($fullClose->objects[$state($id)['activity_id'] ?? '']['note'] ?? '');
+    $fullPaths = static fn (int $from): array => array_map(static fn (array $r): string => $r[0] . ' ' . $r[1], array_slice($fullClose->requests, $from));
+    $fullAnswers = ['71' => 'Synthetic Muster AG', '72' => 'CFO', '73' => 'up to 10', '74' => ['Training', 'Consulting', 'Other'], '75' => 'Please call me'];
+
+    // A new lead: named like the company, the function as contact title, every answer and the origin in its field.
+    \Joomla\CMS\Log\Log::$entries = [];
+    $before = count($fullClose->requests);
+    $enrol($fullBooking(80, 'anna@muster-full.test', $fullAnswers, $origin($firstTouch, $lastTouch)));
+    $queue->run();
+    $lead80 = $fullClose->objects[$state(80)['lead_id']] ?? [];
+    $check($state(80)['state'] === 'done' && $state(80)['match_rule'] === 'none' && ($lead80['name'] ?? '') === 'Synthetic Muster AG'
+        && ($lead80['contacts'][0]['title'] ?? '') === 'CFO' && ($lead80['contacts'][0]['custom.cf_functiontext'] ?? '') === 'CFO'
+        && !isset($lead80['custom.cf_functiontext']),
+        'a new lead is named like the company; the function is the contact title and fills the contact field, configured by name');
+    $check(($lead80['custom.cf_size'] ?? null) === '1-10' && ($lead80['custom.cf_topics'] ?? null) === ['Schulung', 'Beratung']
+        && ($lead80['custom.cf_message'] ?? null) === 'Please call me',
+        'each answer reaches its lead field, a choice answer as its mapped Close value, free text as written');
+    $check(($lead80['custom.cf_herkunft'] ?? null) === 'Google' && ($lead80['custom.cf_referrer'] ?? null) === 'search.example.test'
+        && ($lead80['custom.cf_landing'] ?? null) === '/b', 'origin channel, referring domain and landing path fill their lead fields');
+    $check(count(\Joomla\CMS\Log\Log::$entries) === 1 && str_contains(\Joomla\CMS\Log\Log::$entries[0], 'cf_topics')
+        && str_contains(\Joomla\CMS\Log\Log::$entries[0], 'booking 80') && !str_contains(\Joomla\CMS\Log\Log::$entries[0], 'Other'),
+        'an answer that is no choice of its field is left out of the field and logged without its value');
+    $task80 = $fullClose->objects[$state(80)['task_id']] ?? [];
+    $check(($task80['_type'] ?? '') === 'lead' && ($task80['lead_id'] ?? '') === $state(80)['lead_id']
+        && ($task80['contact_id'] ?? '') === $state(80)['contact_id'] && ($task80['assigned_to'] ?? '') === 'user_reviewer'
+        && ($task80['is_complete'] ?? null) === false && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D', (string) ($task80['date'] ?? '')) === 1
+        && str_starts_with((string) ($task80['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_TASK_TEXT')
+        && !str_contains((string) $task80['text'], 'DUPLICATES'), 'every booking creates a review task due now, assigned to the profile user');
+    $paths80 = $fullPaths($before);
+    $check(array_search('POST /api/v1/task/', $paths80, true) < array_search('POST /api/v1/activity/note/', $paths80, true),
+        'the review task is created before the booking note');
+    foreach (['Company: Synthetic Muster AG', 'Function: CFO', 'Employees: up to 10', 'Topics: Training, Consulting, Other',
+        'Message: Please call me', 'Never transferred: NEVER_EXPORT', 'COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN: COM_APPOINTMENTS_CLOSE_ORIGIN_GOOGLE',
+        'COM_APPOINTMENTS_CLOSE_NOTE_REFERRER: search.example.test', 'COM_APPOINTMENTS_CLOSE_NOTE_LANDING: /b',
+        'COM_APPOINTMENTS_CLOSE_NOTE_UTM_SOURCE: google', 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_NONE'] as $expected) {
+        $check(str_contains($fullNote(80), $expected), 'the note contains ' . $expected);
+    }
+    $check(!str_contains(json_encode($fullClose->requests), 'search.example.test\/q') && !str_contains(json_encode($fullClose->requests), 'SyntheticClickIdNeverSent'),
+        'no referrer URL or click ID reaches Close');
+
+    // Rescheduling updates the note and never creates a second task.
+    $tasks = $fullClose->count('POST', '/api/v1/task/');
+    $mutate($fullBooking(80, 'anna@muster-full.test', $fullAnswers, $origin($firstTouch, $lastTouch)),
+        ['sequence' => 1, 'start_utc' => '2027-01-11 10:00:00', 'end_utc' => '2027-01-11 10:30:00']);
+    $queue->run();
+    $check($state(80)['state'] === 'done' && $fullClose->count('POST', '/api/v1/task/') === $tasks
+        && $fullClose->count('PUT', '/api/v1/activity/note/' . $state(80)['activity_id'] . '/') === 1,
+        'a change of the booking updates the note, the task stays the one of the first transfer');
+
+    // An existing person (e-mail): a new form answer replaces the value in Close, origin fields are only filled
+    // while empty, the name stays, and a task is still created.
+    $fullClose->objects['lead_fullknown'] = ['name' => 'Known Muster AG', 'custom.cf_size' => '11-50', 'custom.cf_herkunft' => ''];
+    $fullClose->contacts['cont_fullknown'] = ['id' => 'cont_fullknown', 'lead_id' => 'lead_fullknown', 'name' => 'Known Person',
+        'emails' => [['email' => 'known@muster-known.test']], 'title' => 'Old title'];
+    $before = count($fullClose->requests);
+    $enrol($fullBooking(81, 'known@muster-known.test', ['71' => 'Other Name AG', '72' => 'Owner', '73' => 'up to 10', '74' => ['Consulting'], '75' => 'Text'],
+        $origin([], ['utm_source' => 'bing', 'utm_medium' => 'cpc'])));
+    $queue->run();
+    $put81 = array_values(array_filter(array_slice($fullClose->requests, $before),
+        static fn (array $r): bool => $r[0] === 'PUT' && $r[1] === '/api/v1/lead/lead_fullknown/'));
+    $check($state(81)['state'] === 'done' && $state(81)['match_rule'] === 'email' && $state(81)['lead_id'] === 'lead_fullknown'
+        && $fullClose->count('POST', '/api/v1/lead/') === 1 && count($put81) === 1
+        && $put81[0][2] === ['custom.cf_herkunft' => 'Bing', 'custom.cf_referrer' => 'search.example.test', 'custom.cf_landing' => '/b',
+            'custom.cf_size' => '1-10', 'custom.cf_topics' => ['Beratung'], 'custom.cf_message' => 'Text'],
+        'an existing lead gets its empty origin fields and the new answers, never the company answer as its name');
+    $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '1-10'
+        && ($fullClose->objects[$state(81)['task_id']]['lead_id'] ?? '') === 'lead_fullknown',
+        'a new answer replaces the earlier value, the lead name stays, and the booking still gets its review task');
+    $task81 = (string) ($fullClose->objects[$state(81)['task_id']]['text'] ?? '');
+    $check(str_contains($task81, 'Employees: old «11-50» → new «1-10»') && !str_contains($task81, 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE')
+        && str_contains($fullNote(81), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- Employees: old «11-50» → new «1-10»"),
+        'task and note name the replaced value of the existing lead, old and new');
+    $check(str_contains((string) ($fullClose->objects[$state(80)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE')
+        && str_contains($fullNote(80), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- COM_APPOINTMENTS_CLOSE_CHANGES_NONE"),
+        'a booking that replaced nothing says so in task and note');
+    $check(str_starts_with((string) $state(81)['changes'], 'v1:') && !str_contains((string) $state(81)['changes'], '11-50')
+        && (string) $state(80)['changes'] === '', 'the replaced values are kept sealed in the transfer record only');
+    $check(($fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] ?? '') === 'Owner' && $fullClose->contacts['cont_fullknown']['title'] === 'Old title',
+        'an empty contact field of an existing contact is filled, its title stays');
+    $enrol($fullBooking(90, 'known@muster-known.test', ['72' => 'Managing director'], $origin([], ['utm_source' => 'linkedin'])));
+    $queue->run();
+    $check($state(90)['state'] === 'done' && $fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] === 'Managing director'
+        && $fullClose->contacts['cont_fullknown']['title'] === 'Old title' && $fullClose->count('PUT', '/api/v1/contact/cont_fullknown/') === 2,
+        'a new answer replaces the contact field, the contact title stays');
+    $check(str_contains((string) ($fullClose->objects[$state(90)['task_id']]['text'] ?? ''), 'Function: old «Owner» → new «Managing director»'),
+        'a replaced contact field is named in the task');
+    // The replaced values are committed before the first write: a failed contact update after a written lead
+    // update loses none of them, and the retry names both.
+    $fullClose->objects['lead_retry'] = ['name' => 'Retry AG', 'custom.cf_size' => '11-50'];
+    $fullClose->contacts['cont_retry'] = ['id' => 'cont_retry', 'lead_id' => 'lead_retry', 'name' => 'Retry Person',
+        'emails' => [['email' => 'retry@retry-ag.test']], 'custom.cf_functiontext' => 'Old function'];
+    $fullClose->mode = 'contact503';
+    $enrol($fullBooking(96, 'retry@retry-ag.test', ['72' => 'New function', '73' => 'up to 10']));
+    $queue->run();
+    $check($state(96)['state'] === 'retry' && $state(96)['contact_id'] === '' && $fullClose->objects['lead_retry']['custom.cf_size'] === '1-10'
+        && $fullClose->contacts['cont_retry']['custom.cf_functiontext'] === 'Old function' && str_starts_with((string) $state(96)['changes'], 'v1:'),
+        'a failed contact update after a written lead update keeps the sealed replaced values');
+    $fullClose->mode = 'ok';
+    $GLOBALS['close_mock_time'] = ($GLOBALS['close_mock_time'] ?? time()) + 3600;
+    $queue->run();
+    // A run that resumed the matching phase stops after it; the next run continues.
+    $queue->run();
+    $task96 = (string) ($fullClose->objects[$state(96)['task_id']]['text'] ?? '');
+    $check($state(96)['state'] === 'done' && str_contains($task96, 'Employees: old «11-50» → new «1-10»')
+        && str_contains($task96, 'Function: old «Old function» → new «New function»') && !str_contains($task96, 'CHANGES_NONE')
+        && str_contains($fullNote(96), 'Employees: old «11-50» → new «1-10»'),
+        'the retry names the lead value written by the failed attempt and the contact value it writes now');
+    $check(Client::changeLines(null, [], static fn (string $key): string => $key) === ['COM_APPOINTMENTS_CLOSE_CHANGES_UNKNOWN'],
+        'replaced values that were not recorded are reported as not determinable, never as none');
+    $long = str_repeat('x', 300);
+    $lines = Client::changeLines([['question' => 73, 'old' => $long, 'new' => 'b'], ['question' => 77, 'old' => 'a', 'new' => 'c']],
+        [73 => 'Employees'], static fn (string $key): string => '%1$s: old «%2$s» → new «%3$s»');
+    $check(count($lines) === 2 && mb_strlen($lines[0]) < 160 && str_contains($lines[0], '…') && $lines[1] === '#77: old «a» → new «c»',
+        'long values are shortened and a field without label is named by its ID');
+    $check($fullClose->objects['lead_fullknown']['custom.cf_herkunft'] === 'Bing' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '1-10'
+        && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Text',
+        'a later origin never replaces the first one, and answers left empty never clear a value');
+    $fieldPuts = static fn (): int => $fullClose->count('PUT', '/api/v1/lead/lead_fullknown/') + $fullClose->count('PUT', '/api/v1/contact/cont_fullknown/');
+    $putsBefore = $fieldPuts();
+    $enrol($fullBooking(95, 'known@muster-known.test', ['72' => 'Managing director', '73' => 'up to 10', '74' => ['Consulting'], '75' => 'Text']));
+    $queue->run();
+    $check($state(95)['state'] === 'done' && $fieldPuts() === $putsBefore,
+'answers equal to the values in Close write nothing');
+
+    // A new person of a known company domain: a new contact on that lead, no new lead, nothing merged.
+    $leadsBefore = $fullClose->count('POST', '/api/v1/lead/');
+    $enrol($fullBooking(82, 'new.person@Muster-Known.test', ['71' => 'Known Muster', '72' => 'Head of IT', '74' => ['Training']]));
+    $queue->run();
+    $contact82 = $fullClose->contacts[$state(82)['contact_id']] ?? [];
+    $check($state(82)['state'] === 'done' && $state(82)['match_rule'] === 'domain' && $state(82)['lead_id'] === 'lead_fullknown'
+        && (int) $state(82)['contact_created'] === 1 && $fullClose->count('POST', '/api/v1/lead/') === $leadsBefore
+        && ($contact82['lead_id'] ?? '') === 'lead_fullknown' && ($contact82['title'] ?? '') === 'Head of IT'
+        && ($contact82['emails'][0]['email'] ?? '') === 'new.person@Muster-Known.test' && ($contact82['custom.cf_functiontext'] ?? '') === 'Head of IT',
+        'a new person whose company domain is known becomes a new contact of that lead');
+    // Found only by the company domain: the lead is not this person's own record. Its fields are filled where
+    // empty only; a differing answer stays out of Close and is named in the task as a proposal.
+    $task82 = (string) ($fullClose->objects[$state(82)['task_id']]['text'] ?? '');
+    $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_topics'] === ['Beratung']
+        && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Text'
+        && str_contains($fullNote(82), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_DOMAIN')
+        && str_contains($fullNote(82), 'COM_APPOINTMENTS_CLOSE_NOTE_NEW_CONTACT: COM_APPOINTMENTS_CLOSE_NOTE_YES')
+        && ($fullClose->objects[$state(82)['task_id']]['contact_id'] ?? '') === $state(82)['contact_id'],
+        'the lead of the domain keeps its name and its present answers; note and task name the new contact');
+    $check(str_contains($task82, 'Topics: kept «Beratung», not applied «Schulung»') && !str_contains($task82, 'old «Beratung»')
+        && str_contains($fullNote(82), '- Topics: kept «Beratung», not applied «Schulung»'),
+        'task and note name the differing answer of a domain match as not applied');
+    // An empty field of the domain's lead is filled.
+    $fullClose->objects['lead_fullknown']['custom.cf_message'] = '';
+    $enrol($fullBooking(97, 'third.person@muster-known.test', ['75' => 'Fill me', '74' => ['Consulting']]));
+    $queue->run();
+    $check($state(97)['match_rule'] === 'domain' && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Fill me'
+        && $fullClose->objects['lead_fullknown']['custom.cf_topics'] === ['Beratung']
+        && str_contains((string) ($fullClose->objects[$state(97)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE'),
+        'a domain match fills an empty lead field, and an equal answer is no proposal');
+
+    // Free mail domains never identify a company: built-in and the profile's own list.
+    $fullClose->contacts['cont_gmailx'] = ['id' => 'cont_gmailx', 'lead_id' => 'lead_gmailx', 'name' => 'Someone', 'emails' => [['email' => 'someone@gmail.com']]];
+    $fullClose->contacts['cont_freex'] = ['id' => 'cont_freex', 'lead_id' => 'lead_freex', 'name' => 'Someone', 'emails' => [['email' => 'a@free-provider.test']]];
+    $fullClose->objects['lead_gmailx'] = ['name' => 'Gmail Person'];
+    $fullClose->objects['lead_freex'] = ['name' => 'Free Person'];
+    $searches = count($fullClose->searches);
+    $enrol($fullBooking(83, 'other@gmail.com', ['71' => 'Private']));
+    $enrol($fullBooking(84, 'b@mail.free-provider.test', ['71' => 'Private two']));
+    $queue->run();
+    $check($state(83)['match_rule'] === 'none' && $state(84)['match_rule'] === 'none'
+        && !in_array($state(83)['lead_id'], ['lead_gmailx', 'lead_freex'], true) && !in_array($state(84)['lead_id'], ['lead_gmailx', 'lead_freex'], true)
+        && array_filter(array_keys(array_slice($fullClose->searches, $searches)), static fn (int $i): bool => $fullClose->searches[$searches + $i] === 'contact_email'
+            && $fullClose->searchModes[$searches + $i] === 'full_words') === [],
+        'a free mail domain is never searched as a company domain');
+    $client = new Client(new Profile($profileFull), static fn () => ['code' => 500]);
+    $check($client->companyDomain('x@GMX.ch') === '' && $client->companyDomain('x@hotmail.co.uk') === '' && $client->companyDomain('x@yahoo.fr') === ''
+        && $client->companyDomain('x@proton.me') === '' && $client->companyDomain('x@bluewin.ch') === '' && $client->companyDomain('x@sub.free-provider.test') === ''
+        && $client->companyDomain('x@Muster-Known.test') === 'muster-known.test' && $client->companyDomain('no-address') === '',
+        'free mail providers are recognised with their country domains and subdomains');
+
+    // A domain on several leads: a new lead, both named as possible duplicates.
+    foreach (['a' => 'Two A AG', 'b' => 'Two B AG'] as $suffix => $name) {
+        $fullClose->objects['lead_two' . $suffix] = ['name' => $name];
+        $fullClose->contacts['cont_two' . $suffix] = ['id' => 'cont_two' . $suffix, 'lead_id' => 'lead_two' . $suffix, 'name' => 'Two ' . $suffix,
+            'emails' => [['email' => $suffix . '@two-leads.test']]];
+    }
+    $enrol($fullBooking(85, 'c@two-leads.test', ['71' => 'Two C AG']));
+    $queue->run();
+    $check($state(85)['state'] === 'done' && $state(85)['match_rule'] === 'ambiguous_domain' && $state(85)['match_candidates'] === 'lead_twoa,lead_twob'
+        && !in_array($state(85)['lead_id'], ['lead_twoa', 'lead_twob'], true)
+        && str_contains((string) ($fullClose->objects[$state(85)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES'),
+        'a domain of several leads gives a new lead whose task names the possible duplicates');
+    $taskText = static fn (string $key): string => ['COM_APPOINTMENTS_CLOSE_TASK_TEXT' => 'Check new booking: %s',
+        'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATE' => 'Possible duplicate: lead %s',
+        'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES' => 'Possible duplicates: leads %s'][$key] ?? $key;
+    $direct = new Client(new Profile($profileFull), static fn (string $method, string $path, ?array $payload): array => $fullClose->handle($method, $path, $payload));
+    $task = $direct->task(['event_title' => 'First call', 'match_candidates' => 'lead_twoa,lead_missing'], 'lead_twob', 'cont_twob', $taskText);
+    $check($task['text'] === "Check new booking: First call\nPossible duplicates: leads Two A AG (lead_twoa), lead_missing",
+        'the task names each possible duplicate with its lead name, an unreadable lead by its ID');
+    $task = $direct->task(['event_title' => 'First call', 'match_candidates' => 'lead_twoa'], 'lead_twob', 'cont_twob', $taskText);
+    $check($task['text'] === "Check new booking: First call\nPossible duplicate: lead Two A AG (lead_twoa)",
+        'one possible duplicate is named in the singular');
+
+    // No person and no domain, but a lead with a similar name: a new lead, the similar one named in task and note.
+    $fullClose->objects['lead_similar'] = ['name' => 'Synthetic Similar GmbH'];
+    $enrol($fullBooking(86, 'x@similar-new.test', ['71' => 'synthetic  similar ag']));
+    $queue->run();
+    $check($state(86)['state'] === 'done' && $state(86)['match_rule'] === 'none' && $state(86)['match_candidates'] === 'lead_similar'
+        && $state(86)['lead_id'] !== 'lead_similar' && $fullClose->objects['lead_similar'] === ['name' => 'Synthetic Similar GmbH']
+        && preg_match('/COM_APPOINTMENTS_CLOSE_TASK_DUPLICATE(?!S)/', (string) ($fullClose->objects[$state(86)['task_id']]['text'] ?? '')) === 1
+        && str_contains($fullNote(86), 'COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES: lead_similar'),
+        'a similar lead name apart from legal form and case is named as a possible duplicate, never merged');
+    $check(Client::companyCore('Muster AG') === 'muster' && Client::companyCore('MUSTER  GmbH') === 'muster'
+        && Client::companyCore('Muster S.A.') === 'muster' && Client::companyCore('Muster Sàrl') === 'muster'
+        && Client::companyCore('Muster & Co. KG') === 'muster' && Client::companyCore('Agentur Muster') === 'agentur muster',
+        'legal forms, case, punctuation and spacing are ignored, words that only start like a legal form stay');
+
+    // An uncertain task creation is never sent again; it is reconciled with the task found in Close.
+    $fullClose->mode = 'tasktimeout';
+    $enrol($fullBooking(87, 'd@muster-new87.test', ['71' => 'Eighty Seven AG']));
+    $queue->run();
+    $fullClose->mode = 'ok';
+    $tasks = $fullClose->count('POST', '/api/v1/task/');
+    $queue->run(20, true);
+    $check($state(87)['state'] === 'uncertain' && $state(87)['operation'] === 'create_task' && $state(87)['activity_id'] === ''
+        && $fullClose->count('POST', '/api/v1/task/') === $tasks, 'an uncertain task creation blocks the note and is never repeated');
+    $created = array_values(array_filter(array_keys($fullClose->objects), static fn (string $id): bool => str_starts_with($id, 'task_')));
+    $queue->reconcile(87, end($created));
+    $queue->run();
+    $check($state(87)['state'] === 'done' && $state(87)['task_id'] === end($created) && $fullClose->count('POST', '/api/v1/task/') === $tasks
+        && $state(87)['activity_id'] !== '', 'the reconciled task is linked and the note follows without a second task');
+
+    // A Close user that does not exist blocks before the note; the repaired profile releases the booking.
+    $params->values['close_profiles']['close_profiles4']['review_task_user'] = 'user_unknown';
+    $enrol($fullBooking(88, 'e@muster-new88.test', ['71' => 'Eighty Eight AG']));
+    $queue->run();
+    $check($state(88)['state'] === 'blocked' && $state(88)['reason'] === 'http_400' && $state(88)['activity_id'] === '',
+        'a refused task blocks the booking before its note');
+    $params->values['close_profiles']['close_profiles4']['review_task_user'] = 'user_reviewer';
+    $queue->run(20, true);
+    $check($state(88)['state'] === 'done' && $state(88)['task_id'] !== '', 'the repaired task user releases the blocked booking');
+
+    // More free mail providers, also by family with any country domain.
+    $check($client->companyDomain('x@hin.ch') === '' && $client->companyDomain('x@ik.me') === '' && $client->companyDomain('x@mail.com') === ''
+        && $client->companyDomain('x@aol.de') === '' && $client->companyDomain('x@zohomail.eu') === '' && $client->companyDomain('x@tuta.com') === ''
+        && $client->companyDomain('x@windowslive.com') === '' && $client->companyDomain('x@etik.com') === '',
+        'professional and further free mail providers never identify a company');
+    $fullClose->contacts['cont_hin'] = ['id' => 'cont_hin', 'lead_id' => 'lead_hinx', 'name' => 'Doctor', 'emails' => [['email' => 'doc@hin.ch']]];
+    $fullClose->objects['lead_hinx'] = ['name' => 'Some Practice'];
+    $enrol($fullBooking(91, 'other.doc@hin.ch', ['71' => 'Other Practice']));
+    $queue->run();
+    $check($state(91)['state'] === 'done' && $state(91)['match_rule'] === 'none' && $state(91)['lead_id'] !== 'lead_hinx',
+        'an address at hin.ch never joins another lead with the same domain');
+
+    // A domain whose contacts exceed the pages read is not proven unique: a new lead, never an assignment.
+    $fullClose->objects['lead_bigco'] = ['name' => 'Big Co AG'];
+    for ($i = 0; $i < 205; $i++) {
+        $fullClose->contacts['cont_big' . $i] = ['id' => 'cont_big' . $i, 'lead_id' => 'lead_bigco', 'name' => 'Big ' . $i,
+            'emails' => [['email' => 'p' . $i . '@bigco.test']]];
+    }
+    $enrol($fullBooking(92, 'new@bigco.test', ['71' => 'Big Co AG']));
+    $queue->run();
+    $check($state(92)['state'] === 'done' && $state(92)['match_rule'] === 'ambiguous_domain' && $state(92)['lead_id'] !== 'lead_bigco',
+        'an incomplete domain search result never assigns the person to a lead');
+    foreach (array_keys($fullClose->contacts) as $id) {
+        if (str_starts_with($id, 'cont_big')) {
+            unset($fullClose->contacts[$id]);
+        }
+    }
+
+    // A failed domain contact leaves no stale lead binding: the later new lead is reconciled on its own lead.
+    $fullClose->objects['lead_stale'] = ['name' => 'Stale AG'];
+    $fullClose->contacts['cont_stale'] = ['id' => 'cont_stale', 'lead_id' => 'lead_stale', 'name' => 'Stale', 'emails' => [['email' => 'a@stale.test']]];
+    $fullClose->mode = 'contact400';
+    $enrol($fullBooking(93, 'b@stale.test', ['71' => 'Stale AG']));
+    $queue->run();
+    $check($state(93)['state'] === 'blocked' && $state(93)['lead_id'] === 'lead_stale', 'a refused domain contact blocks the booking');
+    unset($fullClose->contacts['cont_stale']);
+    $fullClose->mode = 'leadtimeout';
+    $queue->run(20, true);
+    $fullClose->mode = 'ok';
+    $check($state(93)['state'] === 'uncertain' && $state(93)['operation'] === 'create_contact' && $state(93)['lead_id'] === '',
+        'the new lead after a failed domain contact is not bound to the old lead');
+    $created93 = array_key_last(array_filter($fullClose->contacts, static fn (array $c): bool => ($c['emails'][0]['email'] ?? '') === 'b@stale.test'));
+    $queue->reconcile(93, (string) $created93);
+    $queue->run();
+    $check($state(93)['state'] === 'done' && $state(93)['contact_id'] === $created93 && $state(93)['lead_id'] !== 'lead_stale',
+        'the uncertain new lead is reconciled with its own contact and lead');
+
+    // A booking already cancelled before its first transfer gets its note, but no review task.
+    $tasks = $fullClose->count('POST', '/api/v1/task/');
+    $enrol(['state' => 2] + $fullBooking(94, 'g@cancelled-first.test', ['71' => 'Cancelled AG']));
+    $queue->run();
+    $check($state(94)['state'] === 'done' && $state(94)['activity_id'] !== '' && (string) $state(94)['task_id'] === ''
+        && $fullClose->count('POST', '/api/v1/task/') === $tasks, 'a booking cancelled before its first transfer creates no review task');
+
+    // Switched off: no task, no domain search, only the selected answers in the note.
+    $params->values['close_profiles']['close_profiles4'] = array_replace($profileFull, ['review_task' => '0', 'match_domain' => '0', 'note_all_answers' => '0']);
+    $tasks = $fullClose->count('POST', '/api/v1/task/');
+    $enrol($fullBooking(89, 'f@muster-known.test', ['71' => 'Known Muster AG', '75' => 'Hi']));
+    $queue->run();
+    $check($state(89)['state'] === 'done' && $state(89)['match_rule'] === 'none' && $state(89)['lead_id'] !== 'lead_fullknown'
+        && $fullClose->count('POST', '/api/v1/task/') === $tasks && (string) $state(89)['task_id'] === ''
+        && str_contains($fullNote(89), 'Message: Hi') && !str_contains($fullNote(89), 'NEVER_EXPORT'),
+        'without the options no task, no domain matching, and only mapped or selected answers in the note');
+    $fullWrites = array_filter($fullClose->requests, static fn (array $r): bool => $r[0] !== 'GET');
+    $check(array_filter($fullWrites, static fn (array $r): bool => !preg_match('~^/api/v1/(lead|contact|task|activity/note|data/search)/~', $r[1])) === [],
+        'the full profile writes only leads, contacts, tasks, notes and searches');
+    $check(array_filter($fullWrites, static fn (array $r): bool => str_contains($r[1], 'custom_field')) === [], 'no field definition is written');
+    foreach ([
+        'an unknown origin channel' => ['origin_values' => '{"tiktok":"TikTok"}'],
+        'an answer field that is the origin field' => ['answer_fields' => '{"75":"S - Herkunft"}'],
+        'an answer that is also a lead answer' => ['lead_answers' => '{"75":"cf_other"}'],
+        'an answer mapping without a field' => ['answer_fields' => '{"75":{"values":{"a":"b"}}}'],
+        'an invalid task user' => ['review_task_user' => 'reviewer'],
+        'an invalid free domain' => ['free_domains' => 'not a domain'],
+        'two origin values in one field' => ['landing_field' => 'cf_referrer'],
+    ] as $label => $change) {
+        try { new Profile(array_replace($profileFull, $change)); $check(false, 'rejects ' . $label); }
+        catch (\InvalidArgumentException|\JsonException $e) { $check(true, 'profile rejects ' . $label); }
+    }
+    unset($params->values['close_profiles']['close_profiles4']);
     // Nothing in this component can delete in Close.
     $methods = array_unique(array_column($all(), 0));
     sort($methods);

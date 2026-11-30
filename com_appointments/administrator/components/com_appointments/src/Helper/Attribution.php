@@ -583,6 +583,86 @@ final class Attribution
         return array_fill_keys($names, '');
     }
 
+    /** The origin channels of {@see self::origin()}, in this order. */
+    public const CHANNELS = ['google', 'bing', 'linkedin', 'direct', 'email', 'other_website', 'unknown'];
+
+    /**
+     * The origin of a booking for a CRM, taken from the same visit as {@see self::utm()}: the channel
+     * (one of {@see self::CHANNELS}), the referring website as its domain only (never a URL, path or
+     * parameter) and the landing page as its path only (never the query). Without a campaign or
+     * referring visit the channel is `direct` and the landing page is the first page of the visit;
+     * without an origin record, or for a campaign link (any campaign parameter or click ID) that no rule
+     * recognises and that came without a referring site, it is `unknown`. Domain and path pass {@see self::campaignValue()} with
+     * at most 255 characters, so an e-mail address or telephone number in them is never sent.
+     *
+     * @param   array<string, mixed>|null  $record
+     *
+     * @return  array{channel: string, referrer: string, landing: string}
+     */
+    public static function origin(?array $record, bool $first = false): array
+    {
+        if ($record === null) {
+            return ['channel' => 'unknown', 'referrer' => '', 'landing' => ''];
+        }
+
+        $order = $first ? ['first_touch', 'last_touch'] : ['last_touch', 'first_touch'];
+        $touch = null;
+
+        foreach ($order as $name) {
+            $parameters = \is_array($record[$name]['parameters'] ?? null) ? $record[$name]['parameters'] : [];
+
+            if (array_filter(self::utm([$name => ['parameters' => $parameters]], false)) !== []) {
+                $touch = $record[$name];
+                break;
+            }
+        }
+
+        foreach ($order as $name) {
+            $touch ??= \is_array($record[$name] ?? null) ? $record[$name] : null;
+        }
+
+        $path = static function (mixed $url): string {
+            $url = explode('?', explode('#', self::clean($url), 2)[0], 2)[0];
+
+            return self::campaignValue($url, 255);
+        };
+
+        if ($touch === null) {
+            return ['channel' => 'direct', 'referrer' => '', 'landing' => $path($record['landing_url'] ?? '')];
+        }
+
+        $parameters = \is_array($touch['parameters'] ?? null) ? array_change_key_case($touch['parameters']) : [];
+        $host = strtolower(self::clean($touch['referrer_host'] ?? '', 255));
+        $host = str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+        $text = static fn (string $name): string => strtolower(self::clean($parameters[$name] ?? ''));
+        $source = $text('utm_source');
+        $medium = $text('utm_medium');
+        $has = static fn (array $names): bool => array_filter($names, static fn (string $name): bool => ($parameters[$name] ?? '') !== '') !== [];
+
+        if (preg_match('/e-?mail|newsletter/', $source . ' ' . $medium) === 1 || $has(['mc_cid', 'mc_eid'])
+            || preg_match('/\A(?:mail|webmail)\.|(?:\A|\.)outlook\.(?:live|office|office365)\.com\z/', $host) === 1) {
+            $channel = 'email';
+        } elseif ($has(['gclid', 'gbraid', 'wbraid']) || str_contains($source, 'google') || preg_match('/(?:\A|\.)google\.[a-z.]{2,10}\z/', $host) === 1) {
+            $channel = 'google';
+        } elseif ($has(['msclkid']) || str_contains($source, 'bing') || preg_match('/(?:\A|\.)bing\.com\z/', $host) === 1) {
+            $channel = 'bing';
+        } elseif ($has(['li_fat_id']) || str_contains($source, 'linkedin') || preg_match('/(?:\A|\.)(?:linkedin\.com|lnkd\.in)\z/', $host) === 1) {
+            $channel = 'linkedin';
+        } elseif ($host !== '') {
+            $channel = 'other_website';
+        } elseif ($has(self::PARAMETERS)) {
+            // A campaign link (any campaign parameter or click ID) that none of the rules above
+            // recognises and that came without a referring site (a trade fair flyer, a QR code, a link
+            // copied into a chat): where the visitor came from cannot be told, so it is neither claimed
+            // to be another website nor a visit typed in directly.
+            $channel = 'unknown';
+        } else {
+            $channel = 'direct';
+        }
+
+        return ['channel' => $channel, 'referrer' => self::campaignValue($host, 255), 'landing' => $path($touch['landing_url'] ?? '')];
+    }
+
     /**
      * Labelled lines for the host (booking page in the administrator, host mail): language key
      * translated with $translate, value. Empty values are left out, and the last touch while it

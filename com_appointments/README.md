@@ -40,32 +40,71 @@ option, using only API features that every Close plan offers:
   nothing: (1) the exact e-mail address, not the domain; (2) the telephone number in E.164 form (Close
   search on the contacts' phone numbers, compared again in E.164 form); (3) the contact's first and
   last name **together with** the company, the answer of the field configured as Lead name, matched
-  against the Lead's name; both exactly, ignoring case and spacing. A name alone never matches: the
+  against the Lead's name; both exactly, ignoring case and spacing. The name step is bounded per
+  booking: one page of search results (100 contacts) and the company of at most 10 Leads; when Close
+  has more contacts with that name, or they belong to more Leads, the step does not ask further: a new
+  Lead is created with its own rule `ambiguous_name_limit`, the Note and the review task say that the
+  company could not be checked for every contact with that name, and the Leads read are named as
+  possible duplicates (those of the company, when one was found among them). A name alone never matches: the
   same name exists in different companies. Exactly one match in a step reuses that Contact and its
-  Lead **unchanged**. Several matches in a step never block the transfer: a new Lead is created as
+  Lead, unchanged apart from the mapped fields (below). Several matches in a step never block the transfer: a new Lead is created as
   below, and its Note lists the matching Lead IDs as possible duplicates (at most ten). Without a
   telephone number, a name or a company answer the step is skipped. The searches send only these
   values, which a new Lead would carry anyway; nothing beyond the configured answers leaves the site.
   The Note always says how the booking was assigned ("Assigned by") together with the e-mail address
   and telephone number the invitee used. The delivery table keeps the rule and the candidate Lead
-  IDs (`match_rule`, `match_candidates`), no personal data.
-- **New person:** a new Lead with one Contact (name, e-mail, phone). Optionally the Lead name comes from
-  a form field such as the company, the Contact title from a field such as the job title, and Lead
-  custom fields from fixed values (for example the lead origin) or from answers. These values are set
-  on **new** Leads only; existing Leads and Contacts are never overwritten. The only exceptions are the
-  optional campaign parameters and funnel field below, which fill **empty** Lead fields of an existing
-  Lead and never overwrite a value. Each update sends only those fields in dot notation
-  (`custom.cf_…`), never a whole `custom` object. No Opportunity is created.
+  IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). With answer fields it also keeps,
+  sealed with a key derived from the site secret for that booking (`changes`), the values of the existing Lead or
+  Contact that new answers replaced or that were kept, each with the new answer, for the review task and the
+  Note. This is booking data; it is erased with the transfer record.
+- **Company domain (optional, "Assign new persons by company domain"):** when none of the three steps
+  finds a contact, a fourth step looks for contacts with an e-mail address at the invitee's domain.
+  Close has no domain search: the worker searches the domain as words and accepts only addresses
+  that end in exactly `@<domain>`. If all of them belong to **one** Lead, the invitee becomes a **new
+  Contact of that Lead** (`POST /api/v1/contact/`, rule `domain`); the Lead keeps its name. That Lead
+  is not the invitee's own record: its mapped fields are only filled where **empty**, form answers
+  included, and an answer that differs from the value in Close is not written but named in the review
+  task and the Note as «field label: kept «…», not applied «…»». If they
+  belong to several Leads, or Close returns more matching contacts than the worker reads (200), a new
+  Lead is created and they are named as possible duplicates (rule `ambiguous_domain`). Domains of free mail providers never identify a company: a built-in list
+  (among others gmail.com, googlemail.com, bluewin.ch, sunrise.ch, hin.ch, ik.me, icloud.com,
+  mail.com, web.de, t-online.de, gmx.\*, outlook.\*, hotmail.\*, live.\*, yahoo.\*, aol.\*, proton.\*,
+  protonmail.\*, tuta.\*, zohomail.\*, yandex.\*, posteo.\*, each with its subdomains) plus the profile's own list ("Further free mail domains"). Nothing is ever merged.
+- **New person:** a new Lead with one Contact (name, e-mail, phone). The Lead is named like the
+  answer of the Lead name field (typically the company), else like the person. Optionally the
+  Contact title comes from a field such as the job title, and Lead custom fields from fixed values or
+  from answers. Fixed values and "Lead fields from answers" are set on **new** Leads only. The newer
+  mappings (below) are set on new Leads and Contacts. On a Contact found by e-mail, telephone or name
+  with company, and on its Lead, a new non-empty form answer replaces the mapped field, an empty one
+  never clears it (a Lead found by company domain only: see above). Origin and campaign fields keep
+  the first known value and are filled only while **empty**, the funnel value is added. An existing Lead
+  keeps its name. Each update sends only those fields in
+  dot notation (`custom.cf_…`), never a whole `custom` object. No Opportunity is created.
+- **Review task (optional, "Review task for every booking"):** the first transfer of every booking
+  creates one Close task on its Lead and Contact (`POST /api/v1/task/`), text "Check new booking:
+  <event type>" in the site's default language, due at once, assigned to the profile's Close user
+  (`user_…`, empty: the user of the API key). It names possible duplicates with their Lead names:
+  the Leads of an ambiguous step, and, when no person and no company domain matched, Leads whose
+  name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case, punctuation
+  and spacing. It also lists every value of the existing Lead or Contact that a new answer replaced,
+  as «field label: old «…» → new «…»» (long values shortened), every value of a Lead found by company
+  domain only that was kept, with the answer not applied, or that no value was replaced, or, for a
+  record bound before these values were kept, that they can no longer be determined. The values are
+  committed, sealed, before the first update is sent, so a failed update cannot lose them; the Note
+  carries the same lines. Rescheduling and cancellation update the Note, never the task. A task whose creation
+  is uncertain is reconciled like a contact (`task_…`); the Note follows only after the task.
 - **The booking itself:** one **Note** on that Lead and Contact per booking, with status, start and end
   in the site time zone, event type, name, e-mail, phone, the configured answers with their field
-  labels, campaign, source, the campaign parameters of the booking's origin (when the profile transfers
-  them), "new contact created", how the booking was assigned, possible duplicates
-  and the booking UID. Approval, rescheduling and
+  labels (with "All answers in the note" every answer of the form), campaign, source, the origin of
+  the booking (when the profile transfers it: origin channel, referring website, landing page and the
+  five campaign parameters, `–` where nothing is known), "new contact created", how the booking was
+  assigned, possible duplicates and the booking UID. Approval, rescheduling and
   cancellation **update the same Note** (cancellation changes its title and status). Notes are written
   in the site's default language.
 - **Optional Custom Activity** instead of a Note, only for Close plans that offer custom activities.
   Its fields are single-valued text fields; the worker checks the type's field catalog first. The
-  optional fields `matched_by` (`email`, `phone`, `name_company`, `none` or `ambiguous_<step>`) and
+  optional fields `matched_by` (`email`, `phone`, `name_company`, `domain`, `none`, `ambiguous_<step>`
+  or `ambiguous_name_limit`) and
   `duplicates` carry the assignment.
 
 The Close API has no endpoint to create a Meeting activity; Meetings come from Close's calendar
@@ -87,7 +126,11 @@ campaign. Each profile has:
 | Campaign, source | Fixed texts written into every Note or Activity of the profile. |
 | Lead name, contact title | Comma-separated form field IDs, for example the company field of each event type. The first non-empty answer is used. |
 | Lead fields from answers, fixed lead fields | JSON objects `{"<field ID>": "cf_…"}` and `{"cf_…": "<text>"}`. Every Lead field is fetched before any personal data, including the e-mail search, is sent; an unknown field blocks the transfer. Multi-value fields receive all selected options. |
-| Transfer campaign parameters, campaign visit, lead field per parameter | Off by default. See [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin). |
+| Transfer origin of the booking, campaign visit, lead field per parameter, origin channel, referring website and landing page | Off by default. See [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin). |
+| Form answers in lead and contact fields | Optional JSON object, see [Form answers in Close fields](#form-answers-in-close-fields). |
+| All answers in the note | Off by default. On: the Note lists every answer of the booking form with its field label, not only the selected and mapped ones. |
+| Assign new persons by company domain, further free mail domains | Off by default. See "Company domain" above. |
+| Review task for every booking, Close user for the task | Off by default. See "Review task" above. |
 | Funnel lead field, funnel value | Optional, empty by default. A fixed text of the profile (for example `Campaign \| Landing page`) for one Lead custom field, given by its `cf_…` ID or exact name like the campaign fields; typically a choices field with multiple selection that tells several funnels apart within one organisation. Before the booking's first Note the worker reads the Lead (new or existing) and **adds** the value: a multiple-selection field keeps every value the Lead has and gains this one when it is missing, through Close's add operation (`PUT` with only `"custom.cf_….add": "<value>"`, the list itself is never sent, so a value another writer adds at the same moment stays); a single-value field is set only while it is empty. Nothing is replaced or removed. The value must already be a choice of the field in Close. If Close refuses it, the refusal is logged (`com_appointments`, with the profile key, booking ID and HTTP code) and the booking is transferred without it; a temporary failure retries. Both or neither must be set, and the field cannot also be a campaign field, a fixed lead field or an answer field. |
 
 **Field definitions are never written.** The transfer reads Lead field definitions and the field
@@ -95,22 +138,66 @@ catalog, and writes Lead **values** only. It never creates or changes a custom f
 narrowing a choices list in Close removes the dropped value from every Lead. Add a new funnel value as
 a choice in Close first.
 
+### Form answers in Close fields
+
+The profile option **Form answers in lead and contact fields** maps each local form field ID to a
+Close custom field, so every answer becomes filterable in Close:
+
+```json
+{
+  "12": "cf_AbC123",
+  "13": {"field": "Employees", "values": {"up to 10": "1-10", "11 to 50": "11-50"}},
+  "14": {"field": "cf_DeF456", "values": {"Training": "Schulung"}},
+  "15": {"field": "Job title in own words", "object": "contact"}
+}
+```
+
+- A plain value is a **Lead** field, by `cf_…` ID or exact name (resolved like the campaign fields).
+  `"object": "contact"` makes it a **Contact** field of the booking person (name resolved through
+  `GET /api/v1/custom_field/contact/`).
+- `values` maps each answer to the exact choice in Close; an answer without a mapping is sent as
+  given. A multi-value field receives every selected answer. A value that is no choice of a choices
+  field is **left out** of the field and logged (`com_appointments`, profile key, booking ID and
+  field ID, never the value); the booking is transferred and its Note keeps the answer.
+- New Leads and Contacts receive the values. On a Contact found by e-mail, telephone or name with
+  company, and on its Lead, a **new, non-empty answer replaces** the value in Close (the person's
+  latest statement); an empty answer never clears a value, and an unchanged answer writes nothing. A
+  Lead found by company domain only is filled where empty; a differing answer goes into the review
+  task and the Note as not applied. Fields of different event types may share one
+  Close field (the first answered question wins). A form field cannot also be in "Lead fields from
+  answers", and an answer field cannot be an origin, campaign, funnel or fixed field.
+- Every mapped field is read before any personal data is sent; an unknown field blocks the transfer
+  (`lead_field` or `contact_field`).
+
 ### Campaign parameters of the booking's origin
 
-With **Transfer campaign parameters** switched on in a profile, and the component option **Origin of
-bookings** (`attribution_capture`, see [Origin of bookings](#origin-of-bookings-campaign-attribution)) on, each booking
-carries its own campaign to Close:
+With **Transfer origin of the booking** (option key `utm_transfer`, formerly "Transfer campaign
+parameters") switched on in a profile, and the component option **Origin of bookings**
+(`attribution_capture`, see [Origin of bookings](#origin-of-bookings-campaign-attribution)) on, each
+booking carries its own origin to Close:
 
 - **Which values:** `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` and `utm_term` of the
   **last** campaign visit, or of the **first** one when **Campaign visit** is set so. When that visit
   carries none of the five, the other visit is used. All five always come from the same visit, never
-  mixed. Nothing else of the origin leaves the website: no `utm_id`, click ID, URL, referrer, IP
-  address, browser language, device or User-Agent. Each value is cut to 255 characters, and a value
-  that looks like an e-mail address or a telephone number is sent as `(redacted)`, the same rule as
-  the campaign statistics.
-- **Note:** the booking Note lists the five values ("UTM source", "UTM medium", …), also on an
-  existing Lead, so the origin of every single booking stays visible in Close. Empty values have no
-  line. The Custom Activity mode does not carry them.
+  mixed. From the same visit come the **origin channel**, the **referring website** (its domain only,
+  without `www.`) and the **landing page** (its path only, never the query). Nothing else of the
+  origin leaves the website: no `utm_id`, click ID, full URL, query, IP address, browser language,
+  device or User-Agent. Each value is cut to 255 characters, and a value that looks like an e-mail
+  address or a telephone number is sent as `(redacted)`, the same rule as the campaign statistics.
+- **Origin channel:** `email` (a campaign whose source or medium names e-mail or newsletter, a
+  Mailchimp ID, or a webmail referrer), `google` (a Google referrer, a Google click ID or source),
+  `bing`, `linkedin` (also `lnkd.in` and the LinkedIn click ID), `other_website` (any other referring
+  site), `direct` (a visit without referrer or campaign; its landing page is the first page of the
+  visit) and `unknown` (no origin record, or a campaign link, that is any `utm_` parameter or click
+  ID, that none of these rules recognises and that came without a referring site, such as
+  `utm_source=messe` from a flyer, `utm_campaign` alone or `fbclid` alone). The lead field receives the value set
+  for the channel in "Values of the origin channels" (JSON, for example
+  `{"google": "Google search", "unknown": "Not determinable"}`), else the channel's name in the
+  site's default language. An unknown origin is set on new Leads only.
+- **Note:** the booking Note lists origin channel, referring website, landing page and the five
+  campaign values ("UTM source", "UTM medium", …), also on an existing Lead, so the origin of every
+  single booking stays visible in Close. A value that is not known is shown as `–`. The Custom
+  Activity mode does not carry them.
 - **Lead fields:** each parameter can be mapped to its own Lead custom field, entered as its ID
   `cf_…` or as its exact name as Close shows it (for example a text field "Marketing UTM Source";
   case and spacing are ignored). A name is resolved through the Lead field catalog
@@ -125,8 +212,12 @@ carries its own campaign to Close:
   can be replaced. Give these fields to the website alone, or leave existing Leads to the Note lines.
   A parameter without a mapped field is written into the Note only. A field cannot serve two parameters, or a parameter
   and a fixed value or an answer.
-- **Privacy:** Close becomes a recipient of these values together with the contact data. Name Close
-  and the five parameters in the site's privacy notice before switching this on. Values in Close are
+- **Origin fields:** "Lead field for the origin channel", "Lead field for the referring website"
+  and "Lead field for the landing page" take a `cf_…` ID or exact name and follow the same rules
+  as the campaign fields.
+- **Privacy:** Close becomes a recipient of these values together with the contact data. Name Close,
+  the origin channel, referring domain, landing page and the five parameters in the site's privacy
+  notice before switching this on. Values in Close are
   never deleted by the website (see [Nothing is deleted in Close](#nothing-is-deleted-in-close)).
 
 Each profile has its own **rate-limit pause**: a `429` with `Retry-After` pauses only that
@@ -568,7 +659,8 @@ schedules and fields have their own settings in their edit screens, each with a 
 | Close profiles (up to 20) | Per profile: Profile key, Event types (each event type belongs to at most one profile), Approved HTTPS API origin (no path), Server environment variable containing the API key (optional, only its name is stored), Expected organisation ID (optional) | No profile |
 | Per profile: booking record | Booking record in Close (note on the lead, or custom activity with its type ID, JSON field mapping and JSON answers mapping), Answers in the booking note (local form field IDs) | Note |
 | Per profile: campaign and lead | Campaign, Source (empty means Joomla appointments), Lead name from field, Contact title from field, Lead fields from answers (JSON), Fixed lead fields (JSON); the lead fields are set on new leads only | Empty |
-| Per profile: campaign parameters | Transfer campaign parameters, Campaign visit (last or first), Lead field for utm_source, utm_medium, utm_campaign, utm_content and utm_term (cf_ ID or exact field name); see [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin) | Off, last visit, empty |
+| Per profile: origin | Transfer origin of the booking, Campaign visit (last or first), Lead field for utm_source, utm_medium, utm_campaign, utm_content and utm_term, Lead field for the origin channel, Values of the origin channels (JSON), Lead field for the referring website, Lead field for the landing page (cf_ ID or exact field name); see [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin) | Off, last visit, empty |
+| Per profile: answers, matching, task | Form answers in lead and contact fields (JSON), All answers in the note, Assign new persons by company domain, Further free mail domains, Review task for every booking, Close user for the task | Empty, off |
 
 **Video conferencing** (details: [Video conferencing](#video-conferencing))
 
@@ -1841,13 +1933,14 @@ rendering is in the code, not in the template text: an edited template cannot sh
 campaign name either. Never in a mail to the booking person or a guest or on a page of the booking
 person.
 
-**Close receives only the five campaign parameters, and only when a profile asks for them.** With
-the profile option **Transfer campaign parameters** (off by default), `utm_source`, `utm_medium`,
+**Close receives only the origin summary, and only when a profile asks for it.** With the profile
+option **Transfer origin of the booking** (off by default), the origin channel, the referring
+website as its domain, the landing page as its path, and `utm_source`, `utm_medium`,
 `utm_campaign`, `utm_content` and `utm_term` of one campaign visit go into the booking Note and,
 where mapped, into Lead fields (empty ones only on an existing Lead), see
 [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin). Nothing
-else of the record reaches Close: no click ID, address, device, browser, User-Agent, referrer or
-page. Output is escaped text: the administrator page and the HTML mail
+else of the record reaches Close: no click ID, IP address, device, browser, User-Agent, full
+referrer URL or query. Output is escaped text: the administrator page and the HTML mail
 never render a value as markup.
 
 **Retention.** The record is one of the booking's personal fields: it is erased with them by the
@@ -2399,6 +2492,50 @@ Each field belongs to an event type and has a label, description, required flag,
 and ordering. Types are single-line text, multiline text, number, telephone with country selector,
 email, URL, single choice, multiple choice, checkbox and date. Enter choices one per non-empty line
 for the two choice types. Editing or deleting a field inherits its event type's permissions.
+A text or multiline text field can take a value of the prefill link: «Prefill link» is «Company»
+(`company`) or «Job title» (`title`), one field per value and event type. See «Prefill link» below.
+
+### Prefill link
+
+A link to a booking page can fill in the visitor's details, for example from a CRM email. The
+details follow a `#` at the end of the address (the fragment), never a `?`:
+
+```text
+https://www.example.com/booking#first_name={{contact.first_name}}&last_name={{contact.last_name}}&email={{contact.primary_email}}&phone={{contact.primary_phone}}&company={{contact.lead.display_name}}&title={{contact.title}}
+```
+
+This is the link for a Close email template, with Close's merge fields; replace the address with
+the one of the booking page (a menu item or `index.php?option=com_appointments&view=eventtype&id=…`).
+
+| Key | Goes into |
+|-----|-----------|
+| `first_name`, `last_name`, `email` | First name, last name and email address |
+| `phone` | The whole number, such as `+41 99 123 45 67`, split into the calling code and the number. A number without `+` or `00` goes into the number field as it is. With a fixed calling code (option «Calling code choice») only a number with that code is taken. Without the telephone field of a telephone appointment it goes into the first telephone field of the event type. |
+| `company`, `title` | The text field of the event type whose «Prefill link» is «Company» or «Job title» |
+| `f<ID>`, such as `f12` | The visible text or multiline text field with that ID of the event type |
+
+How it works (`media/com_appointments/js/booking.js`):
+
+- Browsers never send the fragment to the server, so the details reach neither the web server,
+  its logs, the origin of the booking (attribution) nor a Referer. The script reads the fragment
+  as soon as it runs, URL-decoded (`+` and `%20` are spaces; an unencoded `+` before the calling
+  code stays a plus sign), and removes it from the address at once with `history.replaceState`.
+- The values are kept in the session storage of the browser tab, bound to the event type of the
+  page (`data-appointments-eventtype`). They last over step 1 (month, day, time, «Next»), whether
+  the page changes in the background or by a normal link or form, and over a reload. Another tab
+  or another event type does not see them. A new prefill link replaces them.
+- In step 2 they fill only fields that are still empty: a value the visitor typed or the server
+  shows again after a refused booking is never replaced. Values are set as text (`.value`), never
+  as markup, without control characters and invisible format or direction marks, at most 8000 characters and cut at the length of
+  their field. Hidden fields, the chosen time, the consent, further guests, the honeypot, choice
+  fields and checkboxes are never filled.
+- After a successful booking the values are deleted; after a refused one they stay.
+- A fragment without any of these keys (such as `#appointment-picker`) is left as it is. Unknown
+  keys and merge fields the sending system left unresolved (`{{…}}`) are ignored.
+- The server checks every value exactly as a typed one; nothing about the booking changes.
+
+If the sending system does not URL-encode the values, a value containing `&` or `#` (a company
+name, for example) ends there. Check a test email before the first campaign.
 
 ### Schedules
 
@@ -2621,6 +2758,13 @@ event type, filtered and unfiltered, and checks that the other event type keeps 
 saves a schedule with «Hide past dates» switched on and checks that every date is still stored.
 `tests/browser/list-filters-fixture.php` creates the synthetic administrator session and data.
 
+The CI job «Prefill link in Chromium and Firefox (J6)» runs `tests/browser/prefill.spec.cjs`
+against an installed Joomla 6 test site at 1600 and 375 px: a link with the visitor's details in
+the fragment, a time chosen, the details form filled, the address without the fragment, the
+telephone number split, hidden fields, the consent, guests and checkboxes untouched, the values
+kept over a reload and deleted after the booking. `tests/browser/prefill-fixture.php` creates the
+synthetic event type. `node --test com_appointments/tests/booking-prefill.test.cjs` checks the
+same rules of `booking.js` without a browser.
 PHPUnit covers the pure helpers without Joomla or a database, including DST, buffers, the slot
 grid, minimum notice, booking horizons and caps. CI treats skipped integration assertions as
 failures.

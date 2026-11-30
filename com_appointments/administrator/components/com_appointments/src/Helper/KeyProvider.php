@@ -84,6 +84,12 @@ final class KeyProvider
     public const PURPOSE_CLOSE_API_KEY = 'close-api-key';
 
     /**
+     * Seals the values of an existing Close lead or contact that a booking's new answers replaced, kept
+     * with the transfer record for its review task and note and erased with it.
+     */
+    public const PURPOSE_CLOSE_CHANGES = 'close-changes';
+
+    /**
      * @var  string
      */
     private $siteSecret;

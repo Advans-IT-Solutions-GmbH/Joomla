@@ -291,6 +291,10 @@ CREATE TABLE IF NOT EXISTS `#__appointments_bookings` (
 -- have, 0 for the type's own limit (255 and 8000). script.php adds it on an
 -- update.
 --
+-- `prefill_key` names the value of a prefill link (address fragment of the booking
+-- page) a text or textarea field takes: `company`, `title` or '' for none. One
+-- field per key and event type. script.php adds it on an update.
+--
 CREATE TABLE IF NOT EXISTS `#__appointments_fields` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `eventtype_id` INT UNSIGNED NOT NULL,
@@ -299,6 +303,7 @@ CREATE TABLE IF NOT EXISTS `#__appointments_fields` (
     `description` TEXT,
     `options` JSON DEFAULT NULL,
     `max_length` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    `prefill_key` VARCHAR(16) NOT NULL DEFAULT '',
     `required` TINYINT(1) NOT NULL DEFAULT 0,
     `ordering` INT NOT NULL DEFAULT 0,
     `published` TINYINT(1) NOT NULL DEFAULT 1,
