@@ -15,4 +15,11 @@ defined('_JEXEC') or die;
             require_once __DIR__ . '/' . $class . '.php';
         }
     }
+
+    // Read this copy's data now: the classes may come from another extension's update folder,
+    // which Joomla deletes before the next extension of the same request is installed. A
+    // runtime of an earlier release loaded first has no register() and keeps its old behaviour.
+    if (method_exists(SystemCheck::class, 'register')) {
+        SystemCheck::register(__DIR__);
+    }
 })();
