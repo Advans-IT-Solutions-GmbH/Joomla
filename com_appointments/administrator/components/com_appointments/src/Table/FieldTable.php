@@ -90,8 +90,9 @@ class FieldTable extends Table
         $query->select($db->quoteName('id'))->from($db->quoteName('#__appointments_fields'))
             ->where($db->quoteName('eventtype_id') . ' = ' . (int) $this->eventtype_id)
             ->where($db->quoteName('prefill_key') . ' = ' . $db->quote($prefill))
-            ->where($db->quoteName('id') . ' <> ' . (int) $this->id);
+            ->where($db->quoteName('id') . ' <> ' . (int) $this->id)
+            ->setLimit(1);
 
-        return (bool) $db->setQuery($query, 0, 1)->loadResult();
+        return (bool) $db->setQuery($query)->loadResult();
     }
 }

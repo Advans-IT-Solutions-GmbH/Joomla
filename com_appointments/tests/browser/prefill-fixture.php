@@ -58,9 +58,17 @@ foreach ([
         'ordering' => count($fields) + 1]);
 }
 
+// The public booking page opens only through a published menu item of its type (MenuViews), as on a real site.
+$link = 'index.php?option=com_appointments&view=eventtype&id=' . $event;
+$component = (int) $db->query("SELECT extension_id FROM {$p}extensions WHERE type='component' AND element='com_appointments'")->fetch_row()[0];
+$menutype = (string) ($db->query("SELECT menutype FROM {$p}menu WHERE client_id=0 AND home=1 ORDER BY id LIMIT 1")->fetch_row()[0] ?? 'mainmenu');
+$menu = $insert('menu', ['menutype' => $menutype, 'title' => $tag, 'alias' => $tag, 'note' => '', 'path' => $tag, 'link' => $link, 'type' => 'component',
+    'published' => 1, 'parent_id' => 1, 'level' => 1, 'component_id' => $component, 'browserNav' => 0, 'access' => 1, 'img' => '',
+    'template_style_id' => 0, 'params' => '{}', 'lft' => 0, 'rgt' => 0, 'home' => 0, 'language' => '*', 'client_id' => 0]);
+
 echo json_encode([
     'baseURL' => $baseUrl,
-    'path' => '/index.php?option=com_appointments&view=eventtype&id=' . $event,
+    'path' => '/' . $link . '&Itemid=' . $menu,
     'event' => $event,
     'fields' => $fields,
 ], JSON_THROW_ON_ERROR);
