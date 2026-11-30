@@ -85,7 +85,11 @@ final class MenuViews
         $frameLayout = self::inFrame($view, $menu) ? self::layout((string) ($menu['layout'] ?? '')) : 'default';
 
         if (\in_array($view, self::UNFRAMED, true)) {
-            return $format === 'html' && ($layout === 'default' || $layout === $frameLayout);
+            // The reschedule page loads its date-and-time part on its own (format=raw, Manage\RawView),
+            // like the booking page; that view checks the signature and the action itself.
+            $formats = $view === 'manage' ? ['html', 'raw'] : ['html'];
+
+            return \in_array($format, $formats, true) && ($layout === 'default' || $layout === $frameLayout);
         }
 
         if ($menu === null || ($menu['option'] ?? '') !== 'com_appointments') {

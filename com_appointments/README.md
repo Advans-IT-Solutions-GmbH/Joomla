@@ -664,7 +664,7 @@ same answer as an address that does not exist, so it does not reveal that a view
 | Booking page (`view=eventtype&id=…`) | its *Book an appointment* menu item (same event type), or below an *Event types* item | event type and schedule published, access level, content language; the menu item's layout; `format=raw` only for the date-and-time part that the booking script loads |
 | «My calendars» (`view=mycalendars`, layout `device` for one device) | a *My calendars* menu item only | signed in, internet calendars on, own devices |
 | Confirmation (`view=booking`) | any frame | the last booking of this browser session |
-| Reschedule, cancel, erase (`view=manage`) | any frame | signature bound to booking, action and row version |
+| Reschedule, cancel, erase (`view=manage`) | any frame | signature bound to booking, action and row version; `format=raw` only for the date-and-time part that the reschedule page loads |
 | Account activation (`view=activation`) | any frame | one-time token, exchanged into the session |
 | Tasks `booking.submit`, `booking.ics`, `booking.manage`, `guest.confirm`, `guest.remove`, `feed.download`, `devices.create`, `devices.rename`, `devices.remove`, `activation.complete` | any frame | POST with form token, signature, session or feed token, as described for each |
 
@@ -2133,10 +2133,16 @@ email: only to the browser session that made the change and only while the appoi
 version this change produced. The receipts of a cancellation or erasure show no links.
 
 **Booking script and slot endpoint.** `media/com_appointments/js/booking.js` is registered as the
-web asset `com_appointments.booking` (deferred, no dependency) and loaded by the booking page, the confirmation and a completed manage
-page, or a manage form returning a one-shot page-level error. On manage pages it only handles outcome/message focus. It
-adds `.com-appointments-js` to `.com-appointments`. A day or month link (`a[data-appointments-load]`)
-and the zone selection request the same address plus `format=raw` and replace `#appointment-picker`
+web asset `com_appointments.booking` (deferred, no dependency) and loaded by the booking page, the
+reschedule page of a signed link, the confirmation and a completed manage page, or a manage form
+returning a one-shot page-level error. On the reschedule page it also loads the times in the
+background, as described below. On the other manage pages it only handles outcome/message focus.
+It adds `.com-appointments-js` to `.com-appointments`. A day or month link
+(`a[data-appointments-load]`) and the zone selection request the same address plus `format=raw`
+(on the reschedule page `Manage\RawView`, only for a valid reschedule link: an empty 404 for any
+other link, an empty 400 for an invalid time zone, month, day or time; on any error answer the
+script loads the full page instead)
+and replace `#appointment-picker`
 with the response; that response is the layout `default_picker.php` alone, so a template override
 of it applies to the page and to the update, and the script never formats a date or time itself.
 The **Next** button and the **Back** link (`a[data-appointments-step]`) request the full page of

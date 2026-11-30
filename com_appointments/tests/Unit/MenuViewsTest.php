@@ -89,8 +89,15 @@ final class MenuViewsTest extends TestCase
             self::assertTrue(self::page($view, 0, null), $view);
             self::assertTrue(self::page($view, 0, self::BOOKING_PAGE), $view . ' in the frame of a booking page');
             self::assertFalse(self::page($view, 0, null, 'edit'), $view . ' with another layout');
-            self::assertFalse(self::page($view, 0, null, '', 'raw'), $view . ' in another format');
+            self::assertFalse(self::page($view, 0, null, '', 'json'), $view . ' in another format');
         }
+
+        // The background update of the times on the reschedule page (Manage\RawView) is the same page.
+        self::assertTrue(self::page('manage', 0, null, '', 'raw'));
+        self::assertTrue(self::page('manage', 0, self::BOOKING_PAGE, '', 'raw'), 'manage raw in the frame of a booking page');
+        self::assertFalse(self::page('manage', 0, null, 'edit', 'raw'), 'manage raw with another layout');
+        self::assertFalse(self::page('booking', 0, null, '', 'raw'), 'The confirmation has no raw view.');
+        self::assertFalse(self::page('activation', 0, null, '', 'raw'), 'The activation has no raw view.');
     }
 
     public function testTheLayoutOfAFrameIsNoLayoutOfThePageInIt(): void
