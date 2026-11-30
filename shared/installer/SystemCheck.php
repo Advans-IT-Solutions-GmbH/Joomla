@@ -33,17 +33,50 @@ final class SystemCheck
      * update ends, while the classes loaded from it stay in the PHP request. When several Advans
      * extensions are updated with one click, the next extension reuses those classes, so data
      * files must not be read later through the class's own directory: that copy may be gone.
-     * Every copy registers its data on loading; the copy loaded last wins for the entries it
-     * ships, because it belongs to the extension being installed now.
+     * Every copy registers its data on loading. The entry of an extension and its scheduled
+     * tasks come from that extension's own copy; a copy of another extension, possibly from an
+     * older release, only fills entries that no copy has supplied yet.
      */
     public static function register(string $directory): void
     {
         $catalog = is_file($directory . '/catalog.php') ? require $directory . '/catalog.php' : [];
         $tasks = is_file($directory . '/tasks.php') ? require $directory . '/tasks.php' : [];
-        self::$catalog = array_replace(self::$catalog, is_array($catalog) ? $catalog : []);
-        self::$tasks = array_replace(self::$tasks, is_array($tasks) ? $tasks : []);
+        $catalog = is_array($catalog) ? $catalog : [];
+        $tasks = is_array($tasks) ? $tasks : [];
+        $owner = self::owner(dirname($directory), $catalog);
+
+        self::$catalog += $catalog;
+        self::$tasks += $tasks;
+
+        if ($owner !== null) {
+            self::$catalog[$owner] = $catalog[$owner];
+
+            foreach ($catalog[$owner]['tasks'] ?? [] as $routine) {
+                if (isset($tasks[$routine])) {
+                    self::$tasks[$routine] = $tasks[$routine];
+                }
+            }
+        }
+
         self::$copies = array_values(array_diff(self::$copies, [$directory]));
         self::$copies[] = $directory;
+    }
+
+    /** The extension a runtime copy belongs to: the one manifest next to it, if the catalog knows it. */
+    private static function owner(string $folder, array $catalog): ?string
+    {
+        $owners = [];
+
+        foreach (glob($folder . '/*.xml') ?: [] as $file) {
+            $head = (string) file_get_contents($file, false, null, 0, 4096);
+
+            if (preg_match('~<extension\b.*?<name>\s*([^<]+?)\s*</name>~s', $head, $match) === 1
+                && isset($catalog[strtolower($match[1])])) {
+                $owners[strtolower($match[1])] = true;
+            }
+        }
+
+        return count($owners) === 1 ? array_key_first($owners) : null;
     }
 
     public static function definition(string $id): array

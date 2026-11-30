@@ -379,21 +379,54 @@ namespace {
         $nextUpdate = $work . '/tmp/install_next/advansinstaller';
         $copyRuntime($support, $firstUpdate);
         $copyRuntime($support, $nextUpdate);
+        // The first copy is an older release of another extension: its entries for the next
+        // extension are stale and must give way to the next extension's own copy.
+        $staleCatalog = file_get_contents($firstUpdate . '/catalog.php');
+        $staleCatalog = str_replace("'element' => 'productcompare'", "'element' => 'stale-productcompare'", $staleCatalog, $staleCount);
+        $staleTasks = str_replace("'plg_task_dmarcreports.ingest' => [", "'plg_task_dmarcreports.ingest' => ['stale' => true, ", file_get_contents($firstUpdate . '/tasks.php'), $staleTaskCount);
+        $assert($staleCount === 1 && $staleTaskCount === 1, 'The bulk update fixture could not mark the older copy.');
+        file_put_contents($firstUpdate . '/catalog.php', $staleCatalog);
+        file_put_contents($firstUpdate . '/tasks.php', $staleTasks);
+        file_put_contents(dirname($firstUpdate) . '/osmap_j2commerce.xml', '<?xml version="1.0"?><extension type="plugin" group="osmap"><name>PLG_OSMAP_J2COMMERCE</name></extension>');
+        file_put_contents(dirname($nextUpdate) . '/plg_j2commerce_productcompare.xml', '<?xml version="1.0"?><extension type="plugin" group="j2commerce"><name>PLG_J2COMMERCE_PRODUCTCOMPARE</name></extension>');
+        // A later copy of another, older extension (for example an options page) loaded after it.
+        $lateUpdate = $work . '/tmp/install_late/advansinstaller';
+        $copyRuntime($firstUpdate, $lateUpdate);
+        copy(dirname($firstUpdate) . '/osmap_j2commerce.xml', dirname($lateUpdate) . '/osmap_j2commerce.xml');
+        $taskUpdate = $work . '/tmp/install_task/advansinstaller';
+        $copyRuntime($support, $taskUpdate);
+        file_put_contents(dirname($taskUpdate) . '/dmarcreports.xml', '<?xml version="1.0"?><extension type="plugin" group="task"><name>PLG_TASK_DMARCREPORTS</name></extension>');
         $bulkCode = 'define("_JEXEC", 1); eval("namespace Joomla\\\\CMS\\\\Installer; class InstallerScript {}"); '
+            . 'eval("namespace Joomla\\\\CMS; class Factory { public static string \\$language = \'\'; public static function getApplication(): object { return new class { public function getLanguage(): object { return \\$this; } public function load(string \\$extension, string \\$root): bool { Factory::\\$language = \\$root; return true; } }; } }"); '
             . 'require ' . var_export($firstUpdate . '/load.php', true) . '; '
             . '$remove = static function (string $d) use (&$remove): void { foreach (new DirectoryIterator($d) as $e) { if (!$e->isDot()) { $e->isDir() ? $remove($e->getPathname()) : unlink($e->getPathname()); } } rmdir($d); }; '
             . '$remove(' . var_export(dirname($firstUpdate), true) . '); '
             . 'require ' . var_export($nextUpdate . '/load.php', true) . '; '
             . '$check = \\Advans\\Installer\\V3\\SystemCheck::definition("plg_j2commerce_productcompare"); '
-            . '$tasks = \\Advans\\Installer\\V3\\ScheduledTasks::routines("plg_task_dmarcreports"); '
-            . 'echo ($check["element"] ?? "") === "productcompare" && $tasks !== [] ? "BULK-OK" : "BULK-WRONG";';
+            . '$staleTask = isset(\\Advans\\Installer\\V3\\ScheduledTasks::routines("plg_task_dmarcreports")["plg_task_dmarcreports.ingest"]["stale"]); '
+            . '\\Advans\\Installer\\V3\\SystemCheck::loadLanguage(); '
+            . '$language = \\Joomla\\CMS\\Factory::$language; $nextCopy = ' . var_export($nextUpdate, true) . '; '
+            . 'require ' . var_export($taskUpdate . '/load.php', true) . '; '
+            . '$ownTask = !isset(\\Advans\\Installer\\V3\\ScheduledTasks::routines("plg_task_dmarcreports")["plg_task_dmarcreports.ingest"]["stale"]); '
+            . 'require ' . var_export($lateUpdate . '/load.php', true) . '; '
+            . '$kept = \\Advans\\Installer\\V3\\SystemCheck::definition("plg_j2commerce_productcompare")["element"] ?? ""; '
+            . 'echo json_encode(["element" => $check["element"] ?? "", "staleTaskBeforeOwner" => $staleTask, "ownTask" => $ownTask, "language" => realpath($language) === realpath($nextCopy), "kept" => $kept]);';
         $bulk = proc_open([PHP_BINARY, '-r', $bulkCode], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $bulkPipes);
         $bulkOutput = stream_get_contents($bulkPipes[1]) . stream_get_contents($bulkPipes[2]);
         fclose($bulkPipes[1]);
         fclose($bulkPipes[2]);
-        $assert(proc_close($bulk) === 0 && trim($bulkOutput) === 'BULK-OK',
+        $bulkResult = json_decode(trim($bulkOutput), true);
+        $assert(proc_close($bulk) === 0 && is_array($bulkResult),
             'A bulk update must not read installer data from an earlier, deleted update folder: ' . trim($bulkOutput));
-        echo "PASS bulk update: the next extension reads installer data from its own copy after the first update folder is deleted\n";
+        $assert($bulkResult['element'] === 'productcompare',
+            'The next extension must use its own catalog entry, not the stale one of an earlier copy.');
+        $assert($bulkResult['staleTaskBeforeOwner'] === true && $bulkResult['ownTask'] === true,
+            'Scheduled tasks of an extension must come from its own copy, other copies only fill gaps.');
+        $assert($bulkResult['language'] === true,
+            'Installer translations must be loaded from the newest copy that still exists.');
+        $assert($bulkResult['kept'] === 'productcompare',
+            'A later copy of another extension must not replace the entries of an extension.');
+        echo "PASS bulk update: each extension reads its own installer data and translations after the first update folder is deleted\n";
 
         $source = $work . '/source';
         $destination = JPATH_PLUGINS . '/ajax/joomlaajaxforms';
