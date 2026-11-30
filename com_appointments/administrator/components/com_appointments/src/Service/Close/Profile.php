@@ -8,6 +8,8 @@
 
 namespace Advans\Component\Appointments\Administrator\Service\Close;
 
+use Advans\Component\Appointments\Administrator\Helper\Attribution;
+
 defined('_JEXEC') or die;
 
 /**
@@ -62,6 +64,31 @@ final class Profile
     /** Optional funnel lead field (cf_ ID or exact name) and its fixed value; both '' when unused. */
     public readonly string $funnelField;
     public readonly string $funnelValue;
+    /**
+     * Lead fields (cf_ ID or exact name) for the origin of the booking, only with $utm: 'origin' (the
+     * channel), 'referrer' (the referring domain) and 'landing' (the landing page path).
+     *
+     * @var array<string, string>
+     */
+    public readonly array $originFields;
+    /** @var array<string, string> origin channel => the value its lead field receives; others use the translated name */
+    public readonly array $originValues;
+    /**
+     * @var array<int, array{field: string, values: array<string, string>, object: string}> local question ID
+     *      => lead or contact field (cf_ ID or exact name) and the Close value of each answer; set on new
+     *      leads and contacts, filled where empty on existing ones
+     */
+    public readonly array $answerFields;
+    /** Whether the note lists every answer of the booking form, not only the selected ones. */
+    public readonly bool $noteAll;
+    /** Whether a new person whose company e-mail domain is already known in Close joins that lead. */
+    public readonly bool $matchDomain;
+    /** @var list<string> further e-mail domains that never identify a company, lower case */
+    public readonly array $freeDomains;
+    /** Whether each booking creates a review task in Close at its first transfer. */
+    public readonly bool $task;
+    /** The Close user the review task is assigned to; '' for the user of the API key. */
+    public readonly string $taskUser;
     /** Identifies the remote destination; a change stops updates of already transferred bookings. */
     public readonly string $binding;
 
@@ -155,6 +182,81 @@ final class Profile
         }
         $this->funnelField = $funnelField;
         $this->funnelValue = $funnelValue;
+        $originFields = [];
+        $originValues = [];
+        if ($this->utm) {
+            foreach (['origin', 'referrer', 'landing'] as $name) {
+                if (($field = self::field($entry[$name . '_field'] ?? '')) !== '') {
+                    $originFields[$name] = $field;
+                }
+            }
+            foreach (self::object($entry['origin_values'] ?? '') as $channel => $value) {
+                if (!in_array($channel, Attribution::CHANNELS, true) || !is_string($value)) {
+                    throw new \InvalidArgumentException('Unknown origin channel.');
+                }
+                if (($value = self::text($value, 255)) !== '') {
+                    $originValues[$channel] = $value;
+                }
+            }
+        }
+        $this->originFields = $originFields;
+        $this->originValues = $originValues;
+        $answerFields = [];
+        foreach (self::object($entry['answer_fields'] ?? '') as $question => $target) {
+            if (!ctype_digit((string) $question) || (int) $question < 1 || (int) $question > 4294967295) {
+                throw new \InvalidArgumentException('Close answer mappings must use local field IDs.');
+            }
+            $values = [];
+            $object = 'lead';
+            if (is_array($target)) {
+                $object = (string) ($target['object'] ?? 'lead');
+                if (!in_array($object, ['lead', 'contact'], true)) {
+                    throw new \InvalidArgumentException('A Close answer goes to a lead or a contact field.');
+                }
+                foreach (self::object($target['values'] ?? []) as $answer => $value) {
+                    if (!is_string($value)) {
+                        throw new \InvalidArgumentException('Close answer values must be text.');
+                    }
+                    $values[self::text((string) $answer, 1000)] = self::text($value, 1000);
+                }
+                $target = $target['field'] ?? '';
+            }
+            if (!is_string($target) || ($field = self::field($target)) === '') {
+                throw new \InvalidArgumentException('A Close answer mapping needs a lead field.');
+            }
+            $answerFields[(int) $question] = ['field' => $field, 'values' => $values, 'object' => $object];
+        }
+        ksort($answerFields);
+        if (array_intersect_key($answerFields, $this->leadAnswers)) {
+            throw new \InvalidArgumentException('A question is mapped twice.');
+        }
+        $this->answerFields = $answerFields;
+        // Each origin value needs its own field; answers of different questions may share one field
+        // (the same question on several event types), but none may share a campaign, funnel or fixed field.
+        $own = array_map([Client::class, 'comparable'], [...array_values($utmFields), ...array_values($originFields),
+            ...($funnelField !== '' ? [$funnelField] : [])]);
+        $answers = array_unique(array_map(static fn (array $map): string => Client::comparable($map['field']),
+            array_filter($answerFields, static fn (array $map): bool => $map['object'] === 'lead')));
+        $fixed = array_map([Client::class, 'comparable'], [...array_keys($leadValues), ...array_values($this->leadAnswers)]);
+        if (count($own) !== count(array_unique($own)) || array_intersect($own, $answers) || array_intersect([...$own, ...$answers], $fixed)) {
+            throw new \InvalidArgumentException('Each origin value and answer needs its own lead field.');
+        }
+        $this->noteAll = (string) ($entry['note_all_answers'] ?? '0') === '1';
+        $this->matchDomain = (string) ($entry['match_domain'] ?? '0') === '1';
+        $free = [];
+        foreach (preg_split('/[\s,;]+/', strtolower(self::text($entry['free_domains'] ?? '', 2000))) ?: [] as $domain) {
+            if ($domain === '') {
+                continue;
+            }
+            if (!preg_match('/^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/D', $domain)) {
+                throw new \InvalidArgumentException('Invalid free e-mail domain.');
+            }
+            $free[] = $domain;
+        }
+        $this->freeDomains = array_values(array_unique($free));
+        $this->task = (string) ($entry['review_task'] ?? '0') === '1';
+        $taskUser = trim((string) ($entry['review_task_user'] ?? ''));
+        $this->taskUser = $taskUser === '' ? '' : Settings::id($taskUser, 'user');
         if ($this->mode === self::MODE_ACTIVITY) {
             $this->type =Settings::id(trim((string) ($entry['activity_type'] ?? '')), 'actitype');
             $fields = [];
@@ -185,7 +287,7 @@ final class Profile
     public function questions(): array
     {
         return array_values(array_unique([...$this->noteAnswers, ...$this->leadName, ...$this->contactTitle,
-            ...array_keys($this->leadAnswers), ...array_keys($this->activityAnswers)]));
+            ...array_keys($this->leadAnswers), ...array_keys($this->activityAnswers), ...array_keys($this->answerFields)]));
     }
 
     /** @return list<int> */
@@ -235,6 +337,16 @@ final class Profile
             throw new \InvalidArgumentException('Close mappings must be JSON objects.');
         }
         return $value;
+    }
+
+    /** A lead field as configured: a valid cf_ ID, or any other text as the exact field name; '' for none. */
+    private static function field(mixed $value): string
+    {
+        $field = self::text($value, 255);
+        if (str_starts_with($field, 'cf_')) {
+            Settings::id($field, 'cf');
+        }
+        return $field;
     }
 
     private static function text(mixed $value, int $max): string

@@ -37,6 +37,8 @@ final class Queue
     private const MATCH_COLUMNS = [
         'match_rule' => "VARCHAR(32) NOT NULL DEFAULT ''",
         'match_candidates' => "VARCHAR(1200) NOT NULL DEFAULT ''",
+        // The review task of the first transfer (Profile::$task), once created.
+        'task_id' => "VARCHAR(110) NOT NULL DEFAULT ''",
     ];
 
     private ?string $profileKey = null;
@@ -78,6 +80,7 @@ final class Queue
             mac CHAR(64) NOT NULL,
             match_rule VARCHAR(32) NOT NULL DEFAULT \'\',
             match_candidates VARCHAR(1200) NOT NULL DEFAULT \'\',
+            task_id VARCHAR(110) NOT NULL DEFAULT \'\',
             INDEX delivery_due (state, next_attempt)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')->execute();
         // How a transfer was assigned to a contact and its possible duplicates (Client::match()): lead
@@ -231,6 +234,15 @@ final class Queue
                         throw new \RuntimeException('The remote activity does not match this booking.');
                     }
                     $change = ['activity_id' => $remoteId];
+                } elseif ($row['operation'] === 'create_task') {
+                    // The review task of this booking: on its lead and contact.
+                    $remoteId = Settings::id($remoteId, 'task');
+                    $remote = $client->request('GET', '/api/v1/task/' . $remoteId . '/');
+                    if (($remote['id'] ?? '') !== $remoteId || ($remote['lead_id'] ?? '') !== $row['lead_id']
+                        || ($remote['contact_id'] ?? '') !== $row['contact_id']) {
+                        throw new \RuntimeException('The remote task does not match this booking.');
+                    }
+                    $change = ['task_id' => $remoteId];
                 } elseif ($row['operation'] === 'create_contact' && $booking['anonymised_utc'] === null) {
                     $remoteId = Settings::id($remoteId, 'cont');
                     $remote = $client->request('GET', '/api/v1/contact/' . $remoteId . '/');
@@ -242,7 +254,9 @@ final class Queue
                     foreach ($remote['emails'] ?? [] as $address) {
                         $matches = $matches || strcasecmp(trim((string) ($address['email'] ?? '')), trim((string) $opened['invitee_email'])) === 0;
                     }
-                    if (!$matches || ($remote['id'] ?? '') !== $remoteId) {
+                    // A contact added to the lead of its company domain must be on that lead.
+                    if (!$matches || ($remote['id'] ?? '') !== $remoteId
+                        || ($row['lead_id'] !== '' && ($remote['lead_id'] ?? '') !== $row['lead_id'])) {
                         throw new \RuntimeException('The remote contact does not match this booking.');
                     }
                     $change = ['contact_id' => $remoteId, 'lead_id' => Settings::id((string) ($remote['lead_id'] ?? ''), 'lead'),
@@ -295,8 +309,8 @@ final class Queue
                 $counts['processed']++;
                 $snapshotSequence = (int) $row['target_sequence'];
                 $snapshotOperation = (string) $row['operation'];
-                // Destination binding, contact creation and activity are separate crash-safe checkpoints.
-                for ($step = 0; $step < 4; $step++) {
+                // Destination binding, contact creation, review task and activity are separate crash-safe checkpoints.
+                for ($step = 0; $step < 6; $step++) {
                     $this->profileKey = null;
                     try {
                         $result = $this->deliver((int) $row['booking_id'], $settings);
@@ -472,49 +486,77 @@ final class Queue
                     $db->transactionCommit();
                     return 'next';
                 }
-                if (isset($match['contact_id'], $match['lead_id'])) {
-                    // Existing leads and contacts are never changed, except that mapped campaign and funnel fields
-                    // still empty on the lead are filled; values already there are kept. Like the final
-                    // send below, this update runs while the booking row is locked, so erasure cannot race it.
-                    $fill = $client->fill($match['lead_id'], $opened);
+                if (isset($match['lead_id'])) {
+                    // Existing leads and contacts are never changed, except that mapped lead fields still empty
+                    // on the lead are filled; values already there are kept and the lead keeps its name. Like
+                    // the final send below, this update runs while the booking row is locked, so erasure cannot race it.
+                    $fill = $client->fill($match['lead_id'], $opened, $this->translator());
+                    $this->skipped($client, $id);
                     if ($fill !== null) {
                         $client->request('PUT', '/api/v1/lead/' . Settings::id($match['lead_id'], 'lead') . '/', $fill);
+                    }
+                }
+                if (isset($match['contact_id'], $match['lead_id'])) {
+                    // The same for the mapped contact fields of the existing contact: only empty ones are filled.
+                    $fill = $client->fillContact($match['contact_id'], $opened);
+                    $this->skipped($client, $id);
+                    if ($fill !== null) {
+                        $client->request('PUT', '/api/v1/contact/' . Settings::id($match['contact_id'], 'cont') . '/', $fill);
                     }
                     $this->save($id, ['contact_id' => $match['contact_id'], 'lead_id' => $match['lead_id']] + $assignment
                         + ['operation' => '', 'binding' => $profile->binding, 'state' => 'pending', 'reason' => '']);
                     $db->transactionCommit();
                     return 'next';
                 }
-                $payload = $client->lead($opened);
+                if (isset($match['lead_id'])) {
+                    // A new person of a company already in Close (e-mail domain): a new contact on that lead.
+                    $payload = $client->contact($opened, $match['lead_id']);
+                    $this->skipped($client, $id);
+                    $path = '/api/v1/contact/';
+                    $assignment['lead_id'] = $match['lead_id'];
+                } else {
+                    $payload = $client->lead($opened, $this->translator());
+                    $this->skipped($client, $id);
+                    $path = '/api/v1/lead/';
+                }
                 $method = 'POST';
-                $path = '/api/v1/lead/';
                 $operation = 'create_contact';
             } else {
-                $context = $this->context($opened, $profile, (int) $row['contact_created'] === 1)
+                $context = $this->context($opened, $client, (int) $row['contact_created'] === 1)
                     + ['match_rule' => (string) ($row['match_rule'] ?? ''), 'match_candidates' => (string) ($row['match_candidates'] ?? '')];
-                if ($profile->utmFields !== [] || $profile->funnelField !== '') {
-                    // The campaign and funnel mappings may have changed since the contact was bound:
+                if ($profile->utmFields !== [] || $profile->funnelField !== '' || $profile->originFields !== [] || $profile->answerFields !== []) {
+                    // The lead field mappings may have changed since the contact was bound:
                     // an unknown or ambiguous field blocks before the note carries more booking data.
                     $client->validateLeadFields();
                 }
-                if ($profile->mode === Profile::MODE_ACTIVITY) {
-                    $client->validateActivityFields();
-                    $payload = $client->activity($opened, $context);
+                $task = $profile->task && $row['activity_id'] === '' && (string) ($row['task_id'] ?? '') === '';
+                if ($task) {
+                    // The review task belongs to the first transfer only, before its note; a later change
+                    // of the booking (approval, rescheduling, cancellation) updates the note, never the task.
+                    $payload = $client->task($context, $row['lead_id'], $row['contact_id'], $this->translator());
+                    $method = 'POST';
+                    $path = '/api/v1/task/';
+                    $operation = 'create_task';
                 } else {
-                    $payload = $client->note($opened, $context, $this->translator());
+                    if ($profile->mode === Profile::MODE_ACTIVITY) {
+                        $client->validateActivityFields();
+                        $payload = $client->activity($opened, $context);
+                    } else {
+                        $payload = $client->note($opened, $context, $this->translator());
+                    }
+                    $method = $row['activity_id'] === '' ? 'POST' : 'PUT';
+                    if ($method === 'POST') {
+                        $this->funnel($client, $id, $row['lead_id']);
+                    }
+                    $path = $this->activityPath($profile) . ($method === 'PUT' ? Settings::id($row['activity_id'], 'acti') . '/' : '');
+                    if ($method === 'POST') {
+                        $payload['lead_id'] = Settings::id($row['lead_id'], 'lead');
+                        $payload['contact_id'] = Settings::id($row['contact_id'], 'cont');
+                    } else {
+                        unset($payload['custom_activity_type_id']);
+                    }
+                    $operation = $method === 'POST' ? 'create_activity' : 'update_activity';
                 }
-                $method = $row['activity_id'] === '' ? 'POST' : 'PUT';
-                if ($method === 'POST') {
-                    $this->funnel($client, $id, $row['lead_id']);
-                }
-                $path = $this->activityPath($profile) . ($method === 'PUT' ? Settings::id($row['activity_id'], 'acti') . '/' : '');
-                if ($method === 'POST') {
-                    $payload['lead_id'] = Settings::id($row['lead_id'], 'lead');
-                    $payload['contact_id'] = Settings::id($row['contact_id'], 'cont');
-                } else {
-                    unset($payload['custom_activity_type_id']);
-                }
-                $operation = $method === 'POST' ? 'create_activity' : 'update_activity';
             }
             $sequence = (int) $row['target_sequence'];
             $create = $method === 'POST';
@@ -545,15 +587,32 @@ final class Queue
             $change = ['state' => 'done', 'reason' => '', 'operation' => '', 'next_attempt' => 0];
             if ($operation === 'create_contact') {
                 try {
-                    $change['lead_id'] = Settings::id((string) ($result['id'] ?? ''), 'lead');
-                    if (count($result['contacts'] ?? []) !== 1) {
-                        throw new \UnexpectedValueException();
+                    if ($path === '/api/v1/contact/') {
+                        // A new contact on the lead of its company domain: it must be on that lead.
+                        $change['contact_id'] = Settings::id((string) ($result['id'] ?? ''), 'cont');
+                        if (($result['lead_id'] ?? '') !== $payload['lead_id']) {
+                            throw new \UnexpectedValueException();
+                        }
+                        $change['lead_id'] = $payload['lead_id'];
+                    } else {
+                        $change['lead_id'] = Settings::id((string) ($result['id'] ?? ''), 'lead');
+                        if (count($result['contacts'] ?? []) !== 1) {
+                            throw new \UnexpectedValueException();
+                        }
+                        $change['contact_id'] = Settings::id((string) ($result['contacts'][0]['id'] ?? ''), 'cont');
                     }
-                    $change['contact_id'] = Settings::id((string) ($result['contacts'][0]['id'] ?? ''), 'cont');
                     $change['contact_created'] = 1;
                 } catch (\Throwable $e) {
                     throw new DeliveryException('uncertain', 'invalid_created_contact');
                 }
+                $change['state'] = 'pending';
+            } elseif ($operation === 'create_task') {
+                try {
+                    $change['task_id'] = Settings::id((string) ($result['id'] ?? ''), 'task');
+                } catch (\Throwable $e) {
+                    throw new DeliveryException('uncertain', 'invalid_created_task');
+                }
+                // The note follows in the next step.
                 $change['state'] = 'pending';
             } elseif ($operation === 'create_activity') {
                 try {
@@ -598,14 +657,15 @@ final class Queue
         }
     }
 
-    private function context(array $booking, Profile $profile, bool $created): array
+    private function context(array $booking, Client $client, bool $created): array
     {
         $title = (string) $this->db->setQuery('SELECT title FROM ' . $this->db->quoteName('#__appointments_eventtypes')
             . ' WHERE id = ' . (int) $booking['eventtype_id'])->loadResult();
         $labels = [];
-        if ($profile->noteAnswers !== []) {
+        $questions = array_slice($client->noteQuestions($booking), 0, 200);
+        if ($questions !== []) {
             foreach ($this->db->setQuery('SELECT id, label FROM ' . $this->db->quoteName('#__appointments_fields')
-                . ' WHERE id IN (' . implode(',', $profile->noteAnswers) . ')')->loadAssocList() as $field) {
+                . ' WHERE id IN (' . implode(',', array_map('intval', $questions)) . ')')->loadAssocList() as $field) {
                 $labels[(int) $field['id']] = (string) $field['label'];
             }
         }
@@ -614,6 +674,19 @@ final class Queue
             $zone = 'UTC';
         }
         return ['event_title' => $title, 'labels' => $labels, 'contact_created' => $created, 'timezone' => $zone];
+    }
+
+    /**
+     * Logs the lead values Close would refuse because they are no choice of their field: left out of
+     * the lead, still in the note. Only the profile key, the booking ID and the field ID are logged.
+     */
+    private function skipped(Client $client, int $id): void
+    {
+        foreach (array_unique($client->skipped) as $field) {
+            Log::add('Appointment Close transfer: a value for Close field ' . $field . ' of profile ' . $client->profile->key
+                . ' is no choice of that field and was left out for booking ' . $id . '; the note still has it.', Log::WARNING, 'com_appointments');
+        }
+        $client->skipped = [];
     }
 
     /** Notes use the site's default language, independent of who triggered the delivery. */

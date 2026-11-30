@@ -81,6 +81,22 @@
                 <field name="utm_term_field" type="text" label="COM_APPOINTMENTS_CLOSE_UTM_TERM_FIELD" description="COM_APPOINTMENTS_CLOSE_UTM_FIELD_DESC" filter="string" maxlength="255" showon="utm_transfer:1" />
                 <field name="funnel_field" type="text" label="COM_APPOINTMENTS_CLOSE_FUNNEL_FIELD" description="COM_APPOINTMENTS_CLOSE_FUNNEL_FIELD_DESC" filter="string" maxlength="255" />
                 <field name="funnel_value" type="text" label="COM_APPOINTMENTS_CLOSE_FUNNEL_VALUE" description="COM_APPOINTMENTS_CLOSE_FUNNEL_VALUE_DESC" filter="string" maxlength="1000" />
+                <field name="origin_field" type="text" label="COM_APPOINTMENTS_CLOSE_ORIGIN_FIELD" description="COM_APPOINTMENTS_CLOSE_ORIGIN_FIELD_DESC" filter="string" maxlength="255" showon="utm_transfer:1" />
+                <field name="origin_values" type="textarea" label="COM_APPOINTMENTS_CLOSE_ORIGIN_VALUES" description="COM_APPOINTMENTS_CLOSE_ORIGIN_VALUES_DESC" filter="raw" showon="utm_transfer:1" />
+                <field name="referrer_field" type="text" label="COM_APPOINTMENTS_CLOSE_REFERRER_FIELD" description="COM_APPOINTMENTS_CLOSE_REFERRER_FIELD_DESC" filter="string" maxlength="255" showon="utm_transfer:1" />
+                <field name="landing_field" type="text" label="COM_APPOINTMENTS_CLOSE_LANDING_FIELD" description="COM_APPOINTMENTS_CLOSE_LANDING_FIELD_DESC" filter="string" maxlength="255" showon="utm_transfer:1" />
+                <field name="answer_fields" type="textarea" label="COM_APPOINTMENTS_CLOSE_ANSWER_FIELDS" description="COM_APPOINTMENTS_CLOSE_ANSWER_FIELDS_DESC" filter="raw" />
+                <field name="note_all_answers" type="radio" layout="joomla.form.field.radio.switcher" label="COM_APPOINTMENTS_CLOSE_NOTE_ALL" description="COM_APPOINTMENTS_CLOSE_NOTE_ALL_DESC" default="0" filter="integer" validate="options">
+                    <option value="0">JNO</option><option value="1">JYES</option>
+                </field>
+                <field name="match_domain" type="radio" layout="joomla.form.field.radio.switcher" label="COM_APPOINTMENTS_CLOSE_MATCH_DOMAIN" description="COM_APPOINTMENTS_CLOSE_MATCH_DOMAIN_DESC" default="0" filter="integer" validate="options">
+                    <option value="0">JNO</option><option value="1">JYES</option>
+                </field>
+                <field name="free_domains" type="textarea" label="COM_APPOINTMENTS_CLOSE_FREE_DOMAINS" description="COM_APPOINTMENTS_CLOSE_FREE_DOMAINS_DESC" filter="string" showon="match_domain:1" />
+                <field name="review_task" type="radio" layout="joomla.form.field.radio.switcher" label="COM_APPOINTMENTS_CLOSE_TASK" description="COM_APPOINTMENTS_CLOSE_TASK_DESC" default="0" filter="integer" validate="options">
+                    <option value="0">JNO</option><option value="1">JYES</option>
+                </field>
+                <field name="review_task_user" type="text" label="COM_APPOINTMENTS_CLOSE_TASK_USER" description="COM_APPOINTMENTS_CLOSE_TASK_USER_DESC" filter="string" maxlength="110" showon="review_task:1" />
             </form>
         </field>
     </fieldset>

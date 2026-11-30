@@ -495,4 +495,38 @@ final class AttributionTest extends TestCase
         self::assertSame('', Attribution::text($direct, $translate, '%s:'));
         self::assertSame('', Attribution::text(null, $translate, '%s:'));
     }
+
+    public function testOriginNamesTheChannelTheReferringDomainAndTheLandingPathOfOneVisit(): void
+    {
+        $visit = fn (string $uri, string $referrer = ''): array => Attribution::record(Attribution::visit(null,
+            $this->request($uri, $referrer), $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00'));
+        $channel = static fn (array $record): string => Attribution::origin($record)['channel'];
+
+        self::assertSame('google', $channel($visit('/lp', 'https://www.google.ch/')));
+        self::assertSame('google', $channel($visit('/lp?gclid=G-1')));
+        self::assertSame('bing', $channel($visit('/lp', 'https://www.bing.com/search?q=x')));
+        self::assertSame('bing', $channel($visit('/lp?msclkid=M-1')));
+        self::assertSame('linkedin', $channel($visit('/lp', 'https://lnkd.in/abc')));
+        self::assertSame('linkedin', $channel($visit('/lp?utm_source=LinkedIn&utm_medium=social')));
+        self::assertSame('email', $channel($visit('/lp?utm_source=newsletter')));
+        self::assertSame('email', $channel($visit('/lp?utm_medium=e-mail&utm_source=google')), 'A mailing wins over its source name');
+        self::assertSame('email', $channel($visit('/lp', 'https://mail.google.com/')), 'Webmail is a mail, not a search');
+        self::assertSame('other_website', $channel($visit('/lp', 'https://partner.example.org/page?id=5')));
+        self::assertSame('other_website', $channel($visit('/lp?utm_source=facebook')));
+        self::assertSame('direct', $channel($visit('/lp?ref=x')));
+        self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => ''], Attribution::origin(null));
+
+        // Only the domain of the referring page and only the path of the landing page, never a query.
+        $origin = Attribution::origin($visit('/de/qr-rechnung?utm_source=partner&utm_campaign=c1', 'https://www.partner.example.org/blog/post?id=5&mail=a@b.ch'));
+        self::assertSame(['channel' => 'other_website', 'referrer' => 'partner.example.org', 'landing' => '/de/qr-rechnung'], $origin);
+        self::assertSame('/start', Attribution::origin($visit('/start?x=1'))['landing'], 'A direct visit names its first page');
+        self::assertSame(Attribution::REDACTED, Attribution::origin($visit('/user/max@example.org?a=1'))['landing']);
+
+        // The same visit as the campaign parameters: the last one by default, the first on request.
+        $state = Attribution::visit(null, $this->request('/first?utm_source=linkedin', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $state = Attribution::visit($state, $this->request('/second?utm_source=google&gclid=G-2', 'https://www.google.com/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+        self::assertSame(['channel' => 'google', 'referrer' => 'google.com', 'landing' => '/second'], Attribution::origin($record));
+        self::assertSame(['channel' => 'linkedin', 'referrer' => 'linkedin.com', 'landing' => '/first'], Attribution::origin($record, true));
+    }
 }
