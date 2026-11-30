@@ -61,8 +61,10 @@ class FieldTable extends Table
 
         $prefill = in_array($this->type, ['text', 'textarea'], true) ? $prefill : '';
 
-        if ($prefill !== '' && $this->prefillTaken($prefill)) {
-            $this->setError(Text::_('COM_APPOINTMENTS_FIELD_ERROR_PREFILL_TAKEN'));
+        $taken = $prefill !== '' ? $this->prefillTaken($prefill) : 0;
+
+        if ($taken > 0) {
+            $this->setError(Text::sprintf('COM_APPOINTMENTS_FIELD_ERROR_PREFILL_TAKEN', $taken));
 
             return false;
         }
@@ -82,8 +84,11 @@ class FieldTable extends Table
         return true;
     }
 
-    /** Whether another field of the same event type already takes this value of a prefill link. */
-    private function prefillTaken(string $prefill): bool
+    /**
+     * The ID of another field of the same event type that already takes this value of a prefill link,
+     * 0 for none. A field in the trash (published -2) no longer counts.
+     */
+    private function prefillTaken(string $prefill): int
     {
         $db = $this->getDatabase();
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
@@ -91,8 +96,10 @@ class FieldTable extends Table
             ->where($db->quoteName('eventtype_id') . ' = ' . (int) $this->eventtype_id)
             ->where($db->quoteName('prefill_key') . ' = ' . $db->quote($prefill))
             ->where($db->quoteName('id') . ' <> ' . (int) $this->id)
+            ->where($db->quoteName('published') . ' >= 0')
+            ->order($db->quoteName('id'))
             ->setLimit(1);
 
-        return (bool) $db->setQuery($query)->loadResult();
+        return (int) $db->setQuery($query)->loadResult();
     }
 }

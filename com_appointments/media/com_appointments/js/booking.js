@@ -73,7 +73,10 @@
         let memory = null;
 
         const clean = (value) => {
-            const text = String(value).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, ' ').trim();
+            // Control characters become spaces; invisible format and direction marks (zero-width
+            // characters, bidi embeddings, overrides and isolates, the byte order mark) are removed.
+            const text = String(value).replace(/\r\n?/g, '\n').replace(/[​-‏‪-‮⁦-⁩﻿]/g, '')
+                .replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, ' ').trim();
 
             // A merge field the sending system left unresolved ({{contact.title}}) is no value.
             return /\{\{[^}]*\}\}/.test(text) ? '' : Array.from(text).slice(0, valueLimit).join('');

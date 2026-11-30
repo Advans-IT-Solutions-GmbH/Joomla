@@ -677,6 +677,14 @@ try {
         $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-second', 'type' => 'textarea', 'prefill_key' => 'company',
             'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
         $check($prefillRow($prefillTitle . '-second') === null, 'A second field of the event type for the same prefill value is refused');
+        // A field in the trash no longer holds its prefill value.
+        $db->query("UPDATE {$prefix}appointments_fields SET published=-2 WHERE id=" . (int) ($companyField['id'] ?? 0));
+        $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-replacement', 'type' => 'text', 'prefill_key' => 'company',
+            'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
+        $replacement = $prefillRow($prefillTitle . '-replacement');
+        $check($replacement !== null && $replacement['prefill_key'] === 'company', 'A trashed field leaves its prefill value to another field');
+        $db->query("DELETE FROM {$prefix}appointments_fields WHERE id=" . (int) ($replacement['id'] ?? 0));
+        $db->query("UPDATE {$prefix}appointments_fields SET published=1 WHERE id=" . (int) ($companyField['id'] ?? 0));
         $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-choice', 'type' => 'checkbox', 'prefill_key' => 'title',
             'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
         $choiceField = $prefillRow($prefillTitle . '-choice');

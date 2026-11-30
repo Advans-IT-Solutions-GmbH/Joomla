@@ -2504,7 +2504,7 @@ How it works (`media/com_appointments/js/booking.js`):
   or another event type does not see them. A new prefill link replaces them.
 - In step 2 they fill only fields that are still empty: a value the visitor typed or the server
   shows again after a refused booking is never replaced. Values are set as text (`.value`), never
-  as markup, with control characters removed, at most 8000 characters and cut at the length of
+  as markup, without control characters and invisible format or direction marks, at most 8000 characters and cut at the length of
   their field. Hidden fields, the chosen time, the consent, further guests, the honeypot, choice
   fields and checkboxes are never filled.
 - After a successful booking the values are deleted; after a refused one they stay.

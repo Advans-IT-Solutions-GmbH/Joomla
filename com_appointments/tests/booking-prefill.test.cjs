@@ -149,6 +149,9 @@ test('leaves section fragments, unknown keys, unresolved merge fields and empty 
     assert.equal(Array.from(prefill.parse('#title=' + 'é'.repeat(9000)).title).length, 8000);
     assert.equal(prefill.parse('#first_name=%E0%A4%A&last_name=Ok').last_name, 'Ok', 'A broken escape never throws');
     assert.equal(prefill.parse('#first_name=A%00B%1FC').first_name, 'A B C', 'Control characters become spaces');
+    // Zero-width characters, bidi embeddings/overrides/isolates and the byte order mark are removed.
+    assert.equal(prefill.parse('#company=%E2%80%8BAc%E2%80%8Dme%E2%80%AEevil%E2%80%AC%E2%81%A6x%E2%81%A9%EF%BB%BF%E2%80%8F').company, 'Acmeevilx');
+    assert.deepEqual({ ...prefill.parse('#title=%E2%80%8B%E2%80%AE') }, {}, 'A value of only invisible marks is empty');
 });
 
 test('splits a whole telephone number into the calling code and the number', () => {
