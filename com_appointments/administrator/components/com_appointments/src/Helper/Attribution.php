@@ -591,8 +591,8 @@ final class Attribution
      * (one of {@see self::CHANNELS}), the referring website as its domain only (never a URL, path or
      * parameter) and the landing page as its path only (never the query). Without a campaign or
      * referring visit the channel is `direct` and the landing page is the first page of the visit;
-     * without an origin record, or for a campaign source no rule recognises without a referring site,
-     * it is `unknown`. Domain and path pass {@see self::campaignValue()} with
+     * without an origin record, or for a campaign link (any campaign parameter or click ID) that no rule
+     * recognises and that came without a referring site, it is `unknown`. Domain and path pass {@see self::campaignValue()} with
      * at most 255 characters, so an e-mail address or telephone number in them is never sent.
      *
      * @param   array<string, mixed>|null  $record
@@ -650,10 +650,11 @@ final class Attribution
             $channel = 'linkedin';
         } elseif ($host !== '') {
             $channel = 'other_website';
-        } elseif ($source !== '') {
-            // A campaign link with a source none of the rules above recognises and no referring site
-            // (a trade fair flyer, a QR code, a link copied into a chat): where the visitor came from
-            // cannot be told, so it is not claimed to be another website.
+        } elseif ($has(self::PARAMETERS)) {
+            // A campaign link (any campaign parameter or click ID) that none of the rules above
+            // recognises and that came without a referring site (a trade fair flyer, a QR code, a link
+            // copied into a chat): where the visitor came from cannot be told, so it is neither claimed
+            // to be another website nor a visit typed in directly.
             $channel = 'unknown';
         } else {
             $channel = 'direct';

@@ -520,6 +520,16 @@ final class AttributionTest extends TestCase
         self::assertSame('linkedin', $channel($visit('/lp?utm_source=linkedin')), 'A recognised source stays without a referrer');
         self::assertSame('google', $channel($visit('/lp?utm_source=google&utm_medium=cpc')));
         self::assertSame('email', $channel($visit('/lp?utm_source=messe&utm_medium=newsletter')));
+        // Any campaign mark without a recognised source and without a referring site is a campaign link
+        // whose origin cannot be told: unknown, never direct.
+        self::assertSame('unknown', $channel($visit('/lp?utm_campaign=winter')), 'utm_campaign alone');
+        self::assertSame('unknown', $channel($visit('/lp?utm_medium=print&utm_content=a')));
+        self::assertSame('unknown', $channel($visit('/lp?fbclid=F-1')), 'fbclid alone');
+        self::assertSame('unknown', $channel($visit('/lp?ttclid=T-1')));
+        self::assertSame('bing', $channel($visit('/lp?msclkid=M-2&utm_campaign=winter')), 'A recognised click ID stays');
+        self::assertSame('other_website', $channel($visit('/lp?fbclid=F-2', 'https://l.facebook.com/')), 'With a referring site it stays another website');
+        // Empty campaign values are no campaign mark: still direct.
+        self::assertSame('direct', $channel($visit('/lp?utm_source=&utm_campaign=&fbclid=')), 'Empty values');
         self::assertSame('direct', $channel($visit('/lp?ref=x')));
         self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => ''], Attribution::origin(null));
 
