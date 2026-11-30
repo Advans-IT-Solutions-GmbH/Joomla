@@ -42,8 +42,10 @@ option, using only API features that every Close plan offers:
   last name **together with** the company, the answer of the field configured as Lead name, matched
   against the Lead's name; both exactly, ignoring case and spacing. The name step is bounded per
   booking: one page of search results (100 contacts) and the company of at most 10 Leads; when Close
-  has more contacts with that name, or they belong to more Leads, the step does not ask further and
-  counts as several matches. A name alone never matches: the
+  has more contacts with that name, or they belong to more Leads, the step does not ask further: a new
+  Lead is created with its own rule `ambiguous_name_limit`, the Note and the review task say that the
+  company could not be checked for every contact with that name, and the Leads read are named as
+  possible duplicates (those of the company, when one was found among them). A name alone never matches: the
   same name exists in different companies. Exactly one match in a step reuses that Contact and its
   Lead, unchanged apart from the mapped fields (below). Several matches in a step never block the transfer: a new Lead is created as
   below, and its Note lists the matching Lead IDs as possible duplicates (at most ten). Without a
@@ -101,7 +103,8 @@ option, using only API features that every Close plan offers:
   in the site's default language.
 - **Optional Custom Activity** instead of a Note, only for Close plans that offer custom activities.
   Its fields are single-valued text fields; the worker checks the type's field catalog first. The
-  optional fields `matched_by` (`email`, `phone`, `name_company`, `none` or `ambiguous_<step>`) and
+  optional fields `matched_by` (`email`, `phone`, `name_company`, `domain`, `none`, `ambiguous_<step>`
+  or `ambiguous_name_limit`) and
   `duplicates` carry the assignment.
 
 The Close API has no endpoint to create a Meeting activity; Meetings come from Close's calendar

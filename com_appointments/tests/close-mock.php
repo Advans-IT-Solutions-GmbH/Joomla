@@ -692,7 +692,7 @@ namespace {
         && str_contains($noteOf(47), 'COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES: lead_name47a, lead_name47b'),
         'several name and company matches create a new lead and name the candidates');
     // The name step is bounded: the company of at most 10 leads is read. Here the only contact of the company is
-    // the 11th lead: the step does not ask further, it is ambiguous, and the leads read are possible duplicates.
+    // the 11th lead: the step does not ask further, has its own reason, and the leads read are possible duplicates.
     for ($i = 1; $i <= 11; $i++) {
         $seed('cont_same48x' . $i, 'lead_same48x' . $i, $i === 11 ? 'Target AG' : 'Elsewhere ' . $i, 'Sam Same', 'same' . $i . '@example.test', '');
     }
@@ -703,10 +703,12 @@ namespace {
     // Distinct leads: the review task reads the names of the same candidates again.
     $leadReads = count(array_unique(array_column(array_filter(array_slice($main->requests, $requestsBefore), static fn (array $r): bool => $r[0] === 'GET'
         && preg_match('~^/api/v1/lead/lead_same48x\d+/\?_fields=id,name$~', $r[1]) === 1), 1)));
-    $check($state(48)['match_rule'] === 'ambiguous_name_company' && $leadReads === 10
+    $check($state(48)['match_rule'] === 'ambiguous_name_limit' && $leadReads === 10
         && count(explode(',', $state(48)['match_candidates'])) === 10 && !str_contains($state(48)['match_candidates'], 'lead_same48x11')
-        && $main->count('POST', '/api/v1/lead/') === $leadsBefore + 1,
-        'beyond 10 leads with the name the step stops reading, is ambiguous and names the leads read');
+        && $main->count('POST', '/api/v1/lead/') === $leadsBefore + 1
+        && str_contains($noteOf(48), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT')
+        && !str_contains($noteOf(48), 'AMBIGUOUS_NAME_COMPANY'),
+        'beyond 10 leads with the name the step stops reading, names its own reason and the leads read');
     // At most one search page: more contacts with the name than one page are ambiguous, no further page is read.
     for ($i = 1; $i <= 105; $i++) {
         $seed('cont_many49x' . $i, 'lead_many49x' . ($i % 40), $i === 105 ? 'Paged AG' : 'Other ' . ($i % 40), 'Pat Paged', 'pat' . $i . '@example.test', '');
@@ -718,8 +720,14 @@ namespace {
     $leadReads = count(array_unique(array_column(array_filter(array_slice($main->requests, $requestsBefore), static fn (array $r): bool => $r[0] === 'GET'
         && str_starts_with($r[1], '/api/v1/lead/lead_many49x')), 1)));
     $check(array_filter($main->pages, static fn (array $page): bool => $page[0] !== null) === [] && $leadReads <= 10
-        && $state(49)['match_rule'] === 'ambiguous_name_company' && $state(49)['match_candidates'] !== '',
-        'the name step reads one search page and at most 10 leads, then treats the rest as ambiguous');
+        && $state(49)['match_rule'] === 'ambiguous_name_limit' && $state(49)['match_candidates'] !== ''
+        && str_contains($noteOf(49), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT'),
+        'the name step reads one search page and at most 10 leads, then stops with its own reason');
+    $limitTask = (new Client(new Profile(['key' => 'limit', 'origin' => 'https://api.close.test', 'eventtypes' => [1], 'review_task' => '1']),
+        static fn (): array => ['code' => 200, 'data' => ['id' => 'lead_x', 'name' => 'X AG']]))
+        ->task(['event_title' => 'Call', 'match_rule' => Client::MATCH_NAME_LIMIT, 'match_candidates' => ''], 'lead_x', 'cont_x', static fn (string $key): string => $key);
+    $check($limitTask['text'] === "COM_APPOINTMENTS_CLOSE_TASK_TEXT\nCOM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT",
+        'the review task names the bounded name step as its reason');
     $check(!str_contains(json_encode($all()), 'NEVER_'), 'the matching sends no unlisted answer, guest or conference capability');
 
     // Rate limits are per profile.

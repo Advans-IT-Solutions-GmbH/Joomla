@@ -21,13 +21,21 @@ final class Client
 {
     private const STATES = [0 => 'pending', 1 => 'confirmed', 2 => 'cancelled'];
 
-    /** How the booking was assigned to a contact (match()); an ambiguous step is 'ambiguous_' . the step. */
+    /**
+     * How the booking was assigned to a contact (match()); an ambiguous step is 'ambiguous_' . the step,
+     * the name step beyond its bound MATCH_NAME_LIMIT.
+     */
     public const MATCH_EMAIL = 'email';
     public const MATCH_PHONE = 'phone';
     public const MATCH_NAME_COMPANY = 'name_company';
     /** A new person whose company e-mail domain belongs to the contacts of exactly one lead: a new contact there. */
     public const MATCH_DOMAIN = 'domain';
     public const MATCH_NONE = 'none';
+    /**
+     * The name step reached its bound (more contacts with the name than one search page, or on more
+     * leads than NAME_LEADS): the company could not be checked for all of them, a new lead.
+     */
+    public const MATCH_NAME_LIMIT = 'ambiguous_name_limit';
 
     /**
      * E-mail domains of providers that never identify a company. A domain matches itself and its
@@ -67,6 +75,7 @@ final class Client
         'ambiguous_' . self::MATCH_PHONE => 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_PHONE',
         'ambiguous_' . self::MATCH_NAME_COMPANY => 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_COMPANY',
         'ambiguous_' . self::MATCH_DOMAIN => 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_DOMAIN',
+        self::MATCH_NAME_LIMIT => 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT',
     ];
 
     /** The name of each origin channel, the default value of the origin lead field, written out for the language lint. */
@@ -174,7 +183,10 @@ final class Client
      * value in Close (Queue, fill() and fillContact()). A lead found by step 4 gets mapped values only
      * where its fields are empty; a differing answer is named in the review task instead. Several
      * matches in a step never block: the booking gets a new lead, and the leads that matched are named
-     * in its note and review task as possible duplicates. Without any match, leads with a similar
+     * in its note and review task as possible duplicates. A name step that reaches its bound is
+     * MATCH_NAME_LIMIT: a new lead, the note and the review task say that the company could not be
+     * checked for every contact with the name, and the leads read are named as possible duplicates
+     * (those of the company when one was found among them). Without any match, leads with a similar
      * company name are named the same way (only with the review task). Each step sends Close only the
      * value it searches for, which the new lead would carry anyway.
      *
@@ -200,7 +212,9 @@ final class Client
                 return $found['contacts'][0] + ['match_rule' => $rule, 'match_candidates' => ''];
             }
             $leads = array_values(array_unique(array_column($found['contacts'], 'lead_id')));
-            return ['match_rule' => 'ambiguous_' . $rule, 'match_candidates' => implode(',', array_slice($leads, 0, self::CANDIDATE_LIMIT))];
+            // The name step beyond its bound has its own reason: the company could not be checked for all.
+            return ['match_rule' => $rule === self::MATCH_NAME_COMPANY && $found['more'] ? self::MATCH_NAME_LIMIT : 'ambiguous_' . $rule,
+                'match_candidates' => implode(',', array_slice($leads, 0, self::CANDIDATE_LIMIT))];
         }
         // 4. Optional: the company e-mail domain. The contacts with an address at this domain all belong to
         // one lead: the person becomes a new contact of that lead. Several leads: a new lead, they are
@@ -350,8 +364,8 @@ final class Client
      * Contacts with this first and last name whose lead has this company as its name. Without a name
      * or without a company the step does not apply. The work per booking is bounded: one search page
      * (NAME_PAGE contacts) and the company of at most NAME_LEADS leads. When Close has more contacts
-     * with this name, or they belong to more leads than are read, the step does not ask further: it is
-     * ambiguous, and match() names the leads read as possible duplicates in the review task.
+     * with this name, or they belong to more leads than are read, the step does not ask further: `more`
+     * is set, match() assigns MATCH_NAME_LIMIT and names the leads read as possible duplicates.
      *
      * @return ?array{contacts: list<array{contact_id: string, lead_id: string}>, more: bool}
      */
@@ -919,6 +933,10 @@ final class Client
     public function task(array $context, string $lead, string $contact, \Closure $text): array
     {
         $body = sprintf($text('COM_APPOINTMENTS_CLOSE_TASK_TEXT'), (string) ($context['event_title'] ?? ''));
+        // The bounded name step is named as the reason, so the duplicates below are read with it.
+        if (($context['match_rule'] ?? '') === self::MATCH_NAME_LIMIT) {
+            $body .= "\n" . $text(self::MATCH_TEXTS[self::MATCH_NAME_LIMIT]);
+        }
         $names = [];
         foreach (array_filter(explode(',', (string) ($context['match_candidates'] ?? ''))) as $candidate) {
             $candidate = Settings::id($candidate, 'lead');
@@ -1042,7 +1060,7 @@ final class Client
             'end' => self::time($booking['end_utc'])->format('Y-m-d\TH:i:s\Z'),
             'event_type' => (string) ($context['event_title'] ?? ''), 'campaign' => $this->profile->campaign,
             'contact_created' => !empty($context['contact_created']) ? 'yes' : 'no',
-            // match(): email, phone, name_company, domain, none or ambiguous_<step>, and the possible duplicates.
+            // match(): email, phone, name_company, domain, none, ambiguous_<step> or ambiguous_name_limit, and the possible duplicates.
             'matched_by' => (string) ($context['match_rule'] ?? ''),
             'duplicates' => str_replace(',', ', ', (string) ($context['match_candidates'] ?? '')),
             'start_local' => self::time($booking['start_utc'])->setTimezone(new \DateTimeZone($context['timezone'] ?? 'UTC'))
