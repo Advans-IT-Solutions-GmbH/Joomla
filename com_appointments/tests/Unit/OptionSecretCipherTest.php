@@ -20,7 +20,8 @@ final class OptionSecretCipherTest extends TestCase
 {
     private const SITE = 'TestSiteSecret0123456789abcdef';
     private const OPTION = 'conference_jitsi_jwt_secret';
-    private const SECRET = 'synthetic-jwt-signing-secret-0123456789';
+    // Low-entropy dummy on purpose, so the secret scan does not take it for a credential.
+    private const SECRET = 'dummy-dummy-dummy-dummy-dummy';
 
     private function cipher(string $site = self::SITE): OptionSecretCipher
     {
