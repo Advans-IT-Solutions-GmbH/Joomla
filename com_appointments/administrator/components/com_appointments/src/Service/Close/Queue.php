@@ -19,7 +19,8 @@ use Joomla\Database\DatabaseInterface;
 defined('_JEXEC') or die;
 
 /**
- * Delivery metadata only: no copy of the booking payload. Close is a separate system with its own
+ * Delivery metadata only: no copy of the booking payload. The one exception is the sealed list of
+ * values in Close that new answers replaced (sealChanges()), kept for the review task and the note. Close is a separate system with its own
  * data protection handling. Website erasure (retention, self-service, administrator or a privacy
  * request) only drops the local link here; nothing is ever deleted in Close.
  */
@@ -39,6 +40,8 @@ final class Queue
         'match_candidates' => "VARCHAR(1200) NOT NULL DEFAULT ''",
         // The review task of the first transfer (Profile::$task), once created.
         'task_id' => "VARCHAR(110) NOT NULL DEFAULT ''",
+        // The values of an existing lead or contact that new answers replaced, sealed (sealChanges()).
+        'changes' => "VARCHAR(8192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT ''",
     ];
 
     private ?string $profileKey = null;
@@ -81,6 +84,7 @@ final class Queue
             match_rule VARCHAR(32) NOT NULL DEFAULT \'\',
             match_candidates VARCHAR(1200) NOT NULL DEFAULT \'\',
             task_id VARCHAR(110) NOT NULL DEFAULT \'\',
+            changes VARCHAR(8192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT \'\',
             INDEX delivery_due (state, next_attempt)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')->execute();
         // How a transfer was assigned to a contact and its possible duplicates (Client::match()): lead
@@ -486,6 +490,7 @@ final class Queue
                     $db->transactionCommit();
                     return 'next';
                 }
+                $client->changes = [];
                 if (isset($match['lead_id'])) {
                     // Existing leads and contacts change only in their mapped fields: new form answers replace,
                     // origin and campaign values fill empty fields only, and the lead keeps its name. Like
@@ -503,7 +508,8 @@ final class Queue
                     if ($fill !== null) {
                         $client->request('PUT', '/api/v1/contact/' . Settings::id($match['contact_id'], 'cont') . '/', $fill);
                     }
-                    $this->save($id, ['contact_id' => $match['contact_id'], 'lead_id' => $match['lead_id']] + $assignment
+                    $this->save($id, ['contact_id' => $match['contact_id'], 'lead_id' => $match['lead_id'],
+                        'changes' => $this->keptChanges($id, $client, $current, $match['lead_id'])] + $assignment
                         + ['operation' => '', 'binding' => $profile->binding, 'state' => 'pending', 'reason' => '']);
                     $db->transactionCommit();
                     return 'next';
@@ -514,18 +520,23 @@ final class Queue
                     $this->skipped($client, $id);
                     $path = '/api/v1/contact/';
                     $assignment['lead_id'] = $match['lead_id'];
+                    $assignment['changes'] = $this->keptChanges($id, $client, $current, $match['lead_id']);
                 } else {
                     $payload = $client->lead($opened, $this->translator());
                     $this->skipped($client, $id);
                     $path = '/api/v1/lead/';
                     // A lead of an earlier, failed domain assignment must not stay bound to this new lead.
                     $assignment['lead_id'] = '';
+                    $assignment['changes'] = '';
                 }
                 $method = 'POST';
                 $operation = 'create_contact';
             } else {
                 $context = $this->context($opened, $client, (int) $row['contact_created'] === 1)
                     + ['match_rule' => (string) ($row['match_rule'] ?? ''), 'match_candidates' => (string) ($row['match_candidates'] ?? '')];
+                if ($profile->answerFields !== [] && ($changes = $this->openChanges($id, (string) ($row['changes'] ?? ''))) !== null) {
+                    $context['changes'] = $changes;
+                }
                 if ($profile->utmFields !== [] || $profile->funnelField !== '' || $profile->originFields !== [] || $profile->answerFields !== []) {
                     // The lead field mappings may have changed since the contact was bound:
                     // an unknown or ambiguous field blocks before the note carries more booking data.
@@ -690,6 +701,85 @@ final class Queue
                 . ' is no choice of that field and was left out for booking ' . $id . '; the note still has it.', Log::WARNING, 'com_appointments');
         }
         $client->skipped = [];
+    }
+
+    /**
+     * The replaced values to store for this assignment. A retry after a failed request finds the values
+     * already written and nothing to replace: the values recorded for the same lead then stay.
+     */
+    private function keptChanges(int $id, Client $client, array $row, string $lead): string
+    {
+        if ($client->changes === [] && (string) ($row['changes'] ?? '') !== '' && $row['lead_id'] === $lead) {
+            return (string) $row['changes'];
+        }
+        return $this->sealChanges($id, $client->changes);
+    }
+
+    /**
+     * The replaced values of a booking as stored: a sodium secretbox keyed for this booking from the
+     * site secret, '' when nothing was replaced. Values are cut and entries dropped until the record
+     * fits its column.
+     *
+     * @param list<array{question: int, old: string, new: string}> $changes
+     */
+    private function sealChanges(int $id, array $changes): string
+    {
+        if ($changes === []) {
+            return '';
+        }
+        $changes = array_map(static fn (array $change): array => ['question' => (int) $change['question'],
+            'old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)], array_slice($changes, 0, 30));
+        while (strlen($json = json_encode($changes, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 5000) {
+            array_pop($changes);
+        }
+        $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+        $key = $this->changesKey($id);
+        try {
+            return 'v1:' . base64_encode($nonce . sodium_crypto_secretbox($json, $nonce, $key));
+        } finally {
+            sodium_memzero($key);
+        }
+    }
+
+    /** @return ?list<array{question: int, old: string, new: string}> null when the stored value cannot be opened */
+    private function openChanges(int $id, string $sealed): ?array
+    {
+        if ($sealed === '') {
+            return [];
+        }
+        $raw = str_starts_with($sealed, 'v1:') ? base64_decode(substr($sealed, 3), true) : false;
+        if (!is_string($raw) || strlen($raw) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES) {
+            return null;
+        }
+        $key = $this->changesKey($id);
+        try {
+            $json = sodium_crypto_secretbox_open(substr($raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), substr($raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), $key);
+        } catch (\SodiumException $e) {
+            return null;
+        } finally {
+            sodium_memzero($key);
+        }
+        $changes = is_string($json) ? json_decode($json, true) : null;
+        if (!is_array($changes)) {
+            return null;
+        }
+        $valid = [];
+        foreach ($changes as $change) {
+            if (is_array($change) && is_int($change['question'] ?? null) && is_string($change['old'] ?? null) && is_string($change['new'] ?? null)) {
+                $valid[] = ['question' => $change['question'], 'old' => $change['old'], 'new' => $change['new']];
+            }
+        }
+        return $valid;
+    }
+
+    private function changesKey(int $id): string
+    {
+        $base = (new KeyProvider((string) Factory::getApplication()->get('secret', '')))->key(KeyProvider::PURPOSE_CLOSE_CHANGES);
+        try {
+            return sodium_crypto_generichash('com_appointments:close-changes:booking:' . $id, $base, SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
+        } finally {
+            sodium_memzero($base);
+        }
     }
 
     /** Notes use the site's default language, independent of who triggered the delivery. */

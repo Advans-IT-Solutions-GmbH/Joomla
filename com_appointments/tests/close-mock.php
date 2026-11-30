@@ -87,7 +87,7 @@ namespace {
             $this->pdo->exec('CREATE TABLE test_appointments_close_delivery (
                 booking_id INTEGER PRIMARY KEY, profile TEXT, uid TEXT, target_sequence INTEGER, state TEXT, operation TEXT,
                 reason TEXT, binding TEXT, organization_id TEXT, lead_id TEXT, contact_id TEXT, contact_created INTEGER, activity_id TEXT,
-                attempts INTEGER, next_attempt INTEGER, last_attempt INTEGER, mac TEXT, match_rule TEXT, match_candidates TEXT, task_id TEXT)');
+                attempts INTEGER, next_attempt INTEGER, last_attempt INTEGER, mac TEXT, match_rule TEXT, match_candidates TEXT, task_id TEXT, changes TEXT)');
             $this->pdo->exec('CREATE TABLE test_appointments_close_limits (profile TEXT PRIMARY KEY, paused_until INTEGER)');
             $this->pdo->exec('CREATE TABLE test_appointments_close_credentials (eventtype_id INTEGER PRIMARY KEY, secret TEXT,
                 modified_utc TEXT, modified_by INTEGER)');
@@ -435,7 +435,7 @@ namespace {
             return $remote[$profile->key]->handle($method, $path, $payload);
         };
     };
-    $translate = static fn (string $key): string => $key;
+    $translate = static fn (string $key): string => $key === 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE' ? '%1$s: old «%2$s» → new «%3$s»' : $key;
     $queue = new Queue($db, $params, $factory, static fn (array $row): array => $row, $translate, 'Europe/Zurich');
     $all = static function () use (&$remote): array {
         return array_merge(...array_map(static fn (FakeClose $close) => $close->requests, array_values($remote)));
@@ -1319,6 +1319,15 @@ namespace {
     $check($fullClose->objects['lead_fullknown']['name'] === 'Known Muster AG' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '1-10'
         && ($fullClose->objects[$state(81)['task_id']]['lead_id'] ?? '') === 'lead_fullknown',
         'a new answer replaces the earlier value, the lead name stays, and the booking still gets its review task');
+    $task81 = (string) ($fullClose->objects[$state(81)['task_id']]['text'] ?? '');
+    $check(str_contains($task81, 'Invoices per month: old «11-50» → new «1-10»') && !str_contains($task81, 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE')
+        && str_contains($fullNote(81), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- Invoices per month: old «11-50» → new «1-10»"),
+        'task and note name the replaced value of the existing lead, old and new');
+    $check(str_contains((string) ($fullClose->objects[$state(80)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE')
+        && str_contains($fullNote(80), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- COM_APPOINTMENTS_CLOSE_CHANGES_NONE"),
+        'a booking that replaced nothing says so in task and note');
+    $check(str_starts_with((string) $state(81)['changes'], 'v1:') && !str_contains((string) $state(81)['changes'], '11-50')
+        && (string) $state(80)['changes'] === '', 'the replaced values are kept sealed in the transfer record only');
     $check(($fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] ?? '') === 'Owner' && $fullClose->contacts['cont_fullknown']['title'] === 'Old title',
         'an empty contact field of an existing contact is filled, its title stays');
     $enrol($fullBooking(90, 'known@muster-known.test', ['72' => 'Managing director'], $origin([], ['utm_source' => 'linkedin'])));
@@ -1326,6 +1335,13 @@ namespace {
     $check($state(90)['state'] === 'done' && $fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] === 'Managing director'
         && $fullClose->contacts['cont_fullknown']['title'] === 'Old title' && $fullClose->count('PUT', '/api/v1/contact/cont_fullknown/') === 2,
         'a new answer replaces the contact field, the contact title stays');
+    $check(str_contains((string) ($fullClose->objects[$state(90)['task_id']]['text'] ?? ''), 'Function: old «Owner» → new «Managing director»'),
+        'a replaced contact field is named in the task');
+    $long = str_repeat('x', 300);
+    $lines = Client::changeLines([['question' => 73, 'old' => $long, 'new' => 'b'], ['question' => 77, 'old' => 'a', 'new' => 'c']],
+        [73 => 'Invoices per month'], static fn (string $key): string => '%1$s: old «%2$s» → new «%3$s»');
+    $check(count($lines) === 2 && mb_strlen($lines[0]) < 160 && str_contains($lines[0], '…') && $lines[1] === '#77: old «a» → new «c»',
+        'long values are shortened and a field without label is named by its ID');
     $check($fullClose->objects['lead_fullknown']['custom.cf_herkunft'] === 'Bing' && $fullClose->objects['lead_fullknown']['custom.cf_size'] === '1-10'
         && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Text',
         'a later origin never replaces the first one, and answers left empty never clear a value');

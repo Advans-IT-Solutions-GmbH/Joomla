@@ -96,6 +96,11 @@ final class Client
     private array $fillIds = [];
     /** @var list<string> lead cf_ IDs whose value was left out because it is no choice of the field; Queue logs them */
     public array $skipped = [];
+    /**
+     * @var list<array{question: int, old: string, new: string}> values of existing leads and contacts that
+     *      fill() and fillContact() replace with a new form answer, for the review task and the note
+     */
+    public array $changes = [];
 
     public function __construct(public readonly Profile $profile, private \Closure $transport)
     {
@@ -624,6 +629,7 @@ final class Client
             $update = self::changed($current['custom.' . $id] ?? null, true);
             if (($value = $this->leadValue($id, $value)) !== null && $update($value)) {
                 $payload['custom.' . $id] = $value;
+                $this->recordChange($key, $current['custom.' . $id] ?? null, $value);
             }
         }
         return $payload === [] ? null : $payload;
@@ -644,6 +650,40 @@ final class Client
     private function originValue(string $channel, ?\Closure $text): string
     {
         return $this->profile->originValues[$channel] ?? ($text !== null ? $text(self::ORIGIN_TEXTS[$channel]) : $channel);
+    }
+
+    /** Notes a present value that a form answer replaces; filling an empty field is no change. */
+    private function recordChange(string $key, mixed $present, string|array $value): void
+    {
+        $old = self::flat($present);
+        if ($old !== '' && preg_match('/^(?:answer|contact)_(\d+)$/D', $key, $match) === 1) {
+            $this->changes[] = ['question' => (int) $match[1], 'old' => $old, 'new' => self::flat($value)];
+        }
+    }
+
+    /**
+     * The lines that name each replaced value, «label: old «…» → new «…»» in the site's language, long
+     * values shortened, or the one line that nothing was replaced.
+     *
+     * @param list<array{question: int, old: string, new: string}> $changes
+     * @param array<int, string>                                    $labels  question ID => field label
+     * @param \Closure(string): string                              $text    translation of the component's language keys
+     *
+     * @return list<string>
+     */
+    public static function changeLines(array $changes, array $labels, \Closure $text): array
+    {
+        if ($changes === []) {
+            return [$text('COM_APPOINTMENTS_CLOSE_CHANGES_NONE')];
+        }
+        $short = static fn (string $value): string => mb_strlen($value) > 120 ? rtrim(mb_substr($value, 0, 119)) . '…' : $value;
+        $lines = [];
+        foreach (array_slice($changes, 0, 30) as $change) {
+            $label = trim((string) ($labels[$change['question']] ?? ''));
+            $lines[] = sprintf($text('COM_APPOINTMENTS_CLOSE_CHANGE_LINE'), $label !== '' ? $label : '#' . $change['question'],
+                $short($change['old']), $short($change['new']));
+        }
+        return $lines;
     }
 
     /**
@@ -709,6 +749,7 @@ final class Client
             $update = self::changed($current['custom.' . $id] ?? null, str_starts_with($parameter, 'answer_'));
             if (($value = $this->leadValue($id, $value)) !== null && $update($value)) {
                 $payload['custom.' . $id] = $value;
+                $this->recordChange($parameter, $current['custom.' . $id] ?? null, $value);
             }
         }
         return $payload === [] ? null : $payload;
@@ -856,8 +897,12 @@ final class Client
         if ($names !== []) {
             $body .= "\n" . sprintf($text('COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES'), implode(', ', $names));
         }
+        // The values of the existing lead and contact that new answers replaced, so they can be checked.
+        if (is_array($context['changes'] ?? null)) {
+            $body .= "\n" . implode("\n", self::changeLines($context['changes'], $context['labels'] ?? [], $text));
+        }
         $payload = ['_type' => 'lead', 'lead_id' => Settings::id($lead, 'lead'), 'contact_id' => Settings::id($contact, 'cont'),
-            'text' => mb_substr(trim($body), 0, 2000), 'date' => gmdate('Y-m-d\TH:i:s\Z', time()), 'is_complete' => false];
+            'text' => mb_substr(trim($body), 0, 5000), 'date' => gmdate('Y-m-d\TH:i:s\Z', time()), 'is_complete' => false];
         if ($this->profile->taskUser !== '') {
             $payload['assigned_to'] = $this->profile->taskUser;
         }
@@ -919,6 +964,12 @@ final class Client
             $line('COM_APPOINTMENTS_CLOSE_NOTE_MATCH', $text(self::MATCH_TEXTS[$rule]));
         }
         $line('COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES', str_replace(',', ', ', (string) ($context['match_candidates'] ?? '')));
+        if (is_array($context['changes'] ?? null)) {
+            $lines[] = $text('COM_APPOINTMENTS_CLOSE_NOTE_CHANGES') . ':';
+            foreach (self::changeLines($context['changes'], $context['labels'] ?? [], $text) as $change) {
+                $lines[] = '- ' . $change;
+            }
+        }
         $line('COM_APPOINTMENTS_CLOSE_NOTE_UID', (string) $booking['uid']);
         $line('COM_APPOINTMENTS_CLOSE_NOTE_SEQUENCE', (string) (int) $booking['sequence']);
         $title = sprintf($text($state === 'cancelled' ? 'COM_APPOINTMENTS_CLOSE_NOTE_TITLE_CANCELLED'

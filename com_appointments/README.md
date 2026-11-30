@@ -48,7 +48,9 @@ option, using only API features that every Close plan offers:
   values, which a new Lead would carry anyway; nothing beyond the configured answers leaves the site.
   The Note always says how the booking was assigned ("Assigned by") together with the e-mail address
   and telephone number the invitee used. The delivery table keeps the rule and the candidate Lead
-  IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`), no personal data.
+  IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). With answer fields it also keeps,
+  sealed with a key derived from the site secret for that booking (`changes`), the values of the existing Lead or
+  Contact that new answers replaced, for the review task and the Note; they are erased with the transfer record.
 - **Company domain (optional, "Assign new persons by company domain"):** when none of the three steps
   finds a contact, a fourth step looks for contacts with an e-mail address at the invitee's domain.
   Close has no domain search: the worker searches the domain as words and accepts only addresses
@@ -74,7 +76,9 @@ option, using only API features that every Close plan offers:
   (`user_…`, empty: the user of the API key). It names possible duplicates with their Lead names:
   the Leads of an ambiguous step, and, when no person and no company domain matched, Leads whose
   name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case, punctuation
-  and spacing. Rescheduling and cancellation update the Note, never the task. A task whose creation
+  and spacing. It also lists every value of the existing Lead or Contact that a new answer replaced,
+  as «field label: old «…» → new «…»» (long values shortened), or that no value was replaced; the Note
+  carries the same lines. Rescheduling and cancellation update the Note, never the task. A task whose creation
   is uncertain is reconciled like a contact (`task_…`); the Note follows only after the task.
 - **The booking itself:** one **Note** on that Lead and Contact per booking, with status, start and end
   in the site time zone, event type, name, e-mail, phone, the configured answers with their field
