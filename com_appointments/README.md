@@ -173,8 +173,9 @@ booking carries its own origin to Close:
 - **Origin channel:** `email` (a campaign whose source or medium names e-mail or newsletter, a
   Mailchimp ID, or a webmail referrer), `google` (a Google referrer, a Google click ID or source),
   `bing`, `linkedin` (also `lnkd.in` and the LinkedIn click ID), `other_website` (any other referring
-  site or campaign source), `direct` (a visit without referrer or campaign; its landing page is the
-  first page of the visit) and `unknown` (no origin record). The lead field receives the value set
+  site), `direct` (a visit without referrer or campaign; its landing page is the first page of the
+  visit) and `unknown` (no origin record, or a campaign link whose source none of these rules
+  recognises and that came without a referring site, such as `utm_source=messe` from a flyer). The lead field receives the value set
   for the channel in "Values of the origin channels" (JSON, for example
   `{"google": "Google search", "unknown": "Not determinable"}`), else the channel's name in the
   site's default language. An unknown origin is set on new Leads only.

@@ -512,7 +512,14 @@ final class AttributionTest extends TestCase
         self::assertSame('email', $channel($visit('/lp?utm_medium=e-mail&utm_source=google')), 'A mailing wins over its source name');
         self::assertSame('email', $channel($visit('/lp', 'https://mail.google.com/')), 'Webmail is a mail, not a search');
         self::assertSame('other_website', $channel($visit('/lp', 'https://partner.example.org/page?id=5')));
-        self::assertSame('other_website', $channel($visit('/lp?utm_source=facebook')));
+        self::assertSame('other_website', $channel($visit('/lp?utm_source=facebook', 'https://l.facebook.com/')));
+        // An unrecognised campaign source without a referring site cannot be told: unknown, not another website.
+        self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => '/de/lifescience'],
+            Attribution::origin($visit('/de/lifescience?utm_source=messe&utm_medium=flyer')));
+        self::assertSame('unknown', $channel($visit('/lp?utm_source=facebook')));
+        self::assertSame('linkedin', $channel($visit('/lp?utm_source=linkedin')), 'A recognised source stays without a referrer');
+        self::assertSame('google', $channel($visit('/lp?utm_source=google&utm_medium=cpc')));
+        self::assertSame('email', $channel($visit('/lp?utm_source=messe&utm_medium=newsletter')));
         self::assertSame('direct', $channel($visit('/lp?ref=x')));
         self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => ''], Attribution::origin(null));
 
