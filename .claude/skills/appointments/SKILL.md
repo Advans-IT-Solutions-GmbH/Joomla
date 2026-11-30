@@ -148,3 +148,5 @@ section "swiss made software label" in the skill `joomla-extensions` and `/AGENT
 "Label swiss made software". The rules on external services (house rule) are in the same sections.
 
 Reschedule page: `tmpl/manage/default_reschedule.php` reuses the booking page partials (`tmpl/eventtype/default_picker`/`default_zone`) through `Manage\HtmlView` and `Manage\RawView`; keep the two in step. Admin `bookings.delete` hard-deletes with an audit row and sends the `cancellation` mail (invitee + host, no links) for upcoming, not yet cancelled bookings.
+
+Prefill link: `booking.js` (`makePrefill`) reads the visitor's details only from the address fragment, removes it at once with `history.replaceState`, keeps the values per tab and event type (`data-appointments-eventtype`) in session storage and fills only empty visible text fields of step 2; `company`/`title` go to the field whose `prefill_key` names them. Never move it to the query: the fragment is what keeps the details out of the server, its logs and the attribution. Details: component README, «Prefill link».

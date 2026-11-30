@@ -2470,6 +2470,50 @@ Each field belongs to an event type and has a label, description, required flag,
 and ordering. Types are single-line text, multiline text, number, telephone with country selector,
 email, URL, single choice, multiple choice, checkbox and date. Enter choices one per non-empty line
 for the two choice types. Editing or deleting a field inherits its event type's permissions.
+A text or multiline text field can take a value of the prefill link: «Prefill link» is «Company»
+(`company`) or «Job title» (`title`), one field per value and event type. See «Prefill link» below.
+
+### Prefill link
+
+A link to a booking page can fill in the visitor's details, for example from a CRM email. The
+details follow a `#` at the end of the address (the fragment), never a `?`:
+
+```text
+https://www.example.com/booking#first_name={{contact.first_name}}&last_name={{contact.last_name}}&email={{contact.primary_email}}&phone={{contact.primary_phone}}&company={{contact.lead.display_name}}&title={{contact.title}}
+```
+
+This is the link for a Close email template, with Close's merge fields; replace the address with
+the one of the booking page (a menu item or `index.php?option=com_appointments&view=eventtype&id=…`).
+
+| Key | Goes into |
+|-----|-----------|
+| `first_name`, `last_name`, `email` | First name, last name and email address |
+| `phone` | The whole number, such as `+41 61 511 88 11`, split into the calling code and the number. A number without `+` or `00` goes into the number field as it is. With a fixed calling code (option «Calling code choice») only a number with that code is taken. Without the telephone field of a telephone appointment it goes into the first telephone field of the event type. |
+| `company`, `title` | The text field of the event type whose «Prefill link» is «Company» or «Job title» |
+| `f<ID>`, such as `f12` | The visible text or multiline text field with that ID of the event type |
+
+How it works (`media/com_appointments/js/booking.js`):
+
+- Browsers never send the fragment to the server, so the details reach neither the web server,
+  its logs, the origin of the booking (attribution) nor a Referer. The script reads the fragment
+  as soon as it runs, URL-decoded (`+` and `%20` are spaces; an unencoded `+` before the calling
+  code stays a plus sign), and removes it from the address at once with `history.replaceState`.
+- The values are kept in the session storage of the browser tab, bound to the event type of the
+  page (`data-appointments-eventtype`). They last over step 1 (month, day, time, «Next»), whether
+  the page changes in the background or by a normal link or form, and over a reload. Another tab
+  or another event type does not see them. A new prefill link replaces them.
+- In step 2 they fill only fields that are still empty: a value the visitor typed or the server
+  shows again after a refused booking is never replaced. Values are set as text (`.value`), never
+  as markup, with control characters removed, at most 8000 characters and cut at the length of
+  their field. Hidden fields, the chosen time, the consent, further guests, the honeypot, choice
+  fields and checkboxes are never filled.
+- After a successful booking the values are deleted; after a refused one they stay.
+- A fragment without any of these keys (such as `#appointment-picker`) is left as it is. Unknown
+  keys and merge fields the sending system left unresolved (`{{…}}`) are ignored.
+- The server checks every value exactly as a typed one; nothing about the booking changes.
+
+If the sending system does not URL-encode the values, a value containing `&` or `#` (a company
+name, for example) ends there. Check a test email before the first campaign.
 
 ### Schedules
 
@@ -2692,6 +2736,13 @@ event type, filtered and unfiltered, and checks that the other event type keeps 
 saves a schedule with «Hide past dates» switched on and checks that every date is still stored.
 `tests/browser/list-filters-fixture.php` creates the synthetic administrator session and data.
 
+The CI job «Prefill link in Chromium and Firefox (J6)» runs `tests/browser/prefill.spec.cjs`
+against an installed Joomla 6 test site at 1600 and 375 px: a link with the visitor's details in
+the fragment, a time chosen, the details form filled, the address without the fragment, the
+telephone number split, hidden fields, the consent, guests and checkboxes untouched, the values
+kept over a reload and deleted after the booking. `tests/browser/prefill-fixture.php` creates the
+synthetic event type. `node --test com_appointments/tests/booking-prefill.test.cjs` checks the
+same rules of `booking.js` without a browser.
 PHPUnit covers the pure helpers without Joomla or a database, including DST, buffers, the slot
 grid, minimum notice, booking horizons and caps. CI treats skipped integration assertions as
 failures.

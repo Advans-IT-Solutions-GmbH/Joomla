@@ -1029,13 +1029,21 @@ class StructureTest
         $smallint = static fn (?array $row): bool => $row !== null && str_starts_with(strtolower((string) $row['Type']), 'smallint')
             && str_contains(strtolower((string) $row['Type']), 'unsigned') && $row['Null'] === 'NO' && trim((string) $row['Default'], "'") === '0';
         $this->test('Custom fields carry «Maximum characters» with 0 (the type limit) as the default', fn () => $smallint($maxLength()));
+        $prefillKey = function () use ($fields): ?array {
+            $result = $this->db->query("SHOW COLUMNS FROM {$fields} LIKE 'prefill_key'");
+
+            return $result ? ($result->fetch_assoc() ?: null) : null;
+        };
+        $prefillColumn = static fn (?array $row): bool => $row !== null && strtolower((string) $row['Type']) === 'varchar(16)'
+            && $row['Null'] === 'NO' && trim((string) $row['Default'], "'") === '';
+        $this->test('Custom fields carry the value of a prefill link with none as the default', fn () => $prefillColumn($prefillKey()));
 
         $package = getenv('INSTALL_MESSAGES_PACKAGE') ?: '/tmp/extension.zip';
 
         // The same update refreshes a site-wide default template that still holds the defaults of the
         // installed version, and keeps an edited one: the installed version is simulated by its private
         // language copy with the 1.4.0 host notice, without {invitee_time} and {field_answers}.
-        $this->test('An update adds the cancelled row version and the maximum characters and refreshes only unmodified default templates', function () use ($table, $column, $nullableDatetime, $package, $fields, $maxLength, $smallint) {
+        $this->test('An update adds the cancelled row version and the maximum characters and refreshes only unmodified default templates', function () use ($table, $column, $nullableDatetime, $package, $fields, $maxLength, $smallint, $prefillKey, $prefillColumn) {
             if (!is_file($package)) {
                 echo "    update: package {$package} missing\n";
 
@@ -1107,11 +1115,12 @@ class StructureTest
                 }
                 $this->db->query("ALTER TABLE {$table} DROP COLUMN cancelled_version_utc");
                 $this->db->query("ALTER TABLE {$fields} DROP COLUMN max_length");
+                $this->db->query("ALTER TABLE {$fields} DROP COLUMN prefill_key");
                 $this->db->query("ALTER TABLE {$table} DROP COLUMN attribution");
                 $this->db->query("DROP TABLE {$statsTable}");
                 $this->db->query("DROP TABLE {$totalsTable}");
 
-                if ($column() !== null || $maxLength() !== null || $origin() || $exists($statsTable) || $exists($totalsTable)) {
+                if ($column() !== null || $maxLength() !== null || $prefillKey() !== null || $origin() || $exists($statsTable) || $exists($totalsTable)) {
                     return false;
                 }
 
@@ -1137,7 +1146,7 @@ class StructureTest
                     echo "    origin: the update did not add the attribution column or the campaign statistics\n";
                 }
 
-                return $code === 0 && $nullableDatetime($column()) && $smallint($maxLength()) && str_contains($refreshed, '{field_answers}')
+                return $code === 0 && $nullableDatetime($column()) && $smallint($maxLength()) && $prefillColumn($prefillKey()) && str_contains($refreshed, '{field_answers}')
                     && str_contains($refreshed, '{attribution}') && $origin() && $stats()
                     && $refreshed === $rows['de-DE'] && $kept === 'Edited by the operator';
             } finally {
@@ -1178,6 +1187,10 @@ class StructureTest
 
                 if ($maxLength() === null) {
                     $this->db->query("ALTER TABLE {$fields} ADD COLUMN max_length SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER options");
+                }
+
+                if ($prefillKey() === null) {
+                    $this->db->query("ALTER TABLE {$fields} ADD COLUMN prefill_key VARCHAR(16) NOT NULL DEFAULT '' AFTER max_length");
                 }
 
                 foreach ($saved as $tag => $ini) {

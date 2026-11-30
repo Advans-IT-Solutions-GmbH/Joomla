@@ -17,6 +17,9 @@ defined('_JEXEC') or die;
 
 class FieldTable extends Table
 {
+    /** The values of a prefill link a custom field may take ('' for none), see README «Prefill link». */
+    public const PREFILL_KEYS = ['', 'company', 'title'];
+
     public function __construct(DatabaseDriver $db)
     {
         parent::__construct('#__appointments_fields', 'id', $db);
@@ -46,6 +49,26 @@ class FieldTable extends Table
 
         $this->max_length = $limit > 0 ? $maxLength : 0;
 
+        // «Prefill link»: the value «company» or «title» of a prefill link, for a text or textarea
+        // field only, one field per value and event type. Other types are reset to none.
+        $prefill = (string) ($this->prefill_key ?? '');
+
+        if (!in_array($prefill, self::PREFILL_KEYS, true)) {
+            $this->setError(Text::_('COM_APPOINTMENTS_FIELD_ERROR_PREFILL'));
+
+            return false;
+        }
+
+        $prefill = in_array($this->type, ['text', 'textarea'], true) ? $prefill : '';
+
+        if ($prefill !== '' && $this->prefillTaken($prefill)) {
+            $this->setError(Text::_('COM_APPOINTMENTS_FIELD_ERROR_PREFILL_TAKEN'));
+
+            return false;
+        }
+
+        $this->prefill_key = $prefill;
+
         $options = json_decode((string) $this->options, true);
 
         if (!is_array($options) || !array_is_list($options)
@@ -57,5 +80,18 @@ class FieldTable extends Table
         }
 
         return true;
+    }
+
+    /** Whether another field of the same event type already takes this value of a prefill link. */
+    private function prefillTaken(string $prefill): bool
+    {
+        $db = $this->getDatabase();
+        $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+        $query->select($db->quoteName('id'))->from($db->quoteName('#__appointments_fields'))
+            ->where($db->quoteName('eventtype_id') . ' = ' . (int) $this->eventtype_id)
+            ->where($db->quoteName('prefill_key') . ' = ' . $db->quote($prefill))
+            ->where($db->quoteName('id') . ' <> ' . (int) $this->id);
+
+        return (bool) $db->setQuery($query, 0, 1)->loadResult();
     }
 }

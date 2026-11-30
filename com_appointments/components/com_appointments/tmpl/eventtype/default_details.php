@@ -145,6 +145,9 @@ $textField = function (string $key, string $label, string $type, string $autocom
                 $maxLength = BookingInput::maxLength($field);
                 $counter = (int) ($field['max_length'] ?? 0) > 0 && $maxLength > 0 ? 'booking-field-' . $fieldId . '-count' : '';
                 $describedBy = trim($fieldDescription . ' ' . $counter);
+                // The value of a prefill link this text field takes (company or title, see booking.js).
+                $prefill = in_array($field['type'], ['text', 'textarea'], true) && in_array($field['prefill_key'] ?? '', ['company', 'title'], true)
+                    ? ' data-appointments-prefill="' . $field['prefill_key'] . '"' : '';
                 ?>
                 <?php if (in_array($field['type'], ['radio', 'checkboxes'], true)) : ?>
                     <fieldset class="com-appointments-field com-appointments-field-group" id="booking-field-<?php echo $fieldId; ?>"<?php echo trim($fieldDescription . (isset($errors[$key]) ? ' booking-' . $key . '-error' : '')) !== '' ? ' aria-describedby="' . trim($fieldDescription . (isset($errors[$key]) ? ' booking-' . $key . '-error' : '')) . '"' : ''; ?>>
@@ -171,7 +174,7 @@ $textField = function (string $key, string $label, string $type, string $autocom
                     <div class="com-appointments-field">
                         <label class="form-label" for="booking-field-<?php echo $fieldId; ?>"><?php echo $labelText; ?></label>
                         <?php if ($field['type'] === 'textarea') : ?>
-                            <textarea class="form-control<?php echo $invalid($key); ?>" id="booking-field-<?php echo $fieldId; ?>" name="<?php echo $name; ?>" maxlength="<?php echo $maxLength; ?>"<?php echo $required; ?><?php echo $aria($key, $describedBy); ?>><?php echo $textValue; ?></textarea>
+                            <textarea class="form-control<?php echo $invalid($key); ?>" id="booking-field-<?php echo $fieldId; ?>" name="<?php echo $name; ?>" maxlength="<?php echo $maxLength; ?>"<?php echo $required; ?><?php echo $prefill; ?><?php echo $aria($key, $describedBy); ?>><?php echo $textValue; ?></textarea>
                         <?php elseif ($field['type'] === 'tel') : ?>
                             <div class="input-group com-appointments-tel<?php echo $this->fixedDialCode !== '' ? ' com-appointments-tel-fixed' : ''; ?><?php echo $invalid($key); ?>">
                                 <?php echo $dialPrefix('booking-country-' . $fieldId, $name . '[country]', $dialCode($raw), $key, $fieldDescription); ?>
@@ -180,7 +183,7 @@ $textField = function (string $key, string $label, string $type, string $autocom
                             <?php echo $descriptionHtml; ?>
                         <?php else : ?>
                             <?php $type = in_array($field['type'], ['text', 'number', 'email', 'url', 'date'], true) ? $field['type'] : 'text'; ?>
-                            <input class="form-control<?php echo $invalid($key); ?>" id="booking-field-<?php echo $fieldId; ?>" type="<?php echo $type; ?>" name="<?php echo $name; ?>" maxlength="<?php echo $type === 'text' ? $maxLength : 255; ?>" value="<?php echo $textValue; ?>"<?php echo $type === 'number' ? ' step="any"' : ''; ?><?php echo $required; ?><?php echo $aria($key, $type === 'text' ? $describedBy : $fieldDescription); ?>>
+                            <input class="form-control<?php echo $invalid($key); ?>" id="booking-field-<?php echo $fieldId; ?>" type="<?php echo $type; ?>" name="<?php echo $name; ?>" maxlength="<?php echo $type === 'text' ? $maxLength : 255; ?>" value="<?php echo $textValue; ?>"<?php echo $type === 'number' ? ' step="any"' : ''; ?><?php echo $required; ?><?php echo $prefill; ?><?php echo $aria($key, $type === 'text' ? $describedBy : $fieldDescription); ?>>
                         <?php endif; ?>
                         <?php if ($field['type'] !== 'tel') : ?>
                             <?php echo $descriptionHtml; ?>

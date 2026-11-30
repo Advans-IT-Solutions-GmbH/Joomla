@@ -43,6 +43,315 @@
     document.addEventListener('pointerdown', markUserInteracted, { capture: true, once: true });
     document.addEventListener('keydown', markUserInteracted, { capture: true, once: true });
 
+    /*
+     * Prefill link: a link to the booking page can carry the visitor's details in the fragment of
+     * its address, never in the query, so they never reach the server, its logs or the origin of
+     * the booking (attribution):
+     *
+     *   #first_name=…&last_name=…&email=…&phone=…&company=…&title=…&f12=…
+     *
+     * phone is the whole number ("+41 61 511 88 11"), split here into the calling code and the
+     * number; company and title go to the text fields the event type marks for them
+     * (data-appointments-prefill), f<ID> to the visible text or textarea field with that ID. The
+     * script reads the fragment once (URL-decoded, "+" and "%20" are spaces), keeps the values in
+     * the session storage of this tab for this event type (data-appointments-eventtype), removes
+     * the fragment from the address at once and puts the values into the fields of step 2 that are
+     * still empty, over every change of the day, month or step, with or without a reload. It never
+     * touches a hidden field, the chosen time, the consent, the further guests or the honeypot, sets
+     * values as text only (.value) and cuts them at the length of their field. The server checks
+     * everything as for typed values. After a successful booking the values are deleted; a refused
+     * one keeps them. A fragment without any of these keys (a section such as #appointment-picker)
+     * stays as it is.
+     */
+    const makePrefill = (win, doc) => {
+        const storageKey = 'com_appointments.prefill';
+        const keyPattern = /^(?:first_name|last_name|email|phone|company|title|f[1-9][0-9]{0,9})$/;
+        // At most this many characters per value before the field's own limit; a longer fragment is ignored.
+        const valueLimit = 8000;
+        const fragmentLimit = 32768;
+        const blocked = ['website', 'consent', 'consent_version', 'booking[guests]', 'booking[start]', 'booking[timezone]', 'booking[clock]'];
+        let memory = null;
+
+        const clean = (value) => {
+            const text = String(value).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, ' ').trim();
+
+            // A merge field the sending system left unresolved ({{contact.title}}) is no value.
+            return /\{\{[^}]*\}\}/.test(text) ? '' : Array.from(text).slice(0, valueLimit).join('');
+        };
+
+        // The values of a prefill fragment, or null when the fragment is no prefill fragment.
+        const parse = (hash) => {
+            const text = String(hash || '').replace(/^#/, '');
+
+            if (text === '' || text.length > fragmentLimit || text.indexOf('=') < 1) {
+                return null;
+            }
+
+            const values = {};
+            let known = false;
+
+            text.split('&').forEach((pair) => {
+                const at = pair.indexOf('=');
+                const key = at > 0 ? pair.slice(0, at) : '';
+
+                if (!keyPattern.test(key)) {
+                    return;
+                }
+
+                known = true;
+                let raw = pair.slice(at + 1);
+
+                // An unencoded "+" before the calling code is the plus sign, not a space.
+                if (key === 'phone' && /^\+[0-9]/.test(raw)) {
+                    raw = '%2B' + raw.slice(1);
+                }
+
+                // URLSearchParams decodes like a form: "+" and "%20" are spaces, a broken escape stays as typed.
+                const value = clean(new URLSearchParams('v=' + raw).get('v') || '');
+
+                if (value !== '' && !Object.prototype.hasOwnProperty.call(values, key)) {
+                    values[key] = value;
+                }
+            });
+
+            return known ? values : null;
+        };
+
+        // A whole number split into a calling code of the list and the rest; code '' when it has none.
+        const splitPhone = (value, codes) => {
+            const text = String(value).replace(/\(0\)/g, ' ').trim();
+            const tidy = (part) => part.replace(/^[\s\-./]+|[\s\-./]+$/g, '');
+            let international = '';
+
+            if (/^\+/.test(text)) {
+                international = text.slice(1);
+            } else if (/^00[1-9]/.test(text)) {
+                international = text.slice(2);
+            }
+
+            if (international === '') {
+                return { code: '', number: tidy(text) };
+            }
+
+            const digits = international.replace(/[\s\-./]/g, '');
+
+            for (let length = 4; length > 0; length -= 1) {
+                const code = digits.slice(0, length);
+
+                if (/^[0-9]+$/.test(code) && codes.indexOf(code) >= 0) {
+                    let left = length;
+                    let index = 0;
+
+                    while (left > 0 && index < international.length) {
+                        if (/[0-9]/.test(international[index])) {
+                            left -= 1;
+                        }
+                        index += 1;
+                    }
+
+                    return { code, number: tidy(international.slice(index)) };
+                }
+            }
+
+            return { code: '', number: tidy(text) };
+        };
+
+        const storage = () => {
+            try {
+                return win.sessionStorage || null;
+            } catch (error) {
+                return null;
+            }
+        };
+        const read = () => {
+            try {
+                const store = storage();
+                const entry = store ? JSON.parse(store.getItem(storageKey) || 'null') : memory;
+
+                return entry && typeof entry === 'object' && typeof entry.eventtype === 'string'
+                    && entry.values && typeof entry.values === 'object' ? entry : null;
+            } catch (error) {
+                return memory;
+            }
+        };
+        const write = (entry) => {
+            memory = entry;
+
+            try {
+                const store = storage();
+
+                if (store) {
+                    if (entry) {
+                        store.setItem(storageKey, JSON.stringify(entry));
+                    } else {
+                        store.removeItem(storageKey);
+                    }
+                }
+            } catch (error) {
+                // Without session storage the values last as long as this page.
+            }
+        };
+
+        const eventtypeOf = (root) => (root && root.getAttribute('data-appointments-eventtype')) || '';
+
+        // Reads and removes the fragment as soon as the script runs, before the page is complete.
+        let captured = null;
+        const capture = () => {
+            const values = parse(win.location.hash);
+
+            if (values === null) {
+                return;
+            }
+
+            captured = values;
+
+            try {
+                win.history.replaceState(win.history.state, '', win.location.href.split('#')[0]);
+            } catch (error) {
+                win.location.hash = '';
+            }
+        };
+
+        /*
+         * Binds the values of the fragment to the event type of the page, and settles a booking sent
+         * before: on a page without its booking step (the confirmation) the values are deleted, on its
+         * booking page again (a refused submission) they are kept.
+         */
+        const init = (roots) => {
+            const types = roots.map(eventtypeOf).filter(Boolean);
+
+            if (captured !== null) {
+                // A new link replaces the values of an earlier one; without an event type it is dropped.
+                write(types.length ? { eventtype: types[0], values: captured } : null);
+                captured = null;
+
+                return;
+            }
+
+            const entry = read();
+
+            if (entry && entry.submitted) {
+                if (types.indexOf(entry.eventtype) >= 0) {
+                    delete entry.submitted;
+                    write(entry);
+                } else {
+                    write(null);
+                }
+            }
+        };
+
+        const hidden = (element) => element.type === 'hidden' || element.disabled || element.readOnly
+            || blocked.indexOf(element.getAttribute('name') || '') >= 0
+            || element.closest('[hidden], [aria-hidden="true"], .com-appointments-honeypot, .com-appointments-guests') !== null;
+        const isText = (element, types) => element && ((element.tagName === 'TEXTAREA' && types.indexOf('textarea') >= 0)
+            || (element.tagName === 'INPUT' && types.indexOf(element.type) >= 0));
+        const fill = (element, value, types) => {
+            if (!isText(element, types) || hidden(element) || element.value !== '') {
+                return;
+            }
+
+            let text = element.tagName === 'TEXTAREA' ? value : value.replace(/\s*\n\s*/g, ' ');
+            const max = parseInt(element.getAttribute('maxlength') || '', 10);
+
+            if (max > 0) {
+                text = Array.from(text).slice(0, max).join('');
+            }
+
+            element.value = text;
+            element.dispatchEvent(new win.Event('input', { bubbles: true }));
+            element.dispatchEvent(new win.Event('change', { bubbles: true }));
+        };
+        const fillPhone = (form, value) => {
+            let number = form.querySelector('#booking-phone');
+
+            // Without the fixed telephone field: the first telephone field of the event type.
+            if (!number) {
+                number = Array.from(form.querySelectorAll('input.com-appointments-tel-number')).find((input) => !hidden(input)) || null;
+            }
+
+            if (!isText(number, ['tel']) || hidden(number) || number.value !== '') {
+                return;
+            }
+
+            const group = number.closest('.com-appointments-tel');
+            const select = group ? group.querySelector('select') : null;
+            const fixed = group ? group.querySelector('input[type="hidden"]') : null;
+            const codes = select ? Array.from(select.options).map((option) => option.value).filter(Boolean) : (fixed ? [fixed.value] : []);
+            const parts = splitPhone(value, codes);
+
+            // A number of another country than the only allowed one is left to the visitor.
+            if (fixed && /^(?:\+|00)/.test(value.trim()) && parts.code !== fixed.value) {
+                return;
+            }
+
+            if (select && parts.code !== '' && select.value !== parts.code) {
+                select.value = parts.code;
+                select.dispatchEvent(new win.Event('change', { bubbles: true }));
+            }
+
+            fill(number, parts.number, ['tel']);
+        };
+
+        // The kept values into the empty fields of step 2 of this event type.
+        const apply = (root) => {
+            const form = root.querySelector('#appointment-details-form');
+            const entry = read();
+
+            if (!form || !entry || entry.eventtype !== eventtypeOf(root)) {
+                return;
+            }
+
+            Object.keys(entry.values).forEach((key) => {
+                const value = typeof entry.values[key] === 'string' ? clean(entry.values[key]) : '';
+
+                if (value === '' || !keyPattern.test(key)) {
+                    return;
+                }
+
+                if (key === 'first_name' || key === 'last_name') {
+                    fill(form.querySelector('#booking-' + key), value, ['text']);
+                } else if (key === 'email') {
+                    fill(form.querySelector('#booking-email'), value, ['email']);
+                } else if (key === 'phone') {
+                    fillPhone(form, value);
+                } else if (key === 'company' || key === 'title') {
+                    fill(form.querySelector('[data-appointments-prefill="' + key + '"]'), value, ['text', 'textarea']);
+                } else {
+                    fill(form.querySelector('#booking-field-' + key.slice(1)), value, ['text', 'textarea']);
+                }
+            });
+        };
+
+        // A booking is being sent: its values go once the confirmation is shown.
+        const submitted = () => {
+            const entry = read();
+
+            if (entry) {
+                entry.submitted = true;
+                write(entry);
+            }
+        };
+
+        return { parse, splitPhone, capture, init, apply, submitted, read };
+    };
+    const prefill = makePrefill(window, document);
+
+    prefill.capture();
+
+    // Every booking sent that no check stopped (the listeners of the page run first).
+    document.addEventListener('submit', (event) => {
+        const form = event.target;
+
+        if (!event.defaultPrevented && form && form.getAttribute && form.getAttribute('id') === 'appointment-details-form') {
+            prefill.submitted();
+        }
+    });
+
+    // The node test of the prefill link (tests/booking-prefill.test.cjs) receives the factory; a page never defines the hook.
+    if (typeof globalThis.appointmentsBookingTest === 'function') {
+        globalThis.appointmentsBookingTest({ makePrefill });
+    }
+
     const enhance = (root) => {
         if (!root.querySelector('[data-appointments-view]') || !window.fetch || !window.DOMParser || !window.URL
             || !window.AbortController || !window.FormData || !window.history || !window.history.pushState) {
@@ -634,6 +943,8 @@
             checkDetails = null;
 
             if (form) {
+                // A prefill link's values first, so the counters below count them.
+                prefill.apply(root);
                 commitGuests = guestsView(form);
                 checkDetails = validation(form);
                 counters(form);
@@ -1136,7 +1447,16 @@
         focusResult();
         watchSystemMessages();
     };
-    const start = () => document.querySelectorAll('[data-appointments-booking]').forEach(enhance);
+    const start = () => {
+        const roots = Array.from(document.querySelectorAll('[data-appointments-booking]'));
+
+        // Before anything reads or rewrites the address: the fragment of a prefill link goes now.
+        prefill.init(roots);
+        roots.forEach((root) => {
+            enhance(root);
+            prefill.apply(root);
+        });
+    };
 
     if (document.readyState === 'complete') {
         focusOutcome();
