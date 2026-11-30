@@ -289,15 +289,11 @@ final class Profile
         $this->binding = hash('sha256', json_encode([$this->origin, $this->credential, $this->mode, $this->type], JSON_THROW_ON_ERROR));
     }
 
-    /** All questions whose answers this profile may read; nothing else leaves the website. */
-    public function questions(): array
-    {
-        return array_values(array_unique([...$this->noteAnswers, ...$this->leadName, ...$this->contactTitle,
-            ...array_keys($this->leadAnswers), ...array_keys($this->activityAnswers), ...array_keys($this->answerFields)]));
-    }
-
-    /** @return list<int> */
-    /** Keeps the configured order (the first non-empty answer wins) unless sorting is requested. */
+    /**
+     * Keeps the configured order (the first non-empty answer wins) unless sorting is requested.
+     *
+     * @return list<int>
+     */
     private static function ids(mixed $value, bool $sort = false): array
     {
         if (is_string($value) || is_int($value)) {

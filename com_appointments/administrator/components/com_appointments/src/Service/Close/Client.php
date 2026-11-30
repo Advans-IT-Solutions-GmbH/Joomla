@@ -310,7 +310,7 @@ final class Client
         return array_slice(array_values(array_unique(array_column($found['contacts'], 'lead_id'))), 0, self::CANDIDATE_LIMIT);
     }
 
-    /** A telephone number in E.164 form ("+41791234567"), or '' when it is not an international number. */
+    /** A telephone number in E.164 form ("+41991234567"), or '' when it is not an international number. */
     public static function e164(string $phone): string
     {
         $digits = (string) preg_replace('/[\s().\/-]/', '', trim($phone));
@@ -490,7 +490,9 @@ final class Client
      * The mapped fields of new leads and contacts that are also written to existing ones (fill(),
      * fillContact(), funnel()): campaign parameters, origin values, the funnel and the form answers.
      *
-     * @return array<string, string> campaign parameter or 'funnel' => cf_ ID or exact field name
+     * @return array<string, string> fill key => cf_ ID or exact field name; the fill key is a campaign
+     *                               parameter, an origin key ('origin', 'referrer', 'landing'), 'funnel',
+     *                               'answer_<question>' (lead field) or 'contact_<question>' (contact field)
      */
     private function fillFields(): array
     {
@@ -587,10 +589,13 @@ final class Client
     }
 
     /**
-     * The non-empty campaign values of the mapped campaign fields for this booking, keyed by parameter.
-     * The funnel is not among them: it is written separately (funnel()), after the lead exists.
+     * The non-empty values of this booking for the mapped lead fields, keyed by fill key: the campaign
+     * parameters, the origin values ('origin', 'referrer', 'landing') and the answers mapped to lead
+     * fields ('answer_<question>', each a list of Close values, see answerValues()). The funnel is not
+     * among them: it is written separately (funnel()), after the lead exists. Answers mapped to contact
+     * fields are written by fillContact().
      *
-     * @return array<string, string>
+     * @return array<string, string|list<string>>
      */
     private function fillValues(array $booking, ?\Closure $text = null): array
     {
@@ -861,9 +866,12 @@ final class Client
     }
 
     /**
-     * A new lead with one contact. Only new leads receive the company, title and fixed or answer
-     * values; the mapped campaign fields are set here and filled where empty on existing leads (fill()).
-     * The funnel is added to new and existing leads alike, before the booking's first note (funnel()).
+     * A new lead with one contact. Only new leads receive the lead name from the form, the fixed lead
+     * values and the 'Lead fields from answers'. The mapped campaign and origin fields and the answers
+     * mapped to lead fields are set here too; on existing leads fill() writes them (origin and campaign
+     * values only where empty, answers replace a different value). The contact carries its title and
+     * the answers mapped to contact fields (contact()). The funnel is added to new and existing leads
+     * alike, before the booking's first note (funnel()).
      */
     public function lead(array $booking, ?\Closure $text = null): array
     {

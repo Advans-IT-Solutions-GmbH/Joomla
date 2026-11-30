@@ -19,10 +19,10 @@ e-mail delivery, iCalendar generation and the conference link. **No third-party 
 is required or contacted**, and the component works on a server whose outbound internet access is
 blocked.
 
-> **Status: unreleased.** The features below are implemented in the component source, but no
-> Appointments release or downloadable installation package has been published yet. For evaluation,
-> build a package from source as described below. Official packages and version changes will be
-> published only through the repository's reviewed release workflow.
+> **Status: released.** Appointments is published as the package `pkg_appointments` in the
+> repository's [releases](https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases) (tag prefix
+> `appointments-v`). The source on `main` can contain changes that are not yet in the newest
+> release; they reach a release only through the repository's reviewed release workflow.
 
 ## Optional direct Close transfer
 
@@ -81,7 +81,10 @@ option, using only API features that every Close plan offers:
   keeps its name. Each update sends only those fields in
   dot notation (`custom.cf_…`), never a whole `custom` object. No Opportunity is created.
 - **Review task (optional, "Review task for every booking"):** the first transfer of every booking
-  creates one Close task on its Lead and Contact (`POST /api/v1/task/`), text "Check new booking:
+  creates one Close task on its Lead and Contact (`POST /api/v1/task/`), before the booking's Note
+  or Custom Activity. No task is created for a booking that is already cancelled when it is first
+  transferred, for a transfer record that already has its Note or Custom Activity (for example a
+  booking transferred before the option was switched on) or that already has a task. Text "Check new booking:
   <event type>" in the site's default language, due at once, assigned to the profile's Close user
   (`user_…`, empty: the user of the API key). It names possible duplicates with their Lead names:
   the Leads of an ambiguous step, and, when no person and no company domain matched, Leads whose
@@ -122,7 +125,7 @@ campaign. Each profile has:
 | API origin, key variable | The HTTPS origin and, optionally, the **name** of a server environment variable holding that organisation's API key. The variable applies to the profile's event types that have no key of their own (see below). The key itself is never stored in the options, screenshots or reports. Use one variable per organisation. |
 | Expected organisation ID | Optional `orga_…`. Before any personal data is sent, the worker reads the organisation of the configured key (`GET /api/v1/me/`, exactly one organisation required) and binds every transfer record to it. A key of another organisation blocks the affected records, and a configured expected ID that differs blocks the profile. |
 | Booking record | Note (all plans) or Custom Activity (plans with custom activities), with its type ID, field mapping and answer mapping. |
-| Answers in the note | Comma-separated local form field IDs. Nothing else from the form is transferred. Guests, conference links, cancellation reasons, consent records and capability links are never sent. |
+| Answers in the note | Comma-separated local form field IDs whose answers the Note lists, together with the answers mapped in "Form answers in lead and contact fields". With "All answers in the note" the Note lists every answer of the form instead. Answers mapped in "Form answers in lead and contact fields", "Lead fields from answers", "Lead name" and "Contact title" also go into those Close fields, and a Custom Activity carries the answers of its answer mapping. No other answer is transferred. Guests, conference links, cancellation reasons, consent records and capability links are never sent. |
 | Campaign, source | Fixed texts written into every Note or Activity of the profile. |
 | Lead name, contact title | Comma-separated form field IDs, for example the company field of each event type. The first non-empty answer is used. |
 | Lead fields from answers, fixed lead fields | JSON objects `{"<field ID>": "cf_…"}` and `{"cf_…": "<text>"}`. Every Lead field is fetched before any personal data, including the e-mail search, is sent; an unknown field blocks the transfer. Multi-value fields receive all selected options. |
@@ -206,7 +209,13 @@ booking carries its own origin to Close:
   unknown `cf_…` ID. A **new** Lead receives the mapped values. On an **existing** Lead (one exact
   match, see above), the worker reads the Lead and fills only the mapped fields that are still
   **empty** (`PUT /api/v1/lead/{id}/` with just those fields), so the first known origin of a Lead is
-  never overwritten. Nothing else of an existing Lead or Contact is changed. The Close API has no
+  never overwritten. The same update carries the form answers mapped to Lead fields (answers mapped
+  to Contact fields go into an update of the Contact), and they follow their own rule
+  (see [Form answers in Close fields](#form-answers-in-close-fields)): on a Contact found by e-mail,
+  telephone or name with company, and on its Lead, a new non-empty answer replaces the value, an
+  empty one never clears it; a Lead found by company domain only is filled where empty. The funnel
+  value is added (see the profile table above). Nothing else of an existing Lead or Contact is
+  changed. The Close API has no
   conditional ("only if empty") update, so the read and the write are two requests sent right after
   each other: a value that another Close user or integration writes into the same field in between
   can be replaced. Give these fields to the website alone, or leave existing Leads to the Note lines.
@@ -389,10 +398,25 @@ the component, the dashboard module and the six plugins below are archives insid
 installed, updated and uninstalled together. They are not independent downloads, and the
 component refuses to be installed on its own.
 
-### Currently: build from source
+### From a release
 
-Use a checkout of this repository and Bash (for example, WSL on Windows) with `rsync`, `zip`,
-`unzip` and `perl` available. From the repository root:
+Download `pkg_appointments_<version>.zip` from the repository's
+[releases](https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases) under the matching
+`appointments-v<version>` tag (the tag prefix is the same as for the standalone component releases
+up to 1.6.0). Only the newest release in the Appointments tag family is retained; releases of other
+extensions are not Appointments packages.
+
+1. Install the ZIP in Joomla through **System → Install → Extensions**.
+2. Open **Components → Appointments**.
+
+Later versions are offered through the package's update channel under **System → Update →
+Extensions**.
+
+### Building from source
+
+To evaluate changes on `main` that are not yet released, use a checkout of this repository and Bash
+(for example, WSL on Windows) with `rsync`, `zip`, `unzip` and `perl` available. From the
+repository root:
 
 ```bash
 cd pkg_appointments
@@ -400,22 +424,10 @@ bash ./build.sh
 ```
 
 The package build runs the component's own build (`com_appointments/build.sh`), splits it into the
-child archives and creates `pkg_appointments_<version>.zip` in `pkg_appointments/`. This is a
-locally built pre-release package, not a published release; do not change version files manually.
-Docker is needed for the integration tests, not for this package build.
-
-1. Use the ZIP produced by the build.
-2. Install it in Joomla through **System → Install → Extensions**.
-3. Open **Components → Appointments**.
-
-### Once a release is published
-
-Download `pkg_appointments_<version>.zip` from the repository's
-[releases](https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases) under the matching
-`appointments-v<version>` tag (the tag prefix is the same as for the standalone component releases
-up to 1.6.0), then follow the installation steps above. Only the newest release in the Appointments
-tag family is retained; releases of other extensions are not Appointments packages.
-
+child archives and creates `pkg_appointments_<version>.zip` in `pkg_appointments/`. Such a locally
+built package is not a published release and carries the version of the last release; do not change
+version files manually. Docker is needed for the integration tests, not for this package build.
+Install it like a release package.
 ### From the standalone component (1.6.0 and earlier)
 
 Releases up to 1.6.0 shipped the component as `com_appointments_<version>.zip`, whose installer
@@ -758,7 +770,7 @@ same answer as an address that does not exist, so it does not reveal that a view
 | Confirmation (`view=booking`) | any frame | the last booking of this browser session |
 | Reschedule, cancel, erase (`view=manage`) | any frame | signature bound to booking, action and row version; `format=raw` only for the date-and-time part that the reschedule page loads |
 | Account activation (`view=activation`) | any frame | one-time token, exchanged into the session |
-| Tasks `booking.submit`, `booking.ics`, `booking.manage`, `guest.confirm`, `guest.remove`, `feed.download`, `devices.create`, `devices.rename`, `devices.remove`, `activation.complete` | any frame | POST with form token, signature, session or feed token, as described for each |
+| Tasks `booking.submit`, `booking.ics`, `booking.manage`, `guest.confirm`, `guest.remove`, `feed.download`, `devices.create`, `devices.rename`, `devices.removalMode`, `devices.remove`, `notifications.save`, `activation.complete` | any frame | POST with form token, signature, session or feed token, as described for each |
 
 Refused with 404, for example: `/<booking page>?view=eventtypes`, `/<booking page>?id=<other event
 type>`, another layout (`?layout=…`) or format (`?format=json`) of a menu item, a view without
@@ -794,8 +806,12 @@ the global settings.
 | Fixed room | One permanent HTTPS link. Every booking reuses it, so close or overlapping meetings can collide. Use different event overrides or avoid overlaps. |
 | Outbound adapters | Disabled by default. Only explicitly selected, installed third-party adapters can make requests after opt-in; none are bundled. |
 
-The JWT secret is operator configuration, not invitee credentials. Restrict component options and
-database backups; never log JWT-bearing join URLs. Room names use an HMAC of the booking identity,
+The JWT secret is operator configuration, not invitee credentials. Its option is write-only: the
+options page never shows the saved secret (it says only whether one is saved), an empty submit keeps
+it, a new value replaces it and a checkbox deletes it. It is stored as a sodium secretbox with a key
+derived from the site secret for this purpose ("sealed:v1:" in the component parameters); an update
+of the package seals a secret that an earlier version stored in clear, and a clear value keeps
+working until then. Restrict component options and database backups; never log JWT-bearing join URLs. Room names use an HMAC of the booking identity,
 not the public calendar UID. Only the host's message/calendar receives the moderator URL; guests
 and subscription feeds receive guest links. Calendar attachments and a mandatory joining footer
 are retained even with customised email templates.
@@ -1274,12 +1290,10 @@ The administrator calendar list has an **Overview** toolbar link back to the com
 navigation. Calendar and activation-link screens retain a return action even while internet calendars
 are switched off.
 
-**Implementation and verification status:** This section documents the 1.4.0 target behaviour; it
-is not evidence that the feature is available in a published release or that every behaviour has
-passed its checks. The component remains unreleased, and the [manual client acceptance
-plan](tests/manual/teamcalendars.md) records no completed manual tests. Do not rely on internet
-calendars in production until the release and its required automated and human acceptance checks
-are complete.
+**Verification status:** This section documents the behaviour introduced in 1.4.0, which ships in
+the published packages. It is not evidence that every behaviour has passed its checks: the [manual
+client acceptance plan](tests/manual/teamcalendars.md) records no completed manual tests. Do not rely
+on internet calendars in production until its required human acceptance checks are complete.
 
 An internet calendar is a calendar on your own site that every authorised user reads and writes
 with a CalDAV client, signed in with an app password. Calendars are created in the administrator
@@ -1785,7 +1799,7 @@ field accepts only numbers with that code: an empty selector means that code, an
 chosen or typed with `+` or `00`, is refused at the field. The visitor may also type the
 whole international number starting with `+` or `00`; the code is then read from the number.
 Spaces, brackets, dots, slashes and hyphens are ignored, and a single national trunk zero is
-dropped ("+41 079 …" is stored as `+4179…`), except for the calling codes whose national numbers
+dropped ("+41 099 …" is stored as `+4199…`), except for the calling codes whose national numbers
 keep it (Italy, San Marino, Vatican City, Côte d'Ivoire, Benin, Republic of the Congo). Numbers are
 stored in E.164 form, at most 15 digits.
 The number after the calling code must have a plausible length. For the calling codes whose
@@ -2599,7 +2613,8 @@ The independently random subscription credentials and optional operator JWT sign
 different capabilities and have their own rotation/configuration paths. The database holds only
 a keyed digest of each subscription credential, so changing the site secret also invalidates every
 subscription URL; rotate each feed afterwards to issue a new one. The Close API keys stored per
-event type become unreadable too and have to be entered again (section "API key per booking page").
+event type and the Jitsi JWT signing secret become unreadable too and have to be entered again (section
+"API key per booking page").
 
 ## Uninstall
 

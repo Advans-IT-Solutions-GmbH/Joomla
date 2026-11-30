@@ -90,6 +90,12 @@ final class KeyProvider
     public const PURPOSE_CLOSE_CHANGES = 'close-changes';
 
     /**
+     * Seals secret component options such as the Jitsi JWT signing secret (OptionSecretCipher).
+     * Changing the site secret makes them unreadable; they are then entered again.
+     */
+    public const PURPOSE_OPTION_SECRET = 'option-secret';
+
+    /**
      * @var  string
      */
     private $siteSecret;

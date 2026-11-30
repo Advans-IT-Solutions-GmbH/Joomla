@@ -8,6 +8,7 @@ use Advans\Component\Appointments\Administrator\Helper\Conference\MeetingRequest
 use Advans\Component\Appointments\Administrator\Helper\Conference\MeetingResult;
 use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
+use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
 use Advans\Component\Appointments\Administrator\Service\ConferenceService;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
@@ -494,6 +495,28 @@ final class ConferenceServiceTest extends TestCase
         self::assertStringNotContainsString($hostQuery['jwt'], json_encode($result));
         $this->row['conference_room'] = 'wrong-room';
         self::assertNull($service->hostUrl($this->row));
+    }
+
+    public function testASealedJwtSecretSignsWithTheSecretAndAnUnreadableOneSignsNothing(): void
+    {
+        $sealed = (new OptionSecretCipher(new KeyProvider('unit-site-secret')))->seal('conference_jitsi_jwt_secret', 'signing-test-secret');
+        $params = [
+            'conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com',
+            'conference_jitsi_auth' => 'jwt', 'conference_jitsi_jwt_secret' => $sealed,
+            'conference_jitsi_jwt_app_id' => 'test-app',
+        ];
+        $result = $this->service($params)->provision($this->row, $this->now());
+        self::assertSame('ok', $result['conference_state']);
+        parse_str(parse_url($result['conference_url'], PHP_URL_QUERY), $query);
+        [$header, $payload, $signature] = explode('.', $query['jwt']);
+        self::assertSame(rtrim(strtr(base64_encode(hash_hmac('sha256', $header . '.' . $payload, 'signing-test-secret', true)), '+/', '-_'), '='),
+            $signature, 'The token is signed with the opened secret, not with the sealed value');
+
+        $this->setUp();
+        $unreadable = (new OptionSecretCipher(new KeyProvider('another-site-secret')))->seal('conference_jitsi_jwt_secret', 'signing-test-secret');
+        $failed = $this->service(['conference_jitsi_jwt_secret' => $unreadable] + $params)->provision($this->row, $this->now());
+        self::assertSame('failed', $failed['conference_state']);
+        self::assertNull($failed['conference_url']);
     }
 
     private function claims(string $jwt): array

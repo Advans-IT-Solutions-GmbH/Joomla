@@ -3,10 +3,11 @@
 All tables use the `#__` prefix. All timestamps are `DATETIME` in **UTC**, named with the `_utc`
 suffix so a wrong value is visible in a code review. `utf8mb4_unicode_ci`, InnoDB.
 
-The schema below is the target. Write it as `sql/install.mysql.utf8.sql`, with a matching
-`sql/uninstall.mysql.utf8.sql` that drops the tables in reverse dependency order, and add
-`sql/updates/mysql/<version>.sql` for every later change. Never alter a shipped install file to
-change an existing installation.
+The schema below is the target. It lives in `sql/install.mysql.utf8.sql`, and every later change
+gets `sql/updates/mysql/<version>.sql`. Never alter a shipped install file to change an existing
+installation. There is no `sql/uninstall.mysql.utf8.sql`: the tables are kept on uninstall unless the option
+«Appointments data» (tab «Before uninstalling», `uninstall_data_action`) is «Delete all Appointments data», and then `script.php` (`uninstall()`) drops the
+tables listed in `APPOINTMENT_TABLES`. A new table must be added to that list.
 
 ## `#__appointments_hosts`
 
