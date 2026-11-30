@@ -40,9 +40,12 @@ option, using only API features that every Close plan offers:
   nothing: (1) the exact e-mail address, not the domain; (2) the telephone number in E.164 form (Close
   search on the contacts' phone numbers, compared again in E.164 form); (3) the contact's first and
   last name **together with** the company, the answer of the field configured as Lead name, matched
-  against the Lead's name; both exactly, ignoring case and spacing. A name alone never matches: the
+  against the Lead's name; both exactly, ignoring case and spacing. The name step is bounded per
+  booking: one page of search results (100 contacts) and the company of at most 10 Leads; when Close
+  has more contacts with that name, or they belong to more Leads, the step does not ask further and
+  counts as several matches. A name alone never matches: the
   same name exists in different companies. Exactly one match in a step reuses that Contact and its
-  Lead **unchanged**. Several matches in a step never block the transfer: a new Lead is created as
+  Lead, unchanged apart from the mapped fields (below). Several matches in a step never block the transfer: a new Lead is created as
   below, and its Note lists the matching Lead IDs as possible duplicates (at most ten). Without a
   telephone number, a name or a company answer the step is skipped. The searches send only these
   values, which a new Lead would carry anyway; nothing beyond the configured answers leaves the site.
@@ -50,12 +53,16 @@ option, using only API features that every Close plan offers:
   and telephone number the invitee used. The delivery table keeps the rule and the candidate Lead
   IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). With answer fields it also keeps,
   sealed with a key derived from the site secret for that booking (`changes`), the values of the existing Lead or
-  Contact that new answers replaced, for the review task and the Note; they are erased with the transfer record.
+  Contact that new answers replaced or that were kept, each with the new answer, for the review task and the
+  Note. This is booking data; it is erased with the transfer record.
 - **Company domain (optional, "Assign new persons by company domain"):** when none of the three steps
   finds a contact, a fourth step looks for contacts with an e-mail address at the invitee's domain.
   Close has no domain search: the worker searches the domain as words and accepts only addresses
   that end in exactly `@<domain>`. If all of them belong to **one** Lead, the invitee becomes a **new
-  Contact of that Lead** (`POST /api/v1/contact/`, rule `domain`); the Lead keeps its name. If they
+  Contact of that Lead** (`POST /api/v1/contact/`, rule `domain`); the Lead keeps its name. That Lead
+  is not the invitee's own record: its mapped fields are only filled where **empty**, form answers
+  included, and an answer that differs from the value in Close is not written but named in the review
+  task and the Note as «field label: kept «…», not applied «…»». If they
   belong to several Leads, or Close returns more matching contacts than the worker reads (200), a new
   Lead is created and they are named as possible duplicates (rule `ambiguous_domain`). Domains of free mail providers never identify a company: a built-in list
   (among others gmail.com, googlemail.com, bluewin.ch, sunrise.ch, hin.ch, ik.me, icloud.com,
@@ -65,8 +72,9 @@ option, using only API features that every Close plan offers:
   answer of the Lead name field (typically the company), else like the person. Optionally the
   Contact title comes from a field such as the job title, and Lead custom fields from fixed values or
   from answers. Fixed values and "Lead fields from answers" are set on **new** Leads only. The newer
-  mappings (below) are set on new Leads and Contacts. On an existing Lead or Contact, a new non-empty
-  form answer replaces the mapped field, an empty one never clears it. Origin and campaign fields keep
+  mappings (below) are set on new Leads and Contacts. On a Contact found by e-mail, telephone or name
+  with company, and on its Lead, a new non-empty form answer replaces the mapped field, an empty one
+  never clears it (a Lead found by company domain only: see above). Origin and campaign fields keep
   the first known value and are filled only while **empty**, the funnel value is added. An existing Lead
   keeps its name. Each update sends only those fields in
   dot notation (`custom.cf_…`), never a whole `custom` object. No Opportunity is created.
@@ -77,7 +85,8 @@ option, using only API features that every Close plan offers:
   the Leads of an ambiguous step, and, when no person and no company domain matched, Leads whose
   name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case, punctuation
   and spacing. It also lists every value of the existing Lead or Contact that a new answer replaced,
-  as «field label: old «…» → new «…»» (long values shortened), or that no value was replaced, or, for a
+  as «field label: old «…» → new «…»» (long values shortened), every value of a Lead found by company
+  domain only that was kept, with the answer not applied, or that no value was replaced, or, for a
   record bound before these values were kept, that they can no longer be determined. The values are
   committed, sealed, before the first update is sent, so a failed update cannot lose them; the Note
   carries the same lines. Rescheduling and cancellation update the Note, never the task. A task whose creation
@@ -134,8 +143,8 @@ Close custom field, so every answer becomes filterable in Close:
 ```json
 {
   "12": "cf_AbC123",
-  "13": {"field": "Invoices per month", "values": {"up to 10": "1-10", "11 to 50": "11-50"}},
-  "14": {"field": "cf_DeF456", "values": {"QR invoice": "QR-Rechnung"}},
+  "13": {"field": "Employees", "values": {"up to 10": "1-10", "11 to 50": "11-50"}},
+  "14": {"field": "cf_DeF456", "values": {"Training": "Schulung"}},
   "15": {"field": "Job title in own words", "object": "contact"}
 }
 ```
@@ -147,9 +156,11 @@ Close custom field, so every answer becomes filterable in Close:
   given. A multi-value field receives every selected answer. A value that is no choice of a choices
   field is **left out** of the field and logged (`com_appointments`, profile key, booking ID and
   field ID, never the value); the booking is transferred and its Note keeps the answer.
-- New Leads and Contacts receive the values. On an existing Lead or Contact a **new, non-empty answer
-  replaces** the value in Close (the person's latest statement); an empty answer never clears a value,
-  and an unchanged answer writes nothing. Fields of different event types may share one
+- New Leads and Contacts receive the values. On a Contact found by e-mail, telephone or name with
+  company, and on its Lead, a **new, non-empty answer replaces** the value in Close (the person's
+  latest statement); an empty answer never clears a value, and an unchanged answer writes nothing. A
+  Lead found by company domain only is filled where empty; a differing answer goes into the review
+  task and the Note as not applied. Fields of different event types may share one
   Close field (the first answered question wins). A form field cannot also be in "Lead fields from
   answers", and an answer field cannot be an origin, campaign, funnel or fixed field.
 - Every mapped field is read before any personal data is sent; an unknown field blocks the transfer
@@ -2490,7 +2501,7 @@ the one of the booking page (a menu item or `index.php?option=com_appointments&v
 | Key | Goes into |
 |-----|-----------|
 | `first_name`, `last_name`, `email` | First name, last name and email address |
-| `phone` | The whole number, such as `+41 61 511 88 11`, split into the calling code and the number. A number without `+` or `00` goes into the number field as it is. With a fixed calling code (option «Calling code choice») only a number with that code is taken. Without the telephone field of a telephone appointment it goes into the first telephone field of the event type. |
+| `phone` | The whole number, such as `+41 99 123 45 67`, split into the calling code and the number. A number without `+` or `00` goes into the number field as it is. With a fixed calling code (option «Calling code choice») only a number with that code is taken. Without the telephone field of a telephone appointment it goes into the first telephone field of the event type. |
 | `company`, `title` | The text field of the event type whose «Prefill link» is «Company» or «Job title» |
 | `f<ID>`, such as `f12` | The visible text or multiline text field with that ID of the event type |
 

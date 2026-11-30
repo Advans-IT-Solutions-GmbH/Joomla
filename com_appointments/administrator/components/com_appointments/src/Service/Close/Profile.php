@@ -61,7 +61,10 @@ final class Profile
      *      name, resolved by Client; filled on new leads and where empty on existing leads.
      */
     public readonly array $utmFields;
-    /** Optional funnel lead field (cf_ ID or exact name) and its fixed value; both '' when unused. */
+    /**
+     * Optional funnel lead field (cf_ ID or exact name) and its fixed value; both '' when unused. A
+     * multi-value field gets the value added, a single-value field only while empty (Client::funnel()).
+     */
     public readonly string $funnelField;
     public readonly string $funnelValue;
     /**
@@ -76,7 +79,9 @@ final class Profile
     /**
      * @var array<int, array{field: string, values: array<string, string>, object: string}> local question ID
      *      => lead or contact field (cf_ ID or exact name) and the Close value of each answer; set on new
-     *      leads and contacts, filled where empty on existing ones
+     *      leads and contacts; on an existing contact and its lead a new non-empty answer replaces the
+     *      value, an empty answer never clears it; a lead found only by the company e-mail domain is
+     *      filled where empty, a differing answer goes into the review task instead
      */
     public readonly array $answerFields;
     /** Whether the note lists every answer of the booking form, not only the selected ones. */
@@ -167,7 +172,8 @@ final class Profile
             }
         }
         $this->utmFields = $utmFields;
-        // Optional funnel: one fixed value per profile, set on new leads and filled where empty on existing ones.
+        // Optional funnel: one fixed value per profile, added to new and existing leads (Client::funnel()): a
+        // multi-value field gets the value added to its list, a single-value field is set only while empty.
         $funnelField = self::text($entry['funnel_field'] ?? '', 255);
         $funnelValue = self::text($entry['funnel_value'] ?? '', 1000);
         if (($funnelField === '') !== ($funnelValue === '')) {

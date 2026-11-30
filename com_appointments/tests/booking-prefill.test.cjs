@@ -124,7 +124,7 @@ function telGroup(codes, { fixed = '' } = {}) {
     return group;
 }
 
-const closeLink = '#first_name=Anna+Maria&last_name=M%C3%BCller&email=anna%40example.org&phone=+41+61+511+88+11'
+const closeLink = '#first_name=Anna+Maria&last_name=M%C3%BCller&email=anna%40example.org&phone=+41+99+123+45+67'
     + '&company=M%C3%BCller+%26+Co.%20AG&title=Head+of+QA&f7=Line%0Atwo&f9=hidden&utm_source=x';
 
 test('reads a prefill fragment URL-decoded, with + and %20 as spaces', () => {
@@ -132,7 +132,7 @@ test('reads a prefill fragment URL-decoded, with + and %20 as spaces', () => {
     const values = prefill.parse(closeLink);
 
     assert.deepEqual({ ...values }, {
-        first_name: 'Anna Maria', last_name: 'Müller', email: 'anna@example.org', phone: '+41 61 511 88 11',
+        first_name: 'Anna Maria', last_name: 'Müller', email: 'anna@example.org', phone: '+41 99 123 45 67',
         company: 'Müller & Co. AG', title: 'Head of QA', f7: 'Line\ntwo', f9: 'hidden',
     });
     assert.equal(prefill.parse('#phone=%2B49%2030%20123456').phone, '+49 30 123456');
@@ -145,7 +145,8 @@ test('leaves section fragments, unknown keys, unresolved merge fields and empty 
     assert.equal(prefill.parse('#utm_source=x&foo=bar'), null);
     assert.equal(prefill.parse(''), null);
     assert.deepEqual({ ...prefill.parse('#first_name=&title={{contact.title}}&f0=x&f12a=y&email=a%40b.ch') }, { email: 'a@b.ch' });
-    assert.equal(prefill.parse('#first_name=' + 'x'.repeat(40000)), null, 'An oversized fragment is ignored');
+    assert.deepEqual({ ...prefill.parse('#first_name=' + 'x'.repeat(40000)) }, {}, 'An oversized prefill fragment gives no values');
+    assert.equal(prefill.parse('#section-' + 'x'.repeat(40000) + '=1'), null, 'An oversized fragment without a prefill key is none');
     assert.equal(Array.from(prefill.parse('#title=' + 'é'.repeat(9000)).title).length, 8000);
     assert.equal(prefill.parse('#first_name=%E0%A4%A&last_name=Ok').last_name, 'Ok', 'A broken escape never throws');
     assert.equal(prefill.parse('#first_name=A%00B%1FC').first_name, 'A B C', 'Control characters become spaces');
@@ -158,11 +159,11 @@ test('splits a whole telephone number into the calling code and the number', () 
     const { prefill } = load();
     const codes = ['1', '41', '49', '423', '1242'];
 
-    assert.deepEqual({ ...prefill.splitPhone('+41 61 511 88 11', codes) }, { code: '41', number: '61 511 88 11' });
-    assert.deepEqual({ ...prefill.splitPhone('0041 (0)61 511 88 11', codes) }, { code: '41', number: '61 511 88 11' });
+    assert.deepEqual({ ...prefill.splitPhone('+41 99 123 45 67', codes) }, { code: '41', number: '99 123 45 67' });
+    assert.deepEqual({ ...prefill.splitPhone('0041 (0)99 123 45 67', codes) }, { code: '41', number: '99 123 45 67' });
     assert.deepEqual({ ...prefill.splitPhone('+423-123 45 67', codes) }, { code: '423', number: '123 45 67' });
     assert.deepEqual({ ...prefill.splitPhone('+4930123456', codes) }, { code: '49', number: '30123456' });
-    assert.deepEqual({ ...prefill.splitPhone('061 511 88 11', codes) }, { code: '', number: '061 511 88 11' });
+    assert.deepEqual({ ...prefill.splitPhone('099 123 45 67', codes) }, { code: '', number: '099 123 45 67' });
     assert.deepEqual({ ...prefill.splitPhone('+999 1234', codes) }, { code: '', number: '+999 1234' });
 });
 
@@ -179,6 +180,18 @@ test('removes the fragment from the address at once and binds the values to the 
     assert.equal(entry.eventtype, '3');
     assert.equal(entry.values.company, 'Müller & Co. AG');
     assert.equal(JSON.stringify(entry).includes('utm_source'), false);
+});
+
+test('removes an oversized prefill fragment at once and discards its values', () => {
+    const { prefill, window, history, storage } = load({ hash: '#email=a%40b.ch&first_name=' + 'x'.repeat(40000) });
+
+    prefill.capture();
+    assert.equal(window.location.hash, '');
+    assert.deepEqual(history, ['https://site.test/booking?id=3']);
+
+    prefill.init([root('3', null)]);
+    const entry = JSON.parse(storage.get('com_appointments.prefill') || 'null');
+    assert.equal(JSON.stringify(entry || {}).includes('a@b.ch'), false, 'No value of the oversized fragment is kept');
 });
 
 test('keeps a section fragment in the address', () => {
@@ -217,7 +230,7 @@ test('fills only empty, visible fields of its own event type, phone split', () =
     assert.equal(fields[1].value, 'Typed', 'A typed value is never replaced');
     assert.equal(fields[2].value, 'anna@example.org');
     assert.equal(group.select.value, '41');
-    assert.equal(fields[3].value, '61 511 88 11');
+    assert.equal(fields[3].value, '99 123 45 67');
     assert.equal(fields[4].value, 'Müller', 'Cut at the length of the field');
     assert.equal(fields[5].value, 'Head of QA');
     assert.equal(fields[6].value, 'Line two', 'A single-line field gets one line');

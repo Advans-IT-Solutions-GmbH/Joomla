@@ -48,10 +48,13 @@ final class Client
     /** The most contacts a step reads and the most possible duplicates a note names. */
     public const CANDIDATE_LIMIT = 10;
 
-    /** The name step reads contacts in pages of NAME_PAGE, at most NAME_LIMIT, and the company of at most NAME_LEADS leads. */
+    /**
+     * Searches by domain and for similar lead names read pages of NAME_PAGE, at most NAME_LIMIT results.
+     * The name step reads one page of NAME_PAGE contacts and the company of at most NAME_LEADS leads.
+     */
     private const NAME_PAGE = 100;
     private const NAME_LIMIT = 200;
-    private const NAME_LEADS = 50;
+    private const NAME_LEADS = 10;
 
     /** The note's text of each assignment, written out for the language lint. */
     private const MATCH_TEXTS = [
@@ -97,8 +100,9 @@ final class Client
     /** @var list<string> lead cf_ IDs whose value was left out because it is no choice of the field; Queue logs them */
     public array $skipped = [];
     /**
-     * @var list<array{question: int, old: string, new: string}> values of existing leads and contacts that
-     *      fill() and fillContact() replace with a new form answer, for the review task and the note
+     * @var list<array{question: int, old: string, new: string, kept?: true}> values of existing leads and
+     *      contacts that fill() and fillContact() replace with a new form answer, or (kept) that fill()
+     *      keeps although the answer differs, for the review task and the note
      */
     public array $changes = [];
 
@@ -160,12 +164,18 @@ final class Client
     }
 
     /**
-     * The existing contact a booking belongs to, in three steps, each only when the one before found
+     * The existing contact or lead a booking belongs to, in steps, each only when the one before found
      * nothing: 1. the exact e-mail address; 2. the telephone number in E.164 form; 3. first and last
      * name of the contact together with the company (the answer of the configured lead-name field),
-     * both exactly, ignoring case and spacing. A name alone never matches. Exactly one match in a step
-     * is reused unchanged. Several matches in a step never block: the booking gets a new lead, and the
-     * leads that matched are named in its note as possible duplicates. Each step sends Close only the
+     * both exactly, ignoring case and spacing, bounded to one search page and NAME_LEADS leads; 4. with
+     * «match_domain», the company e-mail domain: all contacts at that domain on one lead make the person
+     * a new contact of that lead. A name alone never matches. Exactly one match in steps 1 to 3 reuses
+     * that contact and lead; their mapped fields are then updated, a new non-empty answer replacing the
+     * value in Close (Queue, fill() and fillContact()). A lead found by step 4 gets mapped values only
+     * where its fields are empty; a differing answer is named in the review task instead. Several
+     * matches in a step never block: the booking gets a new lead, and the leads that matched are named
+     * in its note and review task as possible duplicates. Without any match, leads with a similar
+     * company name are named the same way (only with the review task). Each step sends Close only the
      * value it searches for, which the new lead would carry anyway.
      *
      * @return array{match_rule: string, match_candidates: string, contact_id?: string, lead_id?: string}
@@ -181,7 +191,8 @@ final class Client
         ];
         foreach ($steps as $rule => $find) {
             $found = $find();
-            if ($found === null || $found['contacts'] === []) {
+            // The name step is bounded: beyond its bound it is ambiguous even without a contact read.
+            if ($found === null || ($found['contacts'] === [] && !($rule === self::MATCH_NAME_COMPANY && $found['more']))) {
                 continue;
             }
             // Every match counts here; only the possible duplicates a note names are capped.
@@ -337,9 +348,10 @@ final class Client
 
     /**
      * Contacts with this first and last name whose lead has this company as its name. Without a name
-     * or without a company the step does not apply. The company is checked on every contact with the
-     * name, across result pages (up to NAME_LIMIT contacts and NAME_LEADS leads), before anything is
-     * limited: only the possible duplicates a note names are capped (match()).
+     * or without a company the step does not apply. The work per booking is bounded: one search page
+     * (NAME_PAGE contacts) and the company of at most NAME_LEADS leads. When Close has more contacts
+     * with this name, or they belong to more leads than are read, the step does not ask further: it is
+     * ambiguous, and match() names the leads read as possible duplicates in the review task.
      *
      * @return ?array{contacts: list<array{contact_id: string, lead_id: string}>, more: bool}
      */
@@ -352,7 +364,7 @@ final class Client
             'field' => ['type' => 'regular_field', 'object_type' => 'contact', 'field_name' => 'name'],
             'condition' => ['type' => 'text', 'mode' => 'full_words', 'value' => trim($name)]], 'name',
             static fn (array $contact): bool => is_string($contact['name'] ?? null) && self::comparable($contact['name']) === self::comparable($name),
-            self::NAME_PAGE, self::NAME_LIMIT);
+            self::NAME_PAGE, self::NAME_PAGE);
         $companies = [];
         $contacts = [];
         $more = $named['more'];
@@ -374,8 +386,13 @@ final class Client
                 $contacts[] = $contact;
             }
         }
-        // One match among more contacts than were read is not unique: match() then lists it as a possible duplicate.
-        return ['contacts' => $contacts, 'more' => $more && $contacts !== []];
+        if ($more) {
+            // Beyond the bound a match cannot be excluded and one found is not unique: ambiguous, with the
+            // matches found, else the contacts with this name whose company was read, as possible duplicates.
+            $read = array_values(array_filter($named['contacts'], static fn (array $contact): bool => isset($companies[$contact['lead_id']])));
+            return ['contacts' => $contacts !== [] ? $contacts : $read, 'more' => true];
+        }
+        return ['contacts' => $contacts, 'more' => false];
     }
 
     /**
@@ -652,23 +669,28 @@ final class Client
         return $this->profile->originValues[$channel] ?? ($text !== null ? $text(self::ORIGIN_TEXTS[$channel]) : $channel);
     }
 
-    /** Notes a present value that a form answer replaces; filling an empty field is no change. */
-    private function recordChange(string $key, mixed $present, string|array $value): void
+    /**
+     * Notes a present value that a form answer replaces, or, with $kept, a present value that stays
+     * although the answer differs (a lead found only by its company domain); filling an empty field is
+     * no change.
+     */
+    private function recordChange(string $key, mixed $present, string|array $value, bool $kept = false): void
     {
         $old = self::flat($present);
         if ($old !== '' && preg_match('/^(?:answer|contact)_(\d+)$/D', $key, $match) === 1) {
-            $this->changes[] = ['question' => (int) $match[1], 'old' => $old, 'new' => self::flat($value)];
+            $this->changes[] = ['question' => (int) $match[1], 'old' => $old, 'new' => self::flat($value)] + ($kept ? ['kept' => true] : []);
         }
     }
 
     /**
-     * The lines that name each replaced value, «label: old «…» → new «…»» in the site's language, long
-     * values shortened, the one line that nothing was replaced, or, without a record ($changes null),
-     * the one line that the replaced values can no longer be told.
+     * The lines that name each replaced value, «label: old «…» → new «…»» in the site's language, and
+     * each kept value with the new answer that was not applied, long values shortened, the one line that
+     * nothing was replaced, or, without a record ($changes null), the one line that the replaced values
+     * can no longer be told.
      *
-     * @param ?list<array{question: int, old: string, new: string}> $changes
-     * @param array<int, string>                                    $labels  question ID => field label
-     * @param \Closure(string): string                              $text    translation of the component's language keys
+     * @param ?list<array{question: int, old: string, new: string, kept?: true}> $changes
+     * @param array<int, string>                                                 $labels  question ID => field label
+     * @param \Closure(string): string                                           $text    translation of the component's language keys
      *
      * @return list<string>
      */
@@ -684,8 +706,9 @@ final class Client
         $lines = [];
         foreach (array_slice($changes, 0, 30) as $change) {
             $label = trim((string) ($labels[$change['question']] ?? ''));
-            $lines[] = sprintf($text('COM_APPOINTMENTS_CLOSE_CHANGE_LINE'), $label !== '' ? $label : '#' . $change['question'],
-                $short($change['old']), $short($change['new']));
+            // A kept value: the lead was found by its company domain only, the new answer is a proposal.
+            $lines[] = sprintf($text(!empty($change['kept']) ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT' : 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE'),
+                $label !== '' ? $label : '#' . $change['question'], $short($change['old']), $short($change['new']));
         }
         return $lines;
     }
@@ -733,8 +756,12 @@ final class Client
      * answer replaces a different value, an empty answer never clears one. Only these fields are sent,
      * each in dot notation (`custom.cf_…`), never a whole `custom` object. Close offers no conditional update: a value another
      * writer puts into the same field between this read and the write can be replaced (README).
+     *
+     * Without $replace (a lead found only by the company domain of a new person, match() step 4) form
+     * answers too fill empty fields only: a present value that differs stays and is recorded as kept
+     * ($changes), so the review task names the new answer as a proposal instead of writing it.
      */
-    public function fill(string $lead, array $booking, ?\Closure $text = null): ?array
+    public function fill(string $lead, array $booking, ?\Closure $text = null, bool $replace = true): ?array
     {
         $values = $this->fillValues($booking, $text);
         // An unknown origin is set on new leads only: an existing lead keeps the field free for a known one.
@@ -748,12 +775,20 @@ final class Client
         $payload = [];
         foreach ($values as $parameter => $value) {
             $id = $this->fillIds[$parameter];
-            // Form answers are the person's latest statement: a new answer replaces the value in Close.
-            // Origin and campaign values keep the first known value: only empty fields are filled.
-            $update = self::changed($current['custom.' . $id] ?? null, str_starts_with($parameter, 'answer_'));
-            if (($value = $this->leadValue($id, $value)) !== null && $update($value)) {
+            $present = $current['custom.' . $id] ?? null;
+            $answer = str_starts_with($parameter, 'answer_');
+            // Form answers are the person's latest statement: a new answer replaces the value in Close,
+            // unless the lead was only found by its company domain ($replace false). Origin and campaign
+            // values keep the first known value: only empty fields are filled.
+            $update = self::changed($present, $answer && $replace);
+            if (($value = $this->leadValue($id, $value)) === null) {
+                continue;
+            }
+            if ($update($value)) {
                 $payload['custom.' . $id] = $value;
-                $this->recordChange($parameter, $current['custom.' . $id] ?? null, $value);
+                $this->recordChange($parameter, $present, $value);
+            } elseif ($answer && self::changed($present, true)($value)) {
+                $this->recordChange($parameter, $present, $value, true);
             }
         }
         return $payload === [] ? null : $payload;
@@ -899,7 +934,8 @@ final class Client
             $names[] = $name !== '' ? $name . ' (' . $candidate . ')' : $candidate;
         }
         if ($names !== []) {
-            $body .= "\n" . sprintf($text('COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES'), implode(', ', $names));
+            $body .= "\n" . sprintf($text(count($names) === 1 ? 'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATE' : 'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES'),
+                implode(', ', $names));
         }
         // The values of the existing lead and contact that new answers replaced, so they can be checked.
         if (array_key_exists('changes', $context)) {
@@ -1006,7 +1042,7 @@ final class Client
             'end' => self::time($booking['end_utc'])->format('Y-m-d\TH:i:s\Z'),
             'event_type' => (string) ($context['event_title'] ?? ''), 'campaign' => $this->profile->campaign,
             'contact_created' => !empty($context['contact_created']) ? 'yes' : 'no',
-            // match(): email, phone, name_company, none or ambiguous_<step>, and the possible duplicates.
+            // match(): email, phone, name_company, domain, none or ambiguous_<step>, and the possible duplicates.
             'matched_by' => (string) ($context['match_rule'] ?? ''),
             'duplicates' => str_replace(',', ', ', (string) ($context['match_candidates'] ?? '')),
             'start_local' => self::time($booking['start_utc'])->setTimezone(new \DateTimeZone($context['timezone'] ?? 'UTC'))

@@ -50,7 +50,7 @@
      *
      *   #first_name=…&last_name=…&email=…&phone=…&company=…&title=…&f12=…
      *
-     * phone is the whole number ("+41 61 511 88 11"), split here into the calling code and the
+     * phone is the whole number ("+41 99 123 45 67"), split here into the calling code and the
      * number; company and title go to the text fields the event type marks for them
      * (data-appointments-prefill), f<ID> to the visible text or textarea field with that ID. The
      * script reads the fragment once (URL-decoded, "+" and "%20" are spaces), keeps the values in
@@ -66,7 +66,8 @@
     const makePrefill = (win, doc) => {
         const storageKey = 'com_appointments.prefill';
         const keyPattern = /^(?:first_name|last_name|email|phone|company|title|f[1-9][0-9]{0,9})$/;
-        // At most this many characters per value before the field's own limit; a longer fragment is ignored.
+        // At most this many characters per value before the field's own limit; the values of a longer
+        // fragment are discarded, and the fragment is still removed from the address.
         const valueLimit = 8000;
         const fragmentLimit = 32768;
         const blocked = ['website', 'consent', 'consent_version', 'booking[guests]', 'booking[start]', 'booking[timezone]', 'booking[clock]'];
@@ -82,12 +83,26 @@
             return /\{\{[^}]*\}\}/.test(text) ? '' : Array.from(text).slice(0, valueLimit).join('');
         };
 
-        // The values of a prefill fragment, or null when the fragment is no prefill fragment.
+        /*
+         * The values of a prefill fragment, or null when the fragment is no prefill fragment. A
+         * fragment longer than fragmentLimit that carries a prefill key is still a prefill fragment:
+         * it gives no values (they are discarded), so that capture() removes it from the address.
+         */
         const parse = (hash) => {
             const text = String(hash || '').replace(/^#/, '');
 
-            if (text === '' || text.length > fragmentLimit || text.indexOf('=') < 1) {
+            if (text === '' || text.indexOf('=') < 1) {
                 return null;
+            }
+
+            const keyOf = (pair) => {
+                const at = pair.indexOf('=');
+
+                return at > 0 ? pair.slice(0, at) : '';
+            };
+
+            if (text.length > fragmentLimit) {
+                return text.split('&').some((pair) => keyPattern.test(keyOf(pair))) ? {} : null;
             }
 
             const values = {};
@@ -95,7 +110,7 @@
 
             text.split('&').forEach((pair) => {
                 const at = pair.indexOf('=');
-                const key = at > 0 ? pair.slice(0, at) : '';
+                const key = keyOf(pair);
 
                 if (!keyPattern.test(key)) {
                     return;

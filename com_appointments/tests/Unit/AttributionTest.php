@@ -514,8 +514,8 @@ final class AttributionTest extends TestCase
         self::assertSame('other_website', $channel($visit('/lp', 'https://partner.example.org/page?id=5')));
         self::assertSame('other_website', $channel($visit('/lp?utm_source=facebook', 'https://l.facebook.com/')));
         // An unrecognised campaign source without a referring site cannot be told: unknown, not another website.
-        self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => '/de/lifescience'],
-            Attribution::origin($visit('/de/lifescience?utm_source=messe&utm_medium=flyer')));
+        self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => '/landing'],
+            Attribution::origin($visit('/landing?utm_source=messe&utm_medium=flyer')));
         self::assertSame('unknown', $channel($visit('/lp?utm_source=facebook')));
         self::assertSame('linkedin', $channel($visit('/lp?utm_source=linkedin')), 'A recognised source stays without a referrer');
         self::assertSame('google', $channel($visit('/lp?utm_source=google&utm_medium=cpc')));
@@ -534,8 +534,8 @@ final class AttributionTest extends TestCase
         self::assertSame(['channel' => 'unknown', 'referrer' => '', 'landing' => ''], Attribution::origin(null));
 
         // Only the domain of the referring page and only the path of the landing page, never a query.
-        $origin = Attribution::origin($visit('/de/qr-rechnung?utm_source=partner&utm_campaign=c1', 'https://www.partner.example.org/blog/post?id=5&mail=a@b.ch'));
-        self::assertSame(['channel' => 'other_website', 'referrer' => 'partner.example.org', 'landing' => '/de/qr-rechnung'], $origin);
+        $origin = Attribution::origin($visit('/landing?utm_source=partner&utm_campaign=c1', 'https://www.partner.example.org/blog/post?id=5&mail=a@b.ch'));
+        self::assertSame(['channel' => 'other_website', 'referrer' => 'partner.example.org', 'landing' => '/landing'], $origin);
         self::assertSame('/start', Attribution::origin($visit('/start?x=1'))['landing'], 'A direct visit names its first page');
         self::assertSame(Attribution::REDACTED, Attribution::origin($visit('/user/max@example.org?a=1'))['landing']);
 

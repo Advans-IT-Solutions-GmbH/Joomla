@@ -20,7 +20,8 @@ defined('_JEXEC') or die;
 
 /**
  * Delivery metadata only: no copy of the booking payload. The one exception is the sealed list of
- * values in Close that new answers replaced (sealChanges()), kept for the review task and the note. Close is a separate system with its own
+ * values in Close that new answers replaced or that were kept, each with its new answer (sealChanges()),
+ * for the review task and the note. Close is a separate system with its own
  * data protection handling. Website erasure (retention, self-service, administrator or a privacy
  * request) only drops the local link here; nothing is ever deleted in Close.
  */
@@ -40,7 +41,8 @@ final class Queue
         'match_candidates' => "VARCHAR(1200) NOT NULL DEFAULT ''",
         // The review task of the first transfer (Profile::$task), once created.
         'task_id' => "VARCHAR(110) NOT NULL DEFAULT ''",
-        // The values of an existing lead or contact that new answers replaced, sealed (sealChanges()).
+        // Booking data, sealed (sealChanges()): the values of an existing lead or contact that new answers
+        // replaced or that were kept, each with the new answer.
         'changes' => "VARCHAR(8192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT ''",
     ];
 
@@ -87,8 +89,9 @@ final class Queue
             changes VARCHAR(8192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT \'\',
             INDEX delivery_due (state, next_attempt)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')->execute();
-        // How a transfer was assigned to a contact and its possible duplicates (Client::match()): lead
-        // IDs only, no booking data. Added to the table of an earlier version; empty in its rows.
+        // How a transfer was assigned to a contact and its possible duplicates (Client::match()), as lead
+        // IDs, the review task ID and the replaced or kept values. Only `changes` holds booking data, and
+        // only sealed (sealChanges()). Added to the table of an earlier version; empty in its rows.
         $columns = $db->getTableColumns(self::TABLE);
         foreach (self::MATCH_COLUMNS as $column => $definition) {
             if (!array_key_exists($column, $columns)) {
@@ -484,10 +487,13 @@ final class Queue
                 $changes = '';
                 if (isset($match['lead_id'])) {
                     // Existing leads and contacts change only in their mapped fields: new form answers replace,
-                    // origin and campaign values fill empty fields only, and the lead keeps its name. Both updates
-                    // and the values they replace are read first. The replaced values are committed, sealed, before
-                    // the first write, so a failed or interrupted write cannot lose them for the task and the note.
-                    $leadFill = $client->fill($match['lead_id'], $opened, $this->translator());
+                    // origin and campaign values fill empty fields only, and the lead keeps its name. A lead found
+                    // only by the company domain of a new person is not that person's own record: there answers
+                    // fill empty fields only, and a differing answer is kept for the review task as a proposal.
+                    // Both updates and the values they replace are read first. The replaced values are committed,
+                    // sealed, before the first write, so a failed or interrupted write cannot lose them for the
+                    // task and the note.
+                    $leadFill = $client->fill($match['lead_id'], $opened, $this->translator(), $match['match_rule'] !== Client::MATCH_DOMAIN);
                     $contactFill = isset($match['contact_id']) ? $client->fillContact($match['contact_id'], $opened) : null;
                     $this->skipped($client, $id);
                     $changes = $this->keptChanges($id, $client, $current, $match['lead_id']);
@@ -747,16 +753,17 @@ final class Queue
     }
 
     /**
-     * The replaced values of a booking as stored: a sodium secretbox keyed for this booking from the
-     * site secret, sealed also when nothing was replaced, so '' only means "not recorded". Values are
-     * cut and entries dropped until the record fits its column.
+     * The replaced and kept values of a booking as stored: a sodium secretbox keyed for this booking
+     * from the site secret, sealed also when nothing was replaced, so '' only means "not recorded".
+     * Values are cut and entries dropped until the record fits its column.
      *
-     * @param list<array{question: int, old: string, new: string}> $changes
+     * @param list<array{question: int, old: string, new: string, kept?: true}> $changes
      */
     private function sealChanges(int $id, array $changes): string
     {
         $changes = array_map(static fn (array $change): array => ['question' => (int) $change['question'],
-            'old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)], array_slice($changes, 0, 30));
+            'old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)]
+            + (!empty($change['kept']) ? ['kept' => true] : []), array_slice($changes, 0, 30));
         while (strlen($json = json_encode($changes, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 5000) {
             array_pop($changes);
         }
@@ -769,7 +776,7 @@ final class Queue
         }
     }
 
-    /** @return ?list<array{question: int, old: string, new: string}> null when the stored value cannot be opened */
+    /** @return ?list<array{question: int, old: string, new: string, kept?: true}> null when the stored value cannot be opened */
     private function openChanges(int $id, string $sealed): ?array
     {
         if ($sealed === '') {
@@ -794,7 +801,8 @@ final class Queue
         $valid = [];
         foreach ($changes as $change) {
             if (is_array($change) && is_int($change['question'] ?? null) && is_string($change['old'] ?? null) && is_string($change['new'] ?? null)) {
-                $valid[] = ['question' => $change['question'], 'old' => $change['old'], 'new' => $change['new']];
+                $valid[] = ['question' => $change['question'], 'old' => $change['old'], 'new' => $change['new']]
+                    + (($change['kept'] ?? false) === true ? ['kept' => true] : []);
             }
         }
         return $valid;
