@@ -65,6 +65,22 @@ final class OptionSecretCipherTest extends TestCase
         $this->assertSame('', $this->cipher()->reveal(self::OPTION, ''));
     }
 
+    public function testAClearValueLongerThanTheInputBoundIsSealedToo(): void
+    {
+        $long = str_repeat('dummy-', 400);
+        $this->assertGreaterThan(OptionSecretCipher::MAX_LENGTH, strlen($long));
+
+        $migrated = $this->cipher()->migrate(self::OPTION, $long);
+        $this->assertTrue(OptionSecretCipher::sealed($migrated), 'The update never leaves a long clear value in clear');
+        $this->assertSame($long, $this->cipher()->reveal(self::OPTION, $migrated));
+        $kept = $this->cipher()->store(self::OPTION, '', false, $long);
+        $this->assertTrue(OptionSecretCipher::sealed($kept), 'Saving the options without input seals a long clear value');
+        $this->assertSame($long, $this->cipher()->reveal(self::OPTION, $kept));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->cipher()->store(self::OPTION, $long, false, $kept);
+    }
+
     public function testTheWriteOnlyFieldKeepsReplacesAndDeletes(): void
     {
         $cipher = $this->cipher();

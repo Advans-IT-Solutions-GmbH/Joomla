@@ -29,7 +29,7 @@ defined('_JEXEC') or die;
  */
 final class OptionSecretCipher
 {
-    /** Longest secret accepted. */
+    /** Longest new secret accepted from the form. A clear value from before sealing is sealed whatever its length. */
     public const MAX_LENGTH = 1024;
 
     private const PREFIX = 'sealed:v1:';
@@ -66,6 +66,12 @@ final class OptionSecretCipher
             throw new \InvalidArgumentException('The secret is empty or too long.');
         }
 
+        return $this->box($option, $secret);
+    }
+
+    /** The sealed form of any non-empty secret, without the length bound of new input. */
+    private function box(string $option, string $secret): string
+    {
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         $key = $this->subkey($option);
 
@@ -100,7 +106,7 @@ final class OptionSecretCipher
             sodium_memzero($key);
         }
 
-        return is_string($secret) && self::valid($secret) ? $secret : null;
+        return is_string($secret) && $secret !== '' ? $secret : null;
     }
 
     /**
@@ -118,15 +124,20 @@ final class OptionSecretCipher
 
     /**
      * The value to store for an option: a clear value from before sealing sealed, anything else
-     * (empty, already sealed) unchanged. Used by the update and by every save of the options.
+     * (empty, already sealed) unchanged, whatever the length of the clear value (MAX_LENGTH bounds new
+     * input only). Used by the update and by every save of the options.
      */
     public function migrate(string $option, string $stored): string
     {
-        if ($stored === '' || self::sealed($stored) || !self::valid($stored)) {
+        if ($option === '') {
+            throw new \InvalidArgumentException('A sealed secret belongs to an option.');
+        }
+
+        if ($stored === '' || self::sealed($stored)) {
             return $stored;
         }
 
-        return $this->seal($option, $stored);
+        return $this->box($option, $stored);
     }
 
     /**

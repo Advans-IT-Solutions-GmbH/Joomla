@@ -934,6 +934,13 @@ class Com_appointmentsInstallerScript extends InstallerScript
 
             if ($sealed !== $params[$option]) {
                 $params[$option] = $sealed;
+
+                // #__extensions.params is a TEXT column: a value that would no longer fit is never
+                // truncated (non-strict SQL mode would do that silently), the operator is told instead.
+                if (\strlen((string) json_encode($params)) > 65535) {
+                    throw new \LengthException('The sealed option no longer fits the parameter column.');
+                }
+
                 $this->saveComponentParams($db, 'com_appointments', $params);
             }
         } catch (\Throwable $e) {
