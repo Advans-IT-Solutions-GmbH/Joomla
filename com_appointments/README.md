@@ -54,11 +54,11 @@ option, using only API features that every Close plan offers:
   Close has no domain search: the worker searches the domain as words and accepts only addresses
   that end in exactly `@<domain>`. If all of them belong to **one** Lead, the invitee becomes a **new
   Contact of that Lead** (`POST /api/v1/contact/`, rule `domain`); the Lead keeps its name. If they
-  belong to several Leads, a new Lead is created and they are named as possible duplicates (rule
-  `ambiguous_domain`). Domains of free mail providers never identify a company: a built-in list
-  (among others gmail.com, googlemail.com, bluewin.ch, sunrise.ch, icloud.com, web.de, gmx.\*,
-  outlook.\*, hotmail.\*, live.\*, yahoo.\*, proton.\*, protonmail.\*, yandex.\*, each with its
-  subdomains) plus the profile's own list ("Further free mail domains"). Nothing is ever merged.
+  belong to several Leads, or Close returns more matching contacts than the worker reads (200), a new
+  Lead is created and they are named as possible duplicates (rule `ambiguous_domain`). Domains of free mail providers never identify a company: a built-in list
+  (among others gmail.com, googlemail.com, bluewin.ch, sunrise.ch, hin.ch, ik.me, icloud.com,
+  mail.com, web.de, t-online.de, gmx.\*, outlook.\*, hotmail.\*, live.\*, yahoo.\*, aol.\*, proton.\*,
+  protonmail.\*, tuta.\*, zohomail.\*, yandex.\*, posteo.\*, each with its subdomains) plus the profile's own list ("Further free mail domains"). Nothing is ever merged.
 - **New person:** a new Lead with one Contact (name, e-mail, phone). The Lead is named like the
   answer of the Lead name field (typically the company), else like the person. Optionally the
   Contact title comes from a field such as the job title, and Lead custom fields from fixed values or

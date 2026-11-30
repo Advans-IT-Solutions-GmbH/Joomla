@@ -337,11 +337,14 @@ namespace {
                 $contact = 'cont_' . $this->org . $this->next;
                 $this->objects[$lead] = $payload;
                 $this->contacts[$contact] = ['id' => $contact, 'lead_id' => $lead] + $payload['contacts'][0];
+                if ($this->mode === 'leadtimeout') {
+                    throw new \RuntimeException('Synthetic timeout after remote write.');
+                }
                 return ['code' => 200, 'data' => ['id' => $lead, 'contacts' => [['id' => $contact]]]];
             }
             if ($method === 'POST' && $path === '/api/v1/contact/') {
                 // A new contact on an existing lead.
-                if (!isset($this->objects[$payload['lead_id'] ?? ''])) {
+                if (!isset($this->objects[$payload['lead_id'] ?? '']) || $this->mode === 'contact400') {
                     return ['code' => 400, 'body' => '{}'];
                 }
                 $contact = 'cont_' . $this->org . ++$this->next;
@@ -1416,6 +1419,60 @@ namespace {
     $params->values['close_profiles']['close_profiles4']['review_task_user'] = 'user_reviewer';
     $queue->run(20, true);
     $check($state(88)['state'] === 'done' && $state(88)['task_id'] !== '', 'the repaired task user releases the blocked booking');
+
+    // More free mail providers, also by family with any country domain.
+    $check($client->companyDomain('x@hin.ch') === '' && $client->companyDomain('x@ik.me') === '' && $client->companyDomain('x@mail.com') === ''
+        && $client->companyDomain('x@aol.de') === '' && $client->companyDomain('x@zohomail.eu') === '' && $client->companyDomain('x@tuta.com') === ''
+        && $client->companyDomain('x@windowslive.com') === '' && $client->companyDomain('x@etik.com') === '',
+        'professional and further free mail providers never identify a company');
+    $fullClose->contacts['cont_hin'] = ['id' => 'cont_hin', 'lead_id' => 'lead_hinx', 'name' => 'Doctor', 'emails' => [['email' => 'doc@hin.ch']]];
+    $fullClose->objects['lead_hinx'] = ['name' => 'Some Practice'];
+    $enrol($fullBooking(91, 'other.doc@hin.ch', ['71' => 'Other Practice']));
+    $queue->run();
+    $check($state(91)['state'] === 'done' && $state(91)['match_rule'] === 'none' && $state(91)['lead_id'] !== 'lead_hinx',
+        'an address at hin.ch never joins another lead with the same domain');
+
+    // A domain whose contacts exceed the pages read is not proven unique: a new lead, never an assignment.
+    $fullClose->objects['lead_bigco'] = ['name' => 'Big Co AG'];
+    for ($i = 0; $i < 205; $i++) {
+        $fullClose->contacts['cont_big' . $i] = ['id' => 'cont_big' . $i, 'lead_id' => 'lead_bigco', 'name' => 'Big ' . $i,
+            'emails' => [['email' => 'p' . $i . '@bigco.test']]];
+    }
+    $enrol($fullBooking(92, 'new@bigco.test', ['71' => 'Big Co AG']));
+    $queue->run();
+    $check($state(92)['state'] === 'done' && $state(92)['match_rule'] === 'ambiguous_domain' && $state(92)['lead_id'] !== 'lead_bigco',
+        'an incomplete domain search result never assigns the person to a lead');
+    foreach (array_keys($fullClose->contacts) as $id) {
+        if (str_starts_with($id, 'cont_big')) {
+            unset($fullClose->contacts[$id]);
+        }
+    }
+
+    // A failed domain contact leaves no stale lead binding: the later new lead is reconciled on its own lead.
+    $fullClose->objects['lead_stale'] = ['name' => 'Stale AG'];
+    $fullClose->contacts['cont_stale'] = ['id' => 'cont_stale', 'lead_id' => 'lead_stale', 'name' => 'Stale', 'emails' => [['email' => 'a@stale.test']]];
+    $fullClose->mode = 'contact400';
+    $enrol($fullBooking(93, 'b@stale.test', ['71' => 'Stale AG']));
+    $queue->run();
+    $check($state(93)['state'] === 'blocked' && $state(93)['lead_id'] === 'lead_stale', 'a refused domain contact blocks the booking');
+    unset($fullClose->contacts['cont_stale']);
+    $fullClose->mode = 'leadtimeout';
+    $queue->run(20, true);
+    $fullClose->mode = 'ok';
+    $check($state(93)['state'] === 'uncertain' && $state(93)['operation'] === 'create_contact' && $state(93)['lead_id'] === '',
+        'the new lead after a failed domain contact is not bound to the old lead');
+    $created93 = array_key_last(array_filter($fullClose->contacts, static fn (array $c): bool => ($c['emails'][0]['email'] ?? '') === 'b@stale.test'));
+    $queue->reconcile(93, (string) $created93);
+    $queue->run();
+    $check($state(93)['state'] === 'done' && $state(93)['contact_id'] === $created93 && $state(93)['lead_id'] !== 'lead_stale',
+        'the uncertain new lead is reconciled with its own contact and lead');
+
+    // A booking already cancelled before its first transfer gets its note, but no review task.
+    $tasks = $fullClose->count('POST', '/api/v1/task/');
+    $enrol(['state' => 2] + $fullBooking(94, 'g@cancelled-first.test', ['71' => 'Cancelled AG']));
+    $queue->run();
+    $check($state(94)['state'] === 'done' && $state(94)['activity_id'] !== '' && (string) $state(94)['task_id'] === ''
+        && $fullClose->count('POST', '/api/v1/task/') === $tasks, 'a booking cancelled before its first transfer creates no review task');
 
     // Switched off: no task, no domain search, only the selected answers in the note.
     $params->values['close_profiles']['close_profiles4'] = array_replace($profileFull, ['review_task' => '0', 'match_domain' => '0', 'note_all_answers' => '0']);

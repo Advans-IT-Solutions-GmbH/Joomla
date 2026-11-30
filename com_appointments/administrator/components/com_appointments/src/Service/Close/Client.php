@@ -37,8 +37,10 @@ final class Client
         'swissonline.ch', 'quickline.ch', 'green.ch', 'vtxmail.ch', 'freesurf.ch', 'mail.ch', 'icloud.com', 'me.com', 'mac.com',
         'msn.com', 'ymail.com', 'rocketmail.com', 'aol.com', 'web.de', 't-online.de', 'freenet.de', 'arcor.de', 'mail.de',
         'pm.me', 'tuta.io', 'mailbox.org', 'hey.com', 'zoho.com', 'mail.ru', 'orange.fr', 'free.fr', 'laposte.net', 'wanadoo.fr',
-        'sfr.fr', 'libero.it', 'virgilio.it', 'seznam.cz', 'qq.com', '163.com'];
-    private const FREE_FAMILIES = '/(?:\A|\.)(?:gmx|outlook|hotmail|live|yahoo|proton|protonmail|yandex|posteo|fastmail|tutanota|tutamail|gmail)\.[a-z]{2,6}(?:\.[a-z]{2,3})?\z/';
+        'sfr.fr', 'libero.it', 'virgilio.it', 'seznam.cz', 'qq.com', '163.com', 'hin.ch', 'ik.me', 'ikmail.com', 'etik.com',
+        'mail.com', 'email.com', 'windowslive.com', 'bluewin.com', 'gmx.ch', 'gmx.net', 'kabelmail.de', 'online.de', 'aon.at',
+        'chello.at', 'a1.net', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'tuta.com'];
+    private const FREE_FAMILIES = '/(?:\A|\.)(?:gmx|outlook|hotmail|live|yahoo|proton|protonmail|yandex|posteo|fastmail|tutanota|tutamail|tuta|gmail|aol|zohomail|zoho)\.[a-z]{2,6}(?:\.[a-z]{2,3})?\z/';
 
     /** Legal form suffixes left out when lead names are compared for possible duplicates. */
     private const LEGAL_FORMS = '/(?<![\p{L}\p{N}])(?:s\.?\s?à\.?\s?r\.?\s?l\.?|s\.?\s?a\.?\s?r\.?\s?l\.?|s\.?\s?a\.?|a\.?\s?g\.?|gmbh|kg|ohg|ug|ltd\.?|llc|inc\.?|plc|corp\.?|& co\.?|s\.?r\.?l\.?|s\.?p\.?a\.?|b\.?v\.?|n\.?v\.?|e\.?\s?v\.?)(?![\p{L}\p{N}])/u';

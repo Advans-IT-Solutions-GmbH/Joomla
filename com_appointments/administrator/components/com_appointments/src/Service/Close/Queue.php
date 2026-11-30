@@ -518,6 +518,8 @@ final class Queue
                     $payload = $client->lead($opened, $this->translator());
                     $this->skipped($client, $id);
                     $path = '/api/v1/lead/';
+                    // A lead of an earlier, failed domain assignment must not stay bound to this new lead.
+                    $assignment['lead_id'] = '';
                 }
                 $method = 'POST';
                 $operation = 'create_contact';
@@ -529,7 +531,8 @@ final class Queue
                     // an unknown or ambiguous field blocks before the note carries more booking data.
                     $client->validateLeadFields();
                 }
-                $task = $profile->task && $row['activity_id'] === '' && (string) ($row['task_id'] ?? '') === '';
+                // A booking already cancelled before its first transfer needs no review.
+                $task = $profile->task && $row['activity_id'] === '' && (string) ($row['task_id'] ?? '') === '' && (int) $opened['state'] !== 2;
                 if ($task) {
                     // The review task belongs to the first transfer only, before its note; a later change
                     // of the booking (approval, rescheduling, cancellation) updates the note, never the task.
