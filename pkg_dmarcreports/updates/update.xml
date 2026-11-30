@@ -6,13 +6,13 @@
         <element>pkg_dmarcreports</element>
         <type>package</type>
         <client>site</client>
-        <version>1.4.0</version>
+        <version>1.4.1</version>
         <infourl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/tree/main/pkg_dmarcreports</infourl>
-        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/pkgdmarcreports-v1.4.0/changelog.xml</changelogurl>
+        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/pkgdmarcreports-v1.4.1/changelog.xml</changelogurl>
         <downloads>
-            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/pkgdmarcreports-v1.4.0/pkg_dmarcreports_1.4.0.zip</downloadurl>
+            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/pkgdmarcreports-v1.4.1/pkg_dmarcreports_1.4.1.zip</downloadurl>
         </downloads>
-        <sha256>4e0549b4b49ccb4454613db8e506ff95fe9753d3bc725709b4a323b04d1005a4</sha256>
+        <sha256>3ff0dd2d39a69167c2e6510036d41ff41947ff7b5c04ee7242efde7302c3a757</sha256>
         <tags>
             <tag>stable</tag>
         </tags>
