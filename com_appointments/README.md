@@ -664,7 +664,7 @@ same answer as an address that does not exist, so it does not reveal that a view
 | Booking page (`view=eventtype&id=…`) | its *Book an appointment* menu item (same event type), or below an *Event types* item | event type and schedule published, access level, content language; the menu item's layout; `format=raw` only for the date-and-time part that the booking script loads |
 | «My calendars» (`view=mycalendars`, layout `device` for one device) | a *My calendars* menu item only | signed in, internet calendars on, own devices |
 | Confirmation (`view=booking`) | any frame | the last booking of this browser session |
-| Reschedule, cancel, erase (`view=manage`) | any frame | signature bound to booking, action and row version |
+| Reschedule, cancel, erase (`view=manage`) | any frame | signature bound to booking, action and row version; `format=raw` only for the date-and-time part that the reschedule page loads |
 | Account activation (`view=activation`) | any frame | one-time token, exchanged into the session |
 | Tasks `booking.submit`, `booking.ics`, `booking.manage`, `guest.confirm`, `guest.remove`, `feed.download`, `devices.create`, `devices.rename`, `devices.remove`, `activation.complete` | any frame | POST with form token, signature, session or feed token, as described for each |
 
