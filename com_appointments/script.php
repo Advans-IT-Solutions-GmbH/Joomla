@@ -335,6 +335,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
         $this->ensureDeviceRemovalMode();
         $this->ensureCancelledVersion();
         $this->ensureFieldMaxLength();
+        $this->ensureFieldPrefillKey();
 
         $app  = Factory::getApplication();
         $lang = $app->getLanguage();
@@ -978,6 +979,31 @@ class Com_appointmentsInstallerScript extends InstallerScript
 
         $db->setQuery('ALTER TABLE ' . $db->quoteName($table) . ' ADD COLUMN ' . $db->quoteName('max_length')
             . ' SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER ' . $db->quoteName('options'))->execute();
+    }
+
+    /**
+     * «Prefill link» of a custom field (`prefill_key`, see install.mysql.utf8.sql), also on an
+     * update from a version without it. Every existing field gets '', no prefill value. Idempotent
+     * and independent of the schema version, like ensureFieldMaxLength().
+     */
+    private function ensureFieldPrefillKey(): void
+    {
+        $db = Factory::getContainer()->get(DatabaseInterface::class);
+        $table = $db->replacePrefix('#__appointments_fields');
+
+        if (!\in_array($table, $db->getTableList(), true)) {
+            return;
+        }
+
+        $columns = $db->getTableColumns($table, false);
+
+        if (\array_key_exists('prefill_key', $columns)) {
+            return;
+        }
+
+        $db->setQuery('ALTER TABLE ' . $db->quoteName($table) . ' ADD COLUMN ' . $db->quoteName('prefill_key')
+            . " VARCHAR(16) NOT NULL DEFAULT ''"
+            . (\array_key_exists('max_length', $columns) ? ' AFTER ' . $db->quoteName('max_length') : ''))->execute();
     }
 
     /**

@@ -19,6 +19,11 @@
             <option value="date">COM_APPOINTMENTS_FIELD_DATE</option>
         </field>
         <field name="max_length" type="number" label="COM_APPOINTMENTS_FIELD_MAX_LENGTH" description="COM_APPOINTMENTS_FIELD_MAX_LENGTH_DESC" default="0" min="0" max="8000" step="1" filter="integer" showon="type:text,textarea" />
+        <field name="prefill_key" type="list" label="COM_APPOINTMENTS_FIELD_PREFILL" description="COM_APPOINTMENTS_FIELD_PREFILL_DESC" default="" filter="cmd" validate="options" showon="type:text,textarea">
+            <option value="">JNONE</option>
+            <option value="company">COM_APPOINTMENTS_FIELD_PREFILL_COMPANY</option>
+            <option value="title">COM_APPOINTMENTS_FIELD_PREFILL_TITLE</option>
+        </field>
         <field name="options" type="textarea" label="COM_APPOINTMENTS_FIELD_OPTIONS" description="COM_APPOINTMENTS_FIELD_OPTIONS_DESC" />
         <field name="required" type="radio" layout="joomla.form.field.radio.switcher" label="COM_APPOINTMENTS_FIELD_REQUIRED" default="0" filter="integer"><option value="0">JNO</option><option value="1">JYES</option></field>
     </fieldset>

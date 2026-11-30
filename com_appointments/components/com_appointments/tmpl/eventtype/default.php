@@ -44,7 +44,7 @@ defined('_JEXEC') or die;
 $back = BackLink::resolve(true);
 $details = $this->step === 'details';
 ?>
-<div class="com-appointments com-appointments-eventtype" data-appointments-booking>
+<div class="com-appointments com-appointments-eventtype" data-appointments-booking data-appointments-eventtype="<?php echo (int) $this->item->id; ?>">
     <div class="com-appointments-container" data-appointments-view data-step="<?php echo $details ? 'details' : 'time'; ?>">
         <?php if ($back !== '') : ?>
             <p><a class="btn btn-outline-secondary com-appointments-return" href="<?php echo $back; ?>"><?php echo Text::_($details ? 'JCANCEL' : 'COM_APPOINTMENTS_BACK_TO_OVERVIEW'); ?></a></p>
