@@ -109,11 +109,12 @@ final class Client
     /** @var list<string> lead cf_ IDs whose value was left out because it is no choice of the field; Queue logs them */
     public array $skipped = [];
     /**
-     * @var list<array{question: int, field?: string, old: string, new: string, kept?: true, added?: true}>
+     * @var list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}>
      *      values of existing leads and contacts that fill() and fillContact() write: an empty field filled
      *      (old ''), a value replaced by a new form answer, (kept) a present value that stays although the
-     *      form differs, or (added) an e-mail address or telephone number added beside the present ones
-     *      (old), for the note and the review task. `field` names the contact's e-mail address, telephone
+     *      form differs (a lead found only by its company domain), or (differs) an e-mail address or
+     *      telephone number of the form that differs from the contact's present ones (old) and was not
+     *      applied, for the note and the review task. `field` names the contact's e-mail address, telephone
      *      number or title ('email', 'phone', 'title'; question 0), else the entry belongs to the form
      *      question.
      */
@@ -189,9 +190,9 @@ final class Client
      * «match_domain», the company e-mail domain: all contacts at that domain on one lead make the person
      * a new contact of that lead. A name alone never matches. Exactly one match in steps 1 to 3 reuses
      * that contact and lead; every empty field the form has a value for is filled, and a new non-empty
-     * answer replaces the value of a mapped field in Close (Queue, fill() and fillContact()). An e-mail
-     * address or telephone number the contact does not have yet is added beside the present ones, and
-     * the title follows the answers (contactDetails()). A lead found by step 4 gets form values only where its fields are empty; a
+     * answer replaces the value of a mapped field in Close (Queue, fill() and fillContact()). The
+     * contact's e-mail address and telephone number are written only while it has none, and the title
+     * follows the answers (contactDetails()). A lead found by step 4 gets form values only where its fields are empty; a
      * differing answer is named in the review task instead. Several matches in a step never block: the
      * booking gets a new lead, and the leads that matched are named in its note as possible duplicates.
      * A name step that reaches its bound is MATCH_NAME_LIMIT: a new lead, the note says that the
@@ -656,8 +657,8 @@ final class Client
 
     /**
      * The update of the booking person's existing contact (match() steps 1 to 3), or null when nothing
-     * changes. An e-mail address or telephone number of the form that the contact does not have yet is
-     * added as a further entry, and the title follows the rule of the answers (contactDetails()). Like
+     * changes. The e-mail address and telephone number of the form are written only while the contact
+     * has none, and the title follows the rule of the answers (contactDetails()). Like
      * the answers in fill(), a mapped contact field is filled when empty and a new non-empty answer
      * replaces its value in Close; an empty answer never clears it. The name and everything else of the
      * contact stay.
@@ -684,42 +685,41 @@ final class Client
 
     /**
      * The e-mail address, telephone number and title of the form for the booking person's existing
-     * contact. An address or number the contact does not have yet (addresses compared in lower case,
-     * numbers in E.164 form) is added as a further entry: Close replaces the whole list it receives, so
-     * the list is sent as read, every entry unchanged with all its fields, plus the new entry. No entry
-     * is ever removed or changed, and a list the contact as read does not carry is never sent. Each
-     * addition is recorded as added, never as a replacement, so it needs no review. The title is a form
-     * answer ("Contact title"): it fills an empty title, and a different one (ignoring case and spacing)
-     * replaces the title and is recorded old → new.
+     * contact. The address and the number are written only while the contact's list is empty: Close
+     * replaces the whole list it receives, so a list with present entries is never sent, nor one the
+     * contact as read does not carry. A present address or number is never replaced or joined by
+     * another: when the form value differs from all of them (addresses compared in lower case, numbers
+     * in E.164 form), it is recorded as differing and not applied, which needs no review. The title is
+     * a form answer ("Contact title"): it fills an empty title, and a different one (ignoring case and
+     * spacing) replaces the title and is recorded old → new.
      *
      * @return array<string, mixed>
      */
     private function contactDetails(array $current, array $booking): array
     {
         $payload = [];
-        $add = function (string $list, string $key, string $value, \Closure $normalise) use ($current, &$payload): void {
-            if ($value === '' || !is_array($current[$list] ?? null) || !array_is_list($current[$list])) {
+        $fill = function (string $list, string $key, string $value, \Closure $normalise) use ($current, &$payload): void {
+            if ($value === '' || !is_array($current[$list] ?? null)) {
+                return;
+            }
+            if ($current[$list] === []) {
+                $payload[$list] = [[$key => $value, 'type' => 'office']];
+                $this->recordDetail($key, '', $value);
                 return;
             }
             $present = [];
             foreach ($current[$list] as $entry) {
-                if (!is_array($entry)) {
-                    // An entry that cannot be read is never sent back changed: the list stays as it is.
-                    return;
-                }
-                if (is_string($entry[$key] ?? null) && trim($entry[$key]) !== '') {
+                if (is_array($entry) && is_string($entry[$key] ?? null) && trim($entry[$key]) !== '') {
                     $present[] = trim($entry[$key]);
                 }
             }
-            if (in_array($normalise($value), array_map($normalise, $present), true)) {
-                return;
+            if (!in_array($normalise($value), array_map($normalise, $present), true)) {
+                $this->recordDetail($key, implode(', ', $present), $value, true);
             }
-            $payload[$list] = [...$current[$list], [$key => $value, 'type' => 'office']];
-            $this->recordDetail($key, implode(', ', $present), $value, true);
         };
-        $add('emails', 'email', trim((string) $booking['invitee_email']), static fn (string $address): string => mb_strtolower($address));
+        $fill('emails', 'email', trim((string) $booking['invitee_email']), static fn (string $address): string => mb_strtolower($address));
         // Numbers compare in E.164 form, else by their digits.
-        $add('phones', 'phone', is_string($booking['invitee_phone'] ?? null) ? trim($booking['invitee_phone']) : '',
+        $fill('phones', 'phone', is_string($booking['invitee_phone'] ?? null) ? trim($booking['invitee_phone']) : '',
             static fn (string $number): string => self::e164($number) !== '' ? self::e164($number) : (string) preg_replace('/[^0-9+]/', '', $number));
         $title = $this->first(self::answers($booking), $this->profile->contactTitle);
         if ($title !== '' && array_key_exists('title', $current) && ($current['title'] === null || is_string($current['title']))) {
@@ -733,20 +733,22 @@ final class Client
     }
 
     /**
-     * Notes a contact detail: a title filled (old '') or replaced, or, with $added, an e-mail address or
-     * telephone number added to the contact's list beside the ones it has (old: those, '' for none).
+     * Notes a contact detail: a field filled (old '') or a title replaced, or, with $differs, an e-mail
+     * address or telephone number of the form that differs from the contact's present ones (old) and was
+     * not applied.
      */
-    private function recordDetail(string $field, string $old, string $new, bool $added = false): void
+    private function recordDetail(string $field, string $old, string $new, bool $differs = false): void
     {
-        $this->changes[] = ['question' => 0, 'field' => $field, 'old' => $old, 'new' => $new] + ($added ? ['added' => true] : []);
+        $this->changes[] = ['question' => 0, 'field' => $field, 'old' => $old, 'new' => $new] + ($differs ? ['differs' => true] : []);
     }
 
     /**
      * Whether the changes of an existing contact and lead need the review task: a present value was
      * replaced or kept although the form differs, or the changes can no longer be told (null). Filling
-     * empty fields and adding an e-mail address or telephone number need no review.
+     * empty fields and a differing e-mail address or telephone number that was not applied need no
+     * review.
      *
-     * @param ?list<array{question: int, field?: string, old: string, new: string, kept?: true, added?: true}> $changes
+     * @param ?list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}> $changes
      */
     public static function review(?array $changes): bool
     {
@@ -754,7 +756,7 @@ final class Client
             return true;
         }
         foreach ($changes as $change) {
-            if (!empty($change['kept']) || (($change['old'] ?? '') !== '' && empty($change['added']))) {
+            if (!empty($change['kept']) || (($change['old'] ?? '') !== '' && empty($change['differs']))) {
                 return true;
             }
         }
@@ -794,12 +796,13 @@ final class Client
 
     /**
      * The lines that name each filled field, «label: empty → new «…»», each replaced value, «label: old
-     * «…» → new «…»» in the site's language, each added e-mail address or telephone number, «label:
-     * added «…»», and each kept value with the form value that was not applied, long values shortened,
+     * «…» → new «…»» in the site's language, each differing e-mail address or telephone number,
+     * «label: differs from «…», not applied «…»», and each kept value with the form value that was not
+     * applied, long values shortened,
      * the one line that nothing was changed, or, without a record ($changes null), the one line that the
      * earlier values can no longer be told.
      *
-     * @param ?list<array{question: int, field?: string, old: string, new: string, kept?: true, added?: true}> $changes
+     * @param ?list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}> $changes
      * @param array<int, string>                                                                               $labels  question ID => field label
      * @param \Closure(string): string                                                                         $text    translation of the component's language keys
      *
@@ -819,11 +822,11 @@ final class Client
             $field = (string) ($change['field'] ?? '');
             $label = isset(self::DETAIL_TEXTS[$field]) ? $text(self::DETAIL_TEXTS[$field])
                 : trim((string) ($labels[$change['question']] ?? ''));
-            // A kept value: the form value is a proposal (a lead found by its company domain only). An
-            // added e-mail address or telephone number joins the present ones. An empty old value: the
-            // field was filled.
+            // A kept value: the form value is a proposal (a lead found by its company domain only). A
+            // differing e-mail address or telephone number was not applied, the contact keeps its own. An
+            // empty old value: the field was filled.
             $key = !empty($change['kept']) ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT'
-                : (!empty($change['added']) ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_ADDED'
+                : (!empty($change['differs']) ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_DIFFERS'
                 : ($change['old'] === '' ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_FILLED' : 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE'));
             $lines[] = sprintf($text($key), $label !== '' ? $label : '#' . $change['question'], $short($change['old']), $short($change['new']));
         }
@@ -979,10 +982,11 @@ final class Client
     }
 
     /**
-     * A new lead with one contact. Only new leads receive the lead name from the form, the fixed lead
-     * values and the 'Lead fields from answers'. The mapped campaign and origin fields and the answers
-     * mapped to lead fields are set here too; on existing leads fill() writes them (origin and campaign
-     * values only where empty, answers replace a different value). The contact carries its title and
+     * A new lead with one contact. Only new leads receive the lead name from the form and the fixed
+     * lead values. The 'Lead fields from answers', the mapped campaign and origin fields and the answers
+     * mapped to lead fields are set here too; on existing leads fill() writes them (the 'Lead fields
+     * from answers', origin and campaign values only where empty, mapped answers replace a different
+     * value). The contact carries its title and
      * the answers mapped to contact fields (contact()). The funnel is added to new and existing leads
      * alike, before the booking's first note (funnel()).
      */

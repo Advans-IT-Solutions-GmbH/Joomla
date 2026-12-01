@@ -44,7 +44,10 @@ final class Profile
     public readonly array $noteAnswers;
     /** @var list<int> */
     public readonly array $leadName;
-    /** @var list<int> the title of a new contact; an existing contact gets it only while it has none */
+    /**
+     * @var list<int> the title of a new contact; on an existing contact found by e-mail address, telephone
+     *      number or name with company it fills an empty title and a new answer replaces the present one
+     */
     public readonly array $contactTitle;
     /** @var array<int, string> local question ID => lead cf_ ID; set on new leads, on existing leads only where empty */
     public readonly array $leadAnswers;

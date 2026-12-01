@@ -440,7 +440,7 @@ namespace {
     };
     $translate = static fn (string $key): string => ['COM_APPOINTMENTS_CLOSE_CHANGE_LINE' => '%1$s: old «%2$s» → new «%3$s»',
     'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT' => '%1$s: kept «%2$s», not applied «%3$s»',
-    'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_FILLED' => '%1$s: empty → new «%3$s»', 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_ADDED' => '%1$s: added «%3$s»',
+    'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_FILLED' => '%1$s: empty → new «%3$s»', 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_DIFFERS' => '%1$s: differs from «%2$s», not applied «%3$s»',
     'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_EMAIL' => 'E-mail',
     'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_PHONE' => 'Telephone', 'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_TITLE' => 'Title'][$key] ?? $key;
     $queue = new Queue($db, $params, $factory, static fn (array $row): array => $row, $translate, 'Europe/Zurich');
@@ -623,24 +623,24 @@ namespace {
     $enrol($phoneBooking);
     $queue->run();
     $check($state(41)['state'] === 'done' && $state(41)['lead_id'] === 'lead_phone' && $state(41)['contact_id'] === 'cont_phone'
-        && $state(41)['match_rule'] === 'phone' && $main->count('PUT') + $main->count('POST', '/api/v1/lead/') === $writesBefore + 2
+        && $state(41)['match_rule'] === 'phone' && $main->count('PUT') + $main->count('POST', '/api/v1/lead/') === $writesBefore + 1
         && $main->searches === ['contact_email', 'contact_phone'] && $main->searchModes === ['exact_value', 'exact_value']
         && str_contains($noteOf(41), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_PHONE')
         && str_contains($noteOf(41), 'COM_APPOINTMENTS_CLOSE_NOTE_EMAIL: private-address@example.test')
         && str_contains($noteOf(41), 'COM_APPOINTMENTS_CLOSE_NOTE_PHONE: 0041 000 000 41'),
         'formatted invitee input searches the documented canonical Close phone field');
-    // Owner decision 01.12.2026: the differing address is added as a further entry, the present entries stay
-    // unchanged with every field, the same number in another notation adds nothing, and the lead's empty
-    // 'Lead fields from answers' are filled.
-    $check($main->contacts['cont_phone']['emails'] === [['email' => 'office@phone.example.test'], ['email' => 'private-address@example.test', 'type' => 'office']]
+    // Owner decision 01.12.2026: the contact already has an address, so the differing one is not written, only
+    // named in the note; the same number in another notation is no difference; the lead's empty 'Lead fields
+    // from answers' are filled.
+    $check($main->contacts['cont_phone']['emails'] === [['email' => 'office@phone.example.test']]
         && $main->contacts['cont_phone']['phones'] === [['phone' => '+4100000041', 'phone_formatted' => 'display +4100000041']]
-        && $main->count('PUT', '/api/v1/contact/cont_phone/') === 1
+        && $main->count('PUT', '/api/v1/contact/cont_phone/') === 0
         && $main->objects['lead_phone'] === ['name' => 'Phone Company AG', 'custom.cf_systems' => ['ERP', 'LIMS']]
         && $main->count('PUT', '/api/v1/lead/lead_phone/') === 1
         && str_contains($noteOf(41), '- Systems: empty → new «ERP, LIMS»')
-        && str_contains($noteOf(41), '- E-mail: added «private-address@example.test»')
+        && str_contains($noteOf(41), '- E-mail: differs from «office@phone.example.test», not applied «private-address@example.test»')
         && !str_contains($noteOf(41), 'Telephone:'),
-        'the contact found by telephone gains the new address beside its own; an empty lead field is filled; the note names both');
+        'the contact found by telephone keeps its address, the differing one is only named; an empty lead field is filled');
 
     // An e-mail match wins over a telephone match of another contact.
     $seed('cont_mail42', 'lead_mail42', 'Mail AG', 'Mail Person', 'mail42@example.test', '');
@@ -675,7 +675,7 @@ namespace {
     $check($state(44)['lead_id'] === 'lead_name44' && $state(44)['contact_id'] === 'cont_name44' && $state(44)['match_rule'] === 'name_company'
         && $main->searches === ['contact_email', 'contact_name'] && $main->searchModes === ['exact_value', 'full_words']
         && str_contains($noteOf(44), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_NAME_COMPANY')
-        && $main->contacts['cont_name44']['emails'] === [['email' => 'erika@muster.example.test'], ['email' => 'erika.private@example.test', 'type' => 'office']],
+        && $main->contacts['cont_name44']['emails'] === [['email' => 'erika@muster.example.test']],
         'full-words search returns candidates, then local exact name and company comparison selects only the same person');
 
     // The same name in another company is another person: a new lead, no duplicate.
@@ -1406,9 +1406,8 @@ namespace {
     $check($state(95)['state'] === 'done' && $fieldPuts() === $putsBefore,
 'answers equal to the values in Close write nothing');
 
-    // Owner decision 01.12.2026: an existing contact gains an e-mail address or telephone number it does not have
-    // yet as a further entry, present entries stay unchanged; the title follows the answers. Filling and adding
-    // alone create no review task.
+    // Owner decision 01.12.2026: an existing contact gets an e-mail address or telephone number only while its list is
+    // empty; a differing one is only named in the note. The title follows the answers. Filling alone creates no review task.
     $fullClose->objects['lead_fill98'] = ['name' => 'Fill AG'];
     $fullClose->contacts['cont_fill98'] = ['id' => 'cont_fill98', 'lead_id' => 'lead_fill98', 'name' => 'Phone Only',
         'title' => null, 'emails' => [], 'phones' => [['phone' => '+4100000098', 'type' => 'mobile']]];
@@ -1422,27 +1421,29 @@ namespace {
         && $fullClose->contacts['cont_fill98']['phones'] === [['phone' => '+4100000098', 'type' => 'mobile']]
         && $fullClose->contacts['cont_fill98']['name'] === 'Phone Only',
         'an empty e-mail list gets the address and an empty title is filled; the same number is not sent again, the name stays');
-    $check((string) $state(98)['task_id'] === '' && str_contains($fullNote(98), '- E-mail: added «fill98@fill-ag.test»')
+    $check((string) $state(98)['task_id'] === '' && str_contains($fullNote(98), '- E-mail: empty → new «fill98@fill-ag.test»')
         && str_contains($fullNote(98), '- Title: empty → new «CTO»') && str_contains($fullNote(98), '- Function: empty → new «CTO»')
         && !str_contains($fullNote(98), 'Telephone:'),
-        'only filled and added values: the note names them, and no review task is created');
-    // Name and company: the contact has another address and no number. Both are added beside what it has, every
-    // present entry unchanged with all its fields; an equal title (case and spacing) stays; no review task.
+        'only filled values: the note names them, and no review task is created');
+    // Name and company: the contact has another address and no number. The number is filled, the address stays
+    // as it is with all its fields and the differing one is only named; an equal title (case and spacing) stays.
     $fullClose->objects['lead_fill99'] = ['name' => 'Name Fill AG'];
     $fullClose->contacts['cont_fill99'] = ['id' => 'cont_fill99', 'lead_id' => 'lead_fill99', 'name' => 'Synthetic Invitee 99',
         'title' => 'Lead engineer', 'emails' => [['email' => 'office@name-fill.test', 'type' => 'home', 'is_unsubscribed' => true]], 'phones' => []];
+    $before = count($fullClose->requests);
     $enrol($fullBooking(99, 'private99@example.test', ['71' => 'Name Fill AG', '72' => 'lead  ENGINEER']));
     $queue->run();
-    $check($state(99)['state'] === 'done' && $state(99)['match_rule'] === 'name_company'
-        && $fullClose->contacts['cont_fill99']['phones'] === [['phone' => '+4100000099', 'type' => 'office']]
-        && $fullClose->contacts['cont_fill99']['emails'] === [['email' => 'office@name-fill.test', 'type' => 'home', 'is_unsubscribed' => true],
-            ['email' => 'private99@example.test', 'type' => 'office']]
+    $put99 = array_values(array_filter(array_slice($fullClose->requests, $before),
+        static fn (array $r): bool => $r[0] === 'PUT' && $r[1] === '/api/v1/contact/cont_fill99/'));
+    $check($state(99)['state'] === 'done' && $state(99)['match_rule'] === 'name_company' && count($put99) === 1
+        && $put99[0][2] === ['phones' => [['phone' => '+4100000099', 'type' => 'office']], 'custom.cf_functiontext' => 'lead  ENGINEER']
+        && $fullClose->contacts['cont_fill99']['emails'] === [['email' => 'office@name-fill.test', 'type' => 'home', 'is_unsubscribed' => true]]
         && $fullClose->contacts['cont_fill99']['title'] === 'Lead engineer',
-        'a differing address is added as a further entry, the present one stays unchanged with every field; an empty number list is filled');
-    $check((string) $state(99)['task_id'] === '' && str_contains($fullNote(99), '- E-mail: added «private99@example.test»')
-        && str_contains($fullNote(99), '- Telephone: added «+4100000099»') && !str_contains($fullNote(99), 'Title:'),
-        'an added address or number is named in the note as added and creates no review task');
-    // The same address in another case is no new address: nothing is sent.
+        'an empty number list is filled; a present address is never sent, replaced or joined by the differing one');
+    $check((string) $state(99)['task_id'] === ''
+        && str_contains($fullNote(99), '- E-mail: differs from «office@name-fill.test», not applied «private99@example.test»')
+        && str_contains($fullNote(99), '- Telephone: empty → new «+4100000099»') && !str_contains($fullNote(99), 'Title:'),
+        'a differing address is named in the note as not applied and creates no review task');    // The same address in another case is no new address: nothing is sent.
     $fullClose->objects['lead_case102'] = ['name' => 'Case AG'];
     $fullClose->contacts['cont_case102'] = ['id' => 'cont_case102', 'lead_id' => 'lead_case102', 'name' => 'Case Person',
         'emails' => [['email' => 'Mixed.Case@Case-Mail.test', 'type' => 'home']]];
@@ -1463,23 +1464,49 @@ namespace {
     $queue->run();
     $queue->run();
     $check($state(100)['state'] === 'done' && $fullClose->contacts['cont_fill100']['emails'] === [['email' => 'fill100@retry-fill.test', 'type' => 'office']]
-        && substr_count($fullNote(100), 'E-mail: added «fill100@retry-fill.test»') === 1 && (string) $state(100)['task_id'] === '',
-        'the retry adds the address once and names it once');
+        && substr_count($fullNote(100), 'E-mail: empty → new «fill100@retry-fill.test»') === 1 && (string) $state(100)['task_id'] === '',
+        'the retry fills the address once and names it once');
+    // Many long filled values and one replacement: the record is cut to fit its column, but the replacement that
+    // needs the review task is stored first, so it is never the one dropped.
+    $remote['many'] = new FakeClose('many');
+    $manyClose = $remote['many'];
+    $manyClose->leadFields = [];
+    $manyMap = [];
+    foreach (range(201, 216) as $question) {
+        $manyClose->leadFields['cf_m' . $question] = false;
+        $manyMap[(string) $question] = 'cf_m' . $question;
+    }
+    $params->values['close_profiles']['close_profiles5'] = ['key' => 'many', 'eventtypes' => ['8'], 'origin' => 'https://many.example.test',
+        'credential_env' => 'SYNTHETIC_MANY_KEY', 'delivery' => 'note', 'answer_fields' => json_encode($manyMap), 'review_task' => '1'];
+    $manyClose->objects['lead_many103'] = ['name' => 'Many AG', 'custom.cf_m216' => 'Old value'];
+    $manyClose->contacts['cont_many103'] = ['id' => 'cont_many103', 'lead_id' => 'lead_many103', 'name' => 'Many Person',
+        'emails' => [['email' => 'many103@many.test']]];
+    $manyAnswers = array_fill_keys(array_map('strval', range(201, 215)), str_repeat('ä', 300)) + ['216' => 'New value'];
+    $enrol($booking(103, 8, 'many103@many.test', $manyAnswers));
+    $queue->run();
+    $queue->run();
+    $manyTask = (string) ($manyClose->objects[$state(103)['task_id']]['text'] ?? '');
+    $manyNote = (string) ($manyClose->objects[$state(103)['activity_id']]['note'] ?? '');
+    $check($state(103)['state'] === 'done' && $state(103)['task_id'] !== '' && str_contains($manyTask, '#216: old «Old value» → new «New value»')
+        && str_contains($manyNote, '- #216: old «Old value» → new «New value»') && substr_count($manyNote, ': empty → new «') < 15
+        && $manyClose->objects['lead_many103']['custom.cf_m216'] === 'New value',
+        'a replacement among many long filled values survives the cut of the record and creates the review task');
+    unset($params->values['close_profiles']['close_profiles5']);
     // A contact read without its lists never gets them sent: Close would replace the whole list.
     $detailClient = new Client(new Profile(['key' => 'details', 'origin' => 'https://api.close.test', 'eventtypes' => [1], 'contact_title' => '72']),
         static fn (string $method, string $path, ?array $payload): array => ['code' => 200, 'data' => ['id' => 'cont_nolists', 'lead_id' => 'lead_x', 'name' => 'No Lists']]);
     $check($detailClient->fillContact('cont_nolists', $booking(101, 1, 'n@no-lists.test', ['72' => 'CEO'])) === null && $detailClient->changes === [],
         'a contact read without e-mail list, number list and title is left unchanged');
     $check(Client::review([]) === false && Client::review([['question' => 0, 'field' => 'title', 'old' => '', 'new' => 'CEO']]) === false
-        && Client::review([['question' => 0, 'field' => 'email', 'old' => 'a@x.test', 'new' => 'b@x.test', 'added' => true]]) === false
+        && Client::review([['question' => 0, 'field' => 'email', 'old' => 'a@x.test', 'new' => 'b@x.test', 'differs' => true]]) === false
         && Client::review([['question' => 73, 'old' => '11-50', 'new' => '1-10']]) === true
         && Client::review([['question' => 0, 'field' => 'title', 'old' => 'CFO', 'new' => 'CEO']]) === true
         && Client::review([['question' => 74, 'old' => 'Beratung', 'new' => 'Schulung', 'kept' => true]]) === true
-        && Client::review(null) === true, 'only a replaced, kept or no longer known value needs the review task, never a fill or an addition');
+        && Client::review(null) === true, 'only a replaced, kept or no longer known value needs the review task, never a fill or a differing address');
     $check(Client::changeLines([['question' => 0, 'field' => 'title', 'old' => '', 'new' => 'CEO'],
-        ['question' => 0, 'field' => 'phone', 'old' => '+41000000001', 'new' => '+41000000002', 'added' => true],
+        ['question' => 0, 'field' => 'phone', 'old' => '+41000000001', 'new' => '+41000000002', 'differs' => true],
         ['question' => 0, 'field' => 'bogus', 'old' => '', 'new' => 'x']], [], $translate)
-        === ['Title: empty → new «CEO»', 'Telephone: added «+41000000002»', '#0: empty → new «x»'], 'contact details are labelled by their own text');
+        === ['Title: empty → new «CEO»', 'Telephone: differs from «+41000000001», not applied «+41000000002»', '#0: empty → new «x»'], 'contact details are labelled by their own text');
 
     // A new person of a known company domain: a new contact on that lead, no new lead, nothing merged.
     $leadsBefore = $fullClose->count('POST', '/api/v1/lead/');

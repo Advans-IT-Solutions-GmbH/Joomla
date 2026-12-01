@@ -487,10 +487,10 @@ final class Queue
                 $changes = '';
                 if (isset($match['lead_id'])) {
                     // Existing leads and contacts get every form value whose field is empty: mapped answers, the
-                    // 'Lead fields from answers' and the contact's title. New mapped answers and a new title
-                    // replace, origin and campaign values never do, and the lead keeps its name. An e-mail address
-                    // or telephone number the contact does not have yet is added beside its present ones. A lead found only by the company domain of a new person
-                    // is not that person's own record: there answers fill empty fields only, and a differing answer
+                    // 'Lead fields from answers', the contact's title and, while its list is empty, its e-mail
+                    // address or telephone number. New mapped answers and a new title replace; e-mail addresses,
+                    // telephone numbers, origin and campaign values never do, and the lead keeps its name. A lead
+                    // found only by the company domain of a new person is not that person's own record: there answers fill empty fields only, and a differing answer
                     // is kept for the review task as a proposal. Both updates and the values they fill or replace
                     // are read first. These are committed, sealed, before the first write, so a failed or
                     // interrupted write cannot lose them for the task and the note.
@@ -555,8 +555,9 @@ final class Queue
                     // were kept, or a value that no longer opens); the task and note then say so.
                     $context['changes'] = $sealed === '' && $existing ? null : $this->openChanges($id, $sealed);
                 } elseif ($existing && $sealed !== '' && ($recorded = $this->openChanges($id, $sealed)) !== []) {
-                    // Without mapped answers an existing contact still gets a new e-mail address or telephone
-                    // number, its title and the 'Lead fields from answers'; a record without changes stays silent.
+                    // Without mapped answers an existing contact still gets an e-mail address or telephone number
+                    // while it has none, its title and the 'Lead fields from answers'; a record without changes
+                    // stays silent.
                     $context['changes'] = $recorded;
                 }
                 if ($profile->utmFields !== [] || $profile->funnelField !== '' || $profile->originFields !== [] || $profile->answerFields !== []) {
@@ -765,18 +766,21 @@ final class Queue
     }
 
     /**
-     * The filled, replaced and kept values of a booking as stored: a sodium secretbox keyed for this
-     * booking from the site secret, sealed also when nothing changed, so '' only means "not recorded".
-     * Values are cut and entries dropped until the record fits its column.
+     * The filled, replaced, kept and differing values of a booking as stored: a sodium secretbox keyed
+     * for this booking from the site secret, sealed also when nothing changed, so '' only means "not
+     * recorded". The values that need the review task (Client::review()) come first, so they are never
+     * the ones dropped: values are cut and entries dropped from the end until the record fits its column.
      *
-     * @param list<array{question: int, field?: string, old: string, new: string, kept?: true, added?: true}> $changes
+     * @param list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}> $changes
      */
     private function sealChanges(int $id, array $changes): string
     {
+        // A stable sort: the order within each group stays.
+        usort($changes, static fn (array $a, array $b): int => (int) Client::review([$b]) <=> (int) Client::review([$a]));
         $changes = array_map(static fn (array $change): array => ['question' => (int) $change['question']]
             + (in_array($change['field'] ?? null, Client::DETAIL_FIELDS, true) ? ['field' => $change['field']] : [])
             + ['old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)]
-            + (!empty($change['kept']) ? ['kept' => true] : []) + (!empty($change['added']) ? ['added' => true] : []), array_slice($changes, 0, 30));
+            + (!empty($change['kept']) ? ['kept' => true] : []) + (!empty($change['differs']) ? ['differs' => true] : []), array_slice($changes, 0, 30));
         while (strlen($json = json_encode($changes, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 5000) {
             array_pop($changes);
         }
@@ -789,7 +793,7 @@ final class Queue
         }
     }
 
-    /** @return ?list<array{question: int, field?: string, old: string, new: string, kept?: true, added?: true}> null when the stored value cannot be opened */
+    /** @return ?list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}> null when the stored value cannot be opened */
     private function openChanges(int $id, string $sealed): ?array
     {
         if ($sealed === '') {
@@ -818,7 +822,7 @@ final class Queue
                     + (in_array($change['field'] ?? null, Client::DETAIL_FIELDS, true) ? ['field' => $change['field']] : [])
                     + ['old' => $change['old'], 'new' => $change['new']]
                     + (($change['kept'] ?? false) === true ? ['kept' => true] : [])
-                    + (($change['added'] ?? false) === true ? ['added' => true] : []);
+                    + (($change['differs'] ?? false) === true ? ['differs' => true] : []);
             }
         }
         return $valid;

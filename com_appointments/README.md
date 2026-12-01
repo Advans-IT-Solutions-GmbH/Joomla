@@ -49,14 +49,13 @@ option, using only API features that every Close plan offers:
   same name exists in different companies. Exactly one match in a step reuses that Contact and its
   Lead: every **empty** field the form has a value for is filled, and mapped answers follow their own
   rule (below). The title ("Contact title" answer) is a form answer too: it fills an empty title, and
-  a different new one (ignoring case and spacing) replaces it. An e-mail address or telephone number
-  the Contact does not have yet (addresses compared in lower case, numbers in E.164 form) is **added**
-  as a further entry, named in the Note as «field: added «…»», without a review task. Close replaces
-  the whole list it receives (`PUT /api/v1/contact/{id}/` with `emails` or `phones`), so the worker
-  sends the list as read, every entry unchanged with all the fields Close returned, plus the new one
-  (type `office`); no entry is ever removed or changed, and a list the Contact as read does not carry
-  is never sent. Like every update, the read and the write are two requests: an entry another writer
-  adds in between can be lost. The Contact's name never changes. Several matches in a step never block the transfer: a new Lead is created as
+  a different new one (ignoring case and spacing) replaces it. The invitee's e-mail address and
+  telephone number are written only while the Contact's list is **empty** (type `office`). Close
+  replaces the whole list it receives (`PUT /api/v1/contact/{id}/` with `emails` or `phones`), so a
+  list with present entries is never sent, nor one the Contact as read does not carry: a present
+  address or number is never replaced or joined by another. When the form's address or number differs
+  from all present ones (addresses compared in lower case, numbers in E.164 form), the Note names it as
+  «field: differs from «…», not applied «…»», without a review task. The Contact's name never changes. Several matches in a step never block the transfer: a new Lead is created as
   below, and its Note lists the matching Lead IDs as possible duplicates (at most ten). Without a
   telephone number, a name or a company answer the step is skipped. The searches send only these
   values, which a new Lead would carry anyway; nothing beyond the configured answers leaves the site.
@@ -64,8 +63,8 @@ option, using only API features that every Close plan offers:
   and telephone number the invitee used. The delivery table keeps the rule and the candidate Lead
   IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). For an existing Lead it also keeps,
   sealed with a key derived from the site secret for that booking (`changes`), the values of the existing Lead or
-  Contact that the form filled (empty → new), replaced, added (e-mail addresses and telephone numbers) or did
-  not change (kept), each with the form value, for
+  Contact that the form filled (empty → new), replaced or did not change (kept, or a differing e-mail address or
+  telephone number not applied), each with the form value, for
   the Note and the review task. This is booking data; it is erased with the transfer record.
 - **Company domain (optional, "Assign new persons by company domain"):** when none of the three steps
   finds a contact, a fourth step looks for contacts with an e-mail address at the invitee's domain.
@@ -97,7 +96,7 @@ option, using only API features that every Close plan offers:
   or Custom Activity, **only when a present value needs a look**: a value of the existing Lead or
   Contact that a new answer (or a new title) replaced, or a value of a Lead found by company domain
   only that was kept although the form differs. A new Lead, and an existing one whose empty fields
-  were only filled or whose Contact only gained an e-mail address or telephone number, get no task;
+  were only filled or whose Contact only has a differing e-mail address or telephone number, get no task;
   their Note names everything. No
   task is created either for a booking that is already cancelled when it is first
   transferred, for a transfer record that already has its Note or Custom Activity (for example a
@@ -107,10 +106,12 @@ option, using only API features that every Close plan offers:
   (`user_…`, empty: the user of the API key). It lists every value of the existing Lead or Contact
   that a new answer replaced, as «field label: old «…» → new «…»» (long values shortened), every value
   that was kept, with the form value not applied, every empty field the form filled, as «field label:
-  empty → new «…»», every added e-mail address or telephone number, as «field label: added «…»», or,
+  empty → new «…»», every differing e-mail address or telephone number, as «field label: differs from
+  «…», not applied «…»», or,
   for a record bound before these values were kept, that they can no longer be
   determined. The values are committed, sealed, before the first update is sent, so a failed update
-  cannot lose them; the Note carries the same lines. With the option on, the worker also looks for
+  cannot lose them; the values that need the task are stored first, so a long record never drops them.
+  The Note carries the same lines. With the option on, the worker also looks for
   Leads whose name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case,
   punctuation and spacing when no person and no company domain matched; the Note names them as
   possible duplicates, like the Leads of an ambiguous step. Rescheduling and cancellation update the
@@ -121,7 +122,7 @@ option, using only API features that every Close plan offers:
   labels (with "All answers in the note" every answer of the form), campaign, source, the origin of
   the booking (when the profile transfers it: origin channel, referring website, landing page and the
   five campaign parameters, `–` where nothing is known), "new contact created", how the booking was
-  assigned, possible duplicates, for an existing Lead the values the form filled, replaced, added or kept
+  assigned, possible duplicates, for an existing Lead the values the form filled, replaced, kept or did not apply
   (the lines of the review task), and the booking UID. Approval, rescheduling and
   cancellation **update the same Note** (cancellation changes its title and status). Notes are written
   in the site's default language.
@@ -236,8 +237,8 @@ booking carries its own origin to Close:
   telephone or name with company, and on its Lead, an empty field is filled and a new non-empty
   answer replaces the value, an empty one never clears it; a Lead found by company domain only is
   filled where empty. The funnel value is added (see the profile table above), the empty "Lead fields
-  from answers" are filled, the title follows the answers, and a new e-mail address or telephone
-  number is added to the Contact's list (see "Existing person" above). Nothing else of an existing Lead or Contact is
+  from answers" are filled, the title follows the answers, and a Contact without e-mail address or
+  telephone number gets the invitee's (see "Existing person" above). Nothing else of an existing Lead or Contact is
   changed. The Close API has no
   conditional ("only if empty") update, so the read and the write are two requests sent right after
   each other: a value that another Close user or integration writes into the same field in between
