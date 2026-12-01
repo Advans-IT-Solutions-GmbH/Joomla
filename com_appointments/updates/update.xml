@@ -5,13 +5,13 @@
         <description>Self-hosted appointment scheduling for Joomla, now delivered as the package pkg_appointments</description>
         <element>com_appointments</element>
         <type>component</type>
-        <version>1.9.1</version>
+        <version>1.10.0</version>
         <infourl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/tree/main/pkg_appointments</infourl>
         <changelogurl>https://raw.githubusercontent.com/Advans-IT-Solutions-GmbH/Joomla/main/com_appointments/updates/changelog.xml</changelogurl>
         <downloads>
-            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/appointments-v1.9.1/pkg_appointments_1.9.1.zip</downloadurl>
+            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/appointments-v1.10.0/pkg_appointments_1.10.0.zip</downloadurl>
         </downloads>
-        <sha256>51a6f149eeae1b88737ca32b261184e13b0bd5d9b40b7dfe9a29e20e6376ac3b</sha256>
+        <sha256>63451aac8bbc009e71c0457acef8c87d6ebe6224affb7c88ddb788df59f8a1fc</sha256>
         <tags>
             <tag>stable</tag>
         </tags>
