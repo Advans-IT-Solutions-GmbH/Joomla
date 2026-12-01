@@ -20,8 +20,8 @@ defined('_JEXEC') or die;
 
 /**
  * Delivery metadata only: no copy of the booking payload. The one exception is the sealed list of
- * values in Close that new answers replaced or that were kept, each with its new answer (sealChanges()),
- * for the review task and the note. Close is a separate system with its own
+ * values of an existing lead or contact that the form filled, replaced or did not change (kept), each
+ * with the form value (sealChanges()), for the note and the review task. Close is a separate system with its own
  * data protection handling. Website erasure (retention, self-service, administrator or a privacy
  * request) only drops the local link here; nothing is ever deleted in Close.
  */
@@ -39,10 +39,10 @@ final class Queue
     private const MATCH_COLUMNS = [
         'match_rule' => "VARCHAR(32) NOT NULL DEFAULT ''",
         'match_candidates' => "VARCHAR(1200) NOT NULL DEFAULT ''",
-        // The review task of the first transfer (Profile::$task), once created.
+        // The review task of the first transfer (Profile::$task, only when a value was replaced or kept), once created.
         'task_id' => "VARCHAR(110) NOT NULL DEFAULT ''",
-        // Booking data, sealed (sealChanges()): the values of an existing lead or contact that new answers
-        // replaced or that were kept, each with the new answer.
+        // Booking data, sealed (sealChanges()): the values of an existing lead or contact that the form
+        // filled, replaced or did not change (kept), each with the form value.
         'changes' => "VARCHAR(8192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT ''",
     ];
 
@@ -486,13 +486,14 @@ final class Queue
                 $client->changes = [];
                 $changes = '';
                 if (isset($match['lead_id'])) {
-                    // Existing leads and contacts change only in their mapped fields: new form answers replace,
-                    // origin and campaign values fill empty fields only, and the lead keeps its name. A lead found
-                    // only by the company domain of a new person is not that person's own record: there answers
-                    // fill empty fields only, and a differing answer is kept for the review task as a proposal.
-                    // Both updates and the values they replace are read first. The replaced values are committed,
-                    // sealed, before the first write, so a failed or interrupted write cannot lose them for the
-                    // task and the note.
+                    // Existing leads and contacts get every form value whose field is empty: mapped answers, the
+                    // 'Lead fields from answers', the contact's title and, while its list is empty, its e-mail
+                    // address or telephone number. New mapped answers and a new title replace; e-mail addresses,
+                    // telephone numbers, origin and campaign values never do, and the lead keeps its name. A lead
+                    // found only by the company domain of a new person is not that person's own record: there answers fill empty fields only, and a differing answer
+                    // is kept for the review task as a proposal. Both updates and the values they fill or replace
+                    // are read first. These are committed, sealed, before the first write, so a failed or
+                    // interrupted write cannot lose them for the task and the note.
                     $leadFill = $client->fill($match['lead_id'], $opened, $this->translator(), $match['match_rule'] !== Client::MATCH_DOMAIN);
                     $contactFill = isset($match['contact_id']) ? $client->fillContact($match['contact_id'], $opened) : null;
                     $this->skipped($client, $id);
@@ -546,21 +547,29 @@ final class Queue
             } else {
                 $context = $this->context($opened, $client, (int) $row['contact_created'] === 1)
                     + ['match_rule' => (string) ($row['match_rule'] ?? ''), 'match_candidates' => (string) ($row['match_candidates'] ?? '')];
+                $sealed = (string) ($row['changes'] ?? '');
+                $existing = in_array((string) ($row['match_rule'] ?? ''), [Client::MATCH_EMAIL, Client::MATCH_PHONE,
+                    Client::MATCH_NAME_COMPANY, Client::MATCH_DOMAIN], true);
                 if ($profile->answerFields !== []) {
                     // null: the replaced values cannot be told (a record bound to an existing contact before they
                     // were kept, or a value that no longer opens); the task and note then say so.
-                    $sealed = (string) ($row['changes'] ?? '');
-                    $existing = in_array((string) ($row['match_rule'] ?? ''), [Client::MATCH_EMAIL, Client::MATCH_PHONE,
-                        Client::MATCH_NAME_COMPANY, Client::MATCH_DOMAIN], true);
                     $context['changes'] = $sealed === '' && $existing ? null : $this->openChanges($id, $sealed);
+                } elseif ($existing && $sealed !== '' && ($recorded = $this->openChanges($id, $sealed)) !== []) {
+                    // Without mapped answers an existing contact still gets an e-mail address or telephone number
+                    // while it has none, its title and the 'Lead fields from answers'; a record without changes
+                    // stays silent.
+                    $context['changes'] = $recorded;
                 }
                 if ($profile->utmFields !== [] || $profile->funnelField !== '' || $profile->originFields !== [] || $profile->answerFields !== []) {
                     // The lead field mappings may have changed since the contact was bound:
                     // an unknown or ambiguous field blocks before the note carries more booking data.
                     $client->validateLeadFields();
                 }
-                // A booking already cancelled before its first transfer needs no review.
-                $task = $profile->task && $row['activity_id'] === '' && (string) ($row['task_id'] ?? '') === '' && (int) $opened['state'] !== 2;
+                // A booking already cancelled before its first transfer needs no review, nor does a new lead or an
+                // existing one whose empty fields were only filled: the review task is created only when a
+                // present value in Close was replaced or kept although the form differs (Client::review()).
+                $task = $profile->task && $row['activity_id'] === '' && (string) ($row['task_id'] ?? '') === '' && (int) $opened['state'] !== 2
+                    && array_key_exists('changes', $context) && Client::review($context['changes']);
                 if ($task) {
                     // The review task belongs to the first transfer only, before its note; a later change
                     // of the booking (approval, rescheduling, cancellation) updates the note, never the task.
@@ -693,7 +702,9 @@ final class Queue
         $title = (string) $this->db->setQuery('SELECT title FROM ' . $this->db->quoteName('#__appointments_eventtypes')
             . ' WHERE id = ' . (int) $booking['eventtype_id'])->loadResult();
         $labels = [];
-        $questions = array_slice($client->noteQuestions($booking), 0, 200);
+        // The labels of the note's answers and of the 'Lead fields from answers' a change can name.
+        $questions = array_slice(array_values(array_unique([...$client->noteQuestions($booking),
+            ...array_map('intval', array_keys($client->profile->leadAnswers))])), 0, 200);
         if ($questions !== []) {
             foreach ($this->db->setQuery('SELECT id, label FROM ' . $this->db->quoteName('#__appointments_fields')
                 . ' WHERE id IN (' . implode(',', array_map('intval', $questions)) . ')')->loadAssocList() as $field) {
@@ -721,17 +732,19 @@ final class Queue
     }
 
     /**
-     * The replaced values to store for this assignment, sealed, also when there are none. A retry of the
-     * same assignment finds the values its earlier attempt already wrote unchanged now: the values recorded
-     * for the same lead are kept and joined with any found now, each question once.
+     * The filled, replaced and kept values to store for this assignment, sealed, also when there are none.
+     * A retry of the same assignment finds the values its earlier attempt already wrote unchanged now: the
+     * values recorded for the same lead are kept and joined with any found now, each question or contact
+     * detail once.
      */
     private function keptChanges(int $id, Client $client, array $row, string $lead): string
     {
         $changes = $client->changes;
         if ((string) ($row['changes'] ?? '') !== '' && $row['lead_id'] === $lead) {
             $recorded = $this->openChanges($id, (string) $row['changes']) ?? [];
-            $questions = array_column($recorded, 'question');
-            $changes = [...$recorded, ...array_filter($changes, static fn (array $change): bool => !in_array($change['question'], $questions, true))];
+            $subject = static fn (array $change): string => isset($change['field']) ? 'field:' . $change['field'] : 'question:' . $change['question'];
+            $seen = array_map($subject, $recorded);
+            $changes = [...$recorded, ...array_filter($changes, static fn (array $change): bool => !in_array($subject($change), $seen, true))];
         }
         return $this->sealChanges($id, $changes);
     }
@@ -753,17 +766,21 @@ final class Queue
     }
 
     /**
-     * The replaced and kept values of a booking as stored: a sodium secretbox keyed for this booking
-     * from the site secret, sealed also when nothing was replaced, so '' only means "not recorded".
-     * Values are cut and entries dropped until the record fits its column.
+     * The filled, replaced, kept and differing values of a booking as stored: a sodium secretbox keyed
+     * for this booking from the site secret, sealed also when nothing changed, so '' only means "not
+     * recorded". The values that need the review task (Client::review()) come first, so they are never
+     * the ones dropped: values are cut and entries dropped from the end until the record fits its column.
      *
-     * @param list<array{question: int, old: string, new: string, kept?: true}> $changes
+     * @param list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}> $changes
      */
     private function sealChanges(int $id, array $changes): string
     {
-        $changes = array_map(static fn (array $change): array => ['question' => (int) $change['question'],
-            'old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)]
-            + (!empty($change['kept']) ? ['kept' => true] : []), array_slice($changes, 0, 30));
+        // A stable sort: the order within each group stays.
+        usort($changes, static fn (array $a, array $b): int => (int) Client::review([$b]) <=> (int) Client::review([$a]));
+        $changes = array_map(static fn (array $change): array => ['question' => (int) $change['question']]
+            + (in_array($change['field'] ?? null, Client::DETAIL_FIELDS, true) ? ['field' => $change['field']] : [])
+            + ['old' => mb_substr($change['old'], 0, 150), 'new' => mb_substr($change['new'], 0, 150)]
+            + (!empty($change['kept']) ? ['kept' => true] : []) + (!empty($change['differs']) ? ['differs' => true] : []), array_slice($changes, 0, 30));
         while (strlen($json = json_encode($changes, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 5000) {
             array_pop($changes);
         }
@@ -776,7 +793,7 @@ final class Queue
         }
     }
 
-    /** @return ?list<array{question: int, old: string, new: string, kept?: true}> null when the stored value cannot be opened */
+    /** @return ?list<array{question: int, field?: string, old: string, new: string, kept?: true, differs?: true}> null when the stored value cannot be opened */
     private function openChanges(int $id, string $sealed): ?array
     {
         if ($sealed === '') {
@@ -801,8 +818,11 @@ final class Queue
         $valid = [];
         foreach ($changes as $change) {
             if (is_array($change) && is_int($change['question'] ?? null) && is_string($change['old'] ?? null) && is_string($change['new'] ?? null)) {
-                $valid[] = ['question' => $change['question'], 'old' => $change['old'], 'new' => $change['new']]
-                    + (($change['kept'] ?? false) === true ? ['kept' => true] : []);
+                $valid[] = ['question' => $change['question']]
+                    + (in_array($change['field'] ?? null, Client::DETAIL_FIELDS, true) ? ['field' => $change['field']] : [])
+                    + ['old' => $change['old'], 'new' => $change['new']]
+                    + (($change['kept'] ?? false) === true ? ['kept' => true] : [])
+                    + (($change['differs'] ?? false) === true ? ['differs' => true] : []);
             }
         }
         return $valid;

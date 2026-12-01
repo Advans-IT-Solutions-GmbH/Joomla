@@ -44,9 +44,12 @@ final class Profile
     public readonly array $noteAnswers;
     /** @var list<int> */
     public readonly array $leadName;
-    /** @var list<int> */
+    /**
+     * @var list<int> the title of a new contact; on an existing contact found by e-mail address, telephone
+     *      number or name with company it fills an empty title and a new answer replaces the present one
+     */
     public readonly array $contactTitle;
-    /** @var array<int, string> local question ID => lead cf_ ID, new leads only */
+    /** @var array<int, string> local question ID => lead cf_ ID; set on new leads, on existing leads only where empty */
     public readonly array $leadAnswers;
     /** @var array<string, string> lead cf_ ID => fixed value, new leads only */
     public readonly array $leadValues;
@@ -79,8 +82,8 @@ final class Profile
     /**
      * @var array<int, array{field: string, values: array<string, string>, object: string}> local question ID
      *      => lead or contact field (cf_ ID or exact name) and the Close value of each answer; set on new
-     *      leads and contacts; on an existing contact and its lead a new non-empty answer replaces the
-     *      value, an empty answer never clears it; a lead found only by the company e-mail domain is
+     *      leads and contacts; on an existing contact and its lead an empty field is filled and a new
+     *      non-empty answer replaces the value, an empty answer never clears it; a lead found only by the company e-mail domain is
      *      filled where empty, a differing answer goes into the review task instead
      */
     public readonly array $answerFields;
@@ -90,7 +93,11 @@ final class Profile
     public readonly bool $matchDomain;
     /** @var list<string> further e-mail domains that never identify a company, lower case */
     public readonly array $freeDomains;
-    /** Whether each booking creates a review task in Close at its first transfer. */
+    /**
+     * Whether a booking creates a review task in Close at its first transfer when it replaced a present
+     * value of an existing lead or contact or kept one although the form differs (Client::review()).
+     * New leads and the mere filling of empty fields create none.
+     */
     public readonly bool $task;
     /** The Close user the review task is assigned to; '' for the user of the API key. */
     public readonly string $taskUser;

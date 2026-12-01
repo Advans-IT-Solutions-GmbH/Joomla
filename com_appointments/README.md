@@ -43,20 +43,29 @@ option, using only API features that every Close plan offers:
   against the Lead's name; both exactly, ignoring case and spacing. The name step is bounded per
   booking: one page of search results (100 contacts) and the company of at most 10 Leads; when Close
   has more contacts with that name, or they belong to more Leads, the step does not ask further: a new
-  Lead is created with its own rule `ambiguous_name_limit`, the Note and the review task say that the
+  Lead is created with its own rule `ambiguous_name_limit`, the Note says that the
   company could not be checked for every contact with that name, and the Leads read are named as
   possible duplicates (those of the company, when one was found among them). A name alone never matches: the
   same name exists in different companies. Exactly one match in a step reuses that Contact and its
-  Lead, unchanged apart from the mapped fields (below). Several matches in a step never block the transfer: a new Lead is created as
+  Lead: every **empty** field the form has a value for is filled, and mapped answers follow their own
+  rule (below). The title ("Contact title" answer) is a form answer too: it fills an empty title, and
+  a different new one (ignoring case and spacing) replaces it. The invitee's e-mail address and
+  telephone number are written only while the Contact's list is **empty** (type `office`). Close
+  replaces the whole list it receives (`PUT /api/v1/contact/{id}/` with `emails` or `phones`), so a
+  list with present entries is never sent, nor one the Contact as read does not carry: a present
+  address or number is never replaced or joined by another. When the form's address or number differs
+  from all present ones (addresses compared in lower case, numbers in E.164 form), the Note names it as
+  «field: differs from «…», not applied «…»», without a review task. The Contact's name never changes. Several matches in a step never block the transfer: a new Lead is created as
   below, and its Note lists the matching Lead IDs as possible duplicates (at most ten). Without a
   telephone number, a name or a company answer the step is skipped. The searches send only these
   values, which a new Lead would carry anyway; nothing beyond the configured answers leaves the site.
   The Note always says how the booking was assigned ("Assigned by") together with the e-mail address
   and telephone number the invitee used. The delivery table keeps the rule and the candidate Lead
-  IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). With answer fields it also keeps,
+  IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). For an existing Lead it also keeps,
   sealed with a key derived from the site secret for that booking (`changes`), the values of the existing Lead or
-  Contact that new answers replaced or that were kept, each with the new answer, for the review task and the
-  Note. This is booking data; it is erased with the transfer record.
+  Contact that the form filled (empty → new), replaced or did not change (kept, or a differing e-mail address or
+  telephone number not applied), each with the form value, for
+  the Note and the review task. This is booking data; it is erased with the transfer record.
 - **Company domain (optional, "Assign new persons by company domain"):** when none of the three steps
   finds a contact, a fourth step looks for contacts with an e-mail address at the invitee's domain.
   Close has no domain search: the worker searches the domain as words and accepts only addresses
@@ -73,35 +82,48 @@ option, using only API features that every Close plan offers:
 - **New person:** a new Lead with one Contact (name, e-mail, phone). The Lead is named like the
   answer of the Lead name field (typically the company), else like the person. Optionally the
   Contact title comes from a field such as the job title, and Lead custom fields from fixed values or
-  from answers. Fixed values and "Lead fields from answers" are set on **new** Leads only. The newer
-  mappings (below) are set on new Leads and Contacts. On a Contact found by e-mail, telephone or name
-  with company, and on its Lead, a new non-empty form answer replaces the mapped field, an empty one
-  never clears it (a Lead found by company domain only: see above). Origin and campaign fields keep
+  from answers. Fixed values are set on **new** Leads only; "Lead fields from answers" are set on new
+  Leads and fill an existing Lead's fields only while they are **empty** (a present value always
+  stays). The newer mappings (below) are set on new Leads and Contacts. On a Contact found by e-mail,
+  telephone or name with company, and on its Lead, an empty mapped field is filled and a new non-empty
+  form answer replaces the mapped field, an empty one never clears it (a Lead found by company domain
+  only: see above). Origin and campaign fields keep
   the first known value and are filled only while **empty**, the funnel value is added. An existing Lead
   keeps its name. Each update sends only those fields in
   dot notation (`custom.cf_…`), never a whole `custom` object. No Opportunity is created.
-- **Review task (optional, "Review task for every booking"):** the first transfer of every booking
+- **Review task (optional, "Review task for changed values"):** the first transfer of a booking
   creates one Close task on its Lead and Contact (`POST /api/v1/task/`), before the booking's Note
-  or Custom Activity. No task is created for a booking that is already cancelled when it is first
+  or Custom Activity, **only when a present value needs a look**: a value of the existing Lead or
+  Contact that a new answer (or a new title) replaced, or a value of a Lead found by company domain
+  only that was kept although the form differs. A new Lead, and an existing one whose empty fields
+  were only filled or whose Contact only has a differing e-mail address or telephone number, get no task;
+  their Note names everything. No
+  task is created either for a booking that is already cancelled when it is first
   transferred, for a transfer record that already has its Note or Custom Activity (for example a
-  booking transferred before the option was switched on) or that already has a task. Text "Check new booking:
+  booking transferred before the option was switched on) or that already has a task. A record bound
+  before the values were recorded counts as needing a look. Text "Check new booking:
   <event type>" in the site's default language, due at once, assigned to the profile's Close user
-  (`user_…`, empty: the user of the API key). It names possible duplicates with their Lead names:
-  the Leads of an ambiguous step, and, when no person and no company domain matched, Leads whose
-  name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case, punctuation
-  and spacing. It also lists every value of the existing Lead or Contact that a new answer replaced,
-  as «field label: old «…» → new «…»» (long values shortened), every value of a Lead found by company
-  domain only that was kept, with the answer not applied, or that no value was replaced, or, for a
-  record bound before these values were kept, that they can no longer be determined. The values are
-  committed, sealed, before the first update is sent, so a failed update cannot lose them; the Note
-  carries the same lines. Rescheduling and cancellation update the Note, never the task. A task whose creation
-  is uncertain is reconciled like a contact (`task_…`); the Note follows only after the task.
+  (`user_…`, empty: the user of the API key). It lists every value of the existing Lead or Contact
+  that a new answer replaced, as «field label: old «…» → new «…»» (long values shortened), every value
+  that was kept, with the form value not applied, every empty field the form filled, as «field label:
+  empty → new «…»», every differing e-mail address or telephone number, as «field label: differs from
+  «…», not applied «…»», or,
+  for a record bound before these values were kept, that they can no longer be
+  determined. The values are committed, sealed, before the first update is sent, so a failed update
+  cannot lose them; the values that need the task are stored first, so a long record never drops them.
+  The Note carries the same lines. With the option on, the worker also looks for
+  Leads whose name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case,
+  punctuation and spacing when no person and no company domain matched; the Note names them as
+  possible duplicates, like the Leads of an ambiguous step. Rescheduling and cancellation update the
+  Note, never the task. A task whose creation is uncertain is reconciled like a contact (`task_…`);
+  the Note follows only after the task.
 - **The booking itself:** one **Note** on that Lead and Contact per booking, with status, start and end
   in the site time zone, event type, name, e-mail, phone, the configured answers with their field
   labels (with "All answers in the note" every answer of the form), campaign, source, the origin of
   the booking (when the profile transfers it: origin channel, referring website, landing page and the
   five campaign parameters, `–` where nothing is known), "new contact created", how the booking was
-  assigned, possible duplicates and the booking UID. Approval, rescheduling and
+  assigned, possible duplicates, for an existing Lead the values the form filled, replaced, kept or did not apply
+  (the lines of the review task), and the booking UID. Approval, rescheduling and
   cancellation **update the same Note** (cancellation changes its title and status). Notes are written
   in the site's default language.
 - **Optional Custom Activity** instead of a Note, only for Close plans that offer custom activities.
@@ -127,13 +149,13 @@ campaign. Each profile has:
 | Booking record | Note (all plans) or Custom Activity (plans with custom activities), with its type ID, field mapping and answer mapping. |
 | Answers in the note | Comma-separated local form field IDs whose answers the Note lists, together with the answers mapped in "Form answers in lead and contact fields". With "All answers in the note" the Note lists every answer of the form instead. Answers mapped in "Form answers in lead and contact fields", "Lead fields from answers", "Lead name" and "Contact title" also go into those Close fields, and a Custom Activity carries the answers of its answer mapping. No other answer is transferred. Guests, conference links, cancellation reasons, consent records and capability links are never sent. |
 | Campaign, source | Fixed texts written into every Note or Activity of the profile. |
-| Lead name, contact title | Comma-separated form field IDs, for example the company field of each event type. The first non-empty answer is used. |
-| Lead fields from answers, fixed lead fields | JSON objects `{"<field ID>": "cf_…"}` and `{"cf_…": "<text>"}`. Every Lead field is fetched before any personal data, including the e-mail search, is sent; an unknown field blocks the transfer. Multi-value fields receive all selected options. |
+| Lead name, contact title | Comma-separated form field IDs, for example the company field of each event type. The first non-empty answer is used. On an existing Contact a new title replaces the present one, like a mapped answer. |
+| Lead fields from answers, fixed lead fields | JSON objects `{"<field ID>": "cf_…"}` and `{"cf_…": "<text>"}`. Every Lead field is fetched before any personal data, including the e-mail search, is sent; an unknown field blocks the transfer. Multi-value fields receive all selected options. Fixed values go to new Leads only; answers also fill the empty fields of an existing Lead. |
 | Transfer origin of the booking, campaign visit, lead field per parameter, origin channel, referring website and landing page | Off by default. See [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin). |
 | Form answers in lead and contact fields | Optional JSON object, see [Form answers in Close fields](#form-answers-in-close-fields). |
 | All answers in the note | Off by default. On: the Note lists every answer of the booking form with its field label, not only the selected and mapped ones. |
 | Assign new persons by company domain, further free mail domains | Off by default. See "Company domain" above. |
-| Review task for every booking, Close user for the task | Off by default. See "Review task" above. |
+| Review task for changed values, Close user for the task | Off by default. See "Review task" above. |
 | Funnel lead field, funnel value | Optional, empty by default. A fixed text of the profile (for example `Campaign \| Landing page`) for one Lead custom field, given by its `cf_…` ID or exact name like the campaign fields; typically a choices field with multiple selection that tells several funnels apart within one organisation. Before the booking's first Note the worker reads the Lead (new or existing) and **adds** the value: a multiple-selection field keeps every value the Lead has and gains this one when it is missing, through Close's add operation (`PUT` with only `"custom.cf_….add": "<value>"`, the list itself is never sent, so a value another writer adds at the same moment stays); a single-value field is set only while it is empty. Nothing is replaced or removed. The value must already be a choice of the field in Close. If Close refuses it, the refusal is logged (`com_appointments`, with the profile key, booking ID and HTTP code) and the booking is transferred without it; a temporary failure retries. Both or neither must be set, and the field cannot also be a campaign field, a fixed lead field or an answer field. |
 
 **Field definitions are never written.** The transfer reads Lead field definitions and the field
@@ -163,7 +185,7 @@ Close custom field, so every answer becomes filterable in Close:
   field is **left out** of the field and logged (`com_appointments`, profile key, booking ID and
   field ID, never the value); the booking is transferred and its Note keeps the answer.
 - New Leads and Contacts receive the values. On a Contact found by e-mail, telephone or name with
-  company, and on its Lead, a **new, non-empty answer replaces** the value in Close (the person's
+  company, and on its Lead, an **empty field is filled** and a **new, non-empty answer replaces** the value in Close (the person's
   latest statement); an empty answer never clears a value, and an unchanged answer writes nothing. A
   Lead found by company domain only is filled where empty; a differing answer goes into the review
   task and the Note as not applied. Fields of different event types may share one
@@ -212,9 +234,11 @@ booking carries its own origin to Close:
   never overwritten. The same update carries the form answers mapped to Lead fields (answers mapped
   to Contact fields go into an update of the Contact), and they follow their own rule
   (see [Form answers in Close fields](#form-answers-in-close-fields)): on a Contact found by e-mail,
-  telephone or name with company, and on its Lead, a new non-empty answer replaces the value, an
-  empty one never clears it; a Lead found by company domain only is filled where empty. The funnel
-  value is added (see the profile table above). Nothing else of an existing Lead or Contact is
+  telephone or name with company, and on its Lead, an empty field is filled and a new non-empty
+  answer replaces the value, an empty one never clears it; a Lead found by company domain only is
+  filled where empty. The funnel value is added (see the profile table above), the empty "Lead fields
+  from answers" are filled, the title follows the answers, and a Contact without e-mail address or
+  telephone number gets the invitee's (see "Existing person" above). Nothing else of an existing Lead or Contact is
   changed. The Close API has no
   conditional ("only if empty") update, so the read and the write are two requests sent right after
   each other: a value that another Close user or integration writes into the same field in between
@@ -670,9 +694,9 @@ schedules and fields have their own settings in their edit screens, each with a 
 | Enabled | Switches the transfer on; needs a profile and the enabled scheduled task | Off |
 | Close profiles (up to 20) | Per profile: Profile key, Event types (each event type belongs to at most one profile), Approved HTTPS API origin (no path), Server environment variable containing the API key (optional, only its name is stored), Expected organisation ID (optional) | No profile |
 | Per profile: booking record | Booking record in Close (note on the lead, or custom activity with its type ID, JSON field mapping and JSON answers mapping), Answers in the booking note (local form field IDs) | Note |
-| Per profile: campaign and lead | Campaign, Source (empty means Joomla appointments), Lead name from field, Contact title from field, Lead fields from answers (JSON), Fixed lead fields (JSON); the lead fields are set on new leads only | Empty |
+| Per profile: campaign and lead | Campaign, Source (empty means Joomla appointments), Lead name from field, Contact title from field, Lead fields from answers (JSON), Fixed lead fields (JSON); fixed values are set on new leads only, answers also fill empty fields of existing leads | Empty |
 | Per profile: origin | Transfer origin of the booking, Campaign visit (last or first), Lead field for utm_source, utm_medium, utm_campaign, utm_content and utm_term, Lead field for the origin channel, Values of the origin channels (JSON), Lead field for the referring website, Lead field for the landing page (cf_ ID or exact field name); see [Campaign parameters of the booking's origin](#campaign-parameters-of-the-bookings-origin) | Off, last visit, empty |
-| Per profile: answers, matching, task | Form answers in lead and contact fields (JSON), All answers in the note, Assign new persons by company domain, Further free mail domains, Review task for every booking, Close user for the task | Empty, off |
+| Per profile: answers, matching, task | Form answers in lead and contact fields (JSON), All answers in the note, Assign new persons by company domain, Further free mail domains, Review task for changed values, Close user for the task | Empty, off |
 
 **Video conferencing** (details: [Video conferencing](#video-conferencing))
 
