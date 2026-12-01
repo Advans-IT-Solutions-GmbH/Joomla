@@ -59,8 +59,9 @@ See the component README, "Email templates", and the repository-wide language co
    origin/credential default, and never requires a cloud calendar or changes the booking core.
    It routes per event type through profiles (one Close organisation each), only creates and
    updates, and never deletes in Close. It never merges leads or renames them: it fills every empty
-   field of a found lead and contact the form has a value for (e-mail address, telephone number and
-   title only while the contact has none, never replaced), writes new form answers into mapped fields,
+   field of a found lead and contact the form has a value for, adds a new e-mail address or telephone
+   number beside the contact's present entries (never removing or changing one), writes new form answers
+   and a new title into their fields,
    fills origin and campaign fields only while empty, adds a contact to the lead of a known company domain and,
    when configured, creates a review task only when a present value was replaced or kept (never for new leads or mere fills). The API key is entered per event type by `core.admin`
    only, stored sealed with the site secret and never rendered or logged. The profile's
