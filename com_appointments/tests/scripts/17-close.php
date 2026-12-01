@@ -342,6 +342,11 @@ $transport = static function (\Advans\Component\Appointments\Administrator\Servi
             return ['code' => 200, 'data' => ['data' => [['id' => 'cont_' . $profile->key, 'lead_id' => 'lead_' . $profile->key,
                 'emails' => [['email' => 'invitee@example.test']]]], 'cursor' => null]];
         }
+        if ($method === 'GET' && $path === '/api/v1/contact/cont_' . $profile->key . '/') {
+            // The existing contact is read before its empty details are filled; it already has the address.
+            return ['code' => 200, 'data' => ['id' => 'cont_' . $profile->key, 'lead_id' => 'lead_' . $profile->key,
+                'emails' => [['email' => 'invitee@example.test']]]];
+        }
         if ($method === 'POST' && $path === '/api/v1/activity/note/') {
             if ($raceId > 0) {
                 $raceSignal = tempnam(sys_get_temp_dir(), 'appointments-close-race-');
@@ -483,7 +488,8 @@ try {
     $qr = $book($eventQr);
     $queue->run();
     $qrRequests = array_filter($requests, static fn ($request) => $request[0] === 'qr');
-    $check(count($qrRequests) === 3 && array_values($qrRequests)[0][2] === '/api/v1/me/' && $link((int) $qr['id'])['profile'] === 'qr' && $link((int) $qr['id'])['state'] === 'done',
+    // Organisation, e-mail search, the read of the existing contact and the note.
+    $check(count($qrRequests) === 4 && array_values($qrRequests)[0][2] === '/api/v1/me/' && $link((int) $qr['id'])['profile'] === 'qr' && $link((int) $qr['id'])['state'] === 'done',
         'A second event type is delivered through its own profile');
     $check(in_array(['main', $closeKey], $keysUsed, true) && !in_array(['main', null], $keysUsed, true) && in_array(['qr', null], $keysUsed, true)
         && !in_array(['qr', $closeKey], $keysUsed, true),

@@ -58,9 +58,11 @@ See the component README, "Email templates", and the repository-wide language co
    README, "Optional direct Close transfer". CRM delivery is off by default, has no external
    origin/credential default, and never requires a cloud calendar or changes the booking core.
    It routes per event type through profiles (one Close organisation each), only creates and
-   updates, and never deletes in Close. It never merges leads or renames them: it writes new form
-   answers into mapped fields, fills origin and campaign fields only while empty, adds a contact to the lead of a known company domain and,
-   when configured, creates one review task per booking. The API key is entered per event type by `core.admin`
+   updates, and never deletes in Close. It never merges leads or renames them: it fills every empty
+   field of a found lead and contact the form has a value for (e-mail address, telephone number and
+   title only while the contact has none, never replaced), writes new form answers into mapped fields,
+   fills origin and campaign fields only while empty, adds a contact to the lead of a known company domain and,
+   when configured, creates a review task only when a present value was replaced or kept (never for new leads or mere fills). The API key is entered per event type by `core.admin`
    only, stored sealed with the site secret and never rendered or logged. The profile's
    environment variable remains the fallback. Website erasure and privacy requests drop only the local
    link and never wait for Close; Close data subject requests are handled in Close.

@@ -109,11 +109,19 @@ final class Client
     /** @var list<string> lead cf_ IDs whose value was left out because it is no choice of the field; Queue logs them */
     public array $skipped = [];
     /**
-     * @var list<array{question: int, old: string, new: string, kept?: true}> values of existing leads and
-     *      contacts that fill() and fillContact() replace with a new form answer, or (kept) that fill()
-     *      keeps although the answer differs, for the review task and the note
+     * @var list<array{question: int, field?: string, old: string, new: string, kept?: true}> values of
+     *      existing leads and contacts that fill() and fillContact() write: an empty field filled (old ''),
+     *      a value replaced by a new form answer, or (kept) a present value that stays although the form
+     *      differs, for the note and the review task. `field` names the contact's e-mail address,
+     *      telephone number or title ('email', 'phone', 'title'; question 0), else the entry belongs to
+     *      the form question.
      */
     public array $changes = [];
+
+    /** The contact details a change can name besides form questions (contactDetails()), each with its label. */
+    private const DETAIL_TEXTS = ['email' => 'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_EMAIL', 'phone' => 'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_PHONE',
+        'title' => 'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_TITLE'];
+    public const DETAIL_FIELDS = ['email', 'phone', 'title'];
 
     public function __construct(public readonly Profile $profile, private \Closure $transport)
     {
@@ -179,16 +187,18 @@ final class Client
      * both exactly, ignoring case and spacing, bounded to one search page and NAME_LEADS leads; 4. with
      * «match_domain», the company e-mail domain: all contacts at that domain on one lead make the person
      * a new contact of that lead. A name alone never matches. Exactly one match in steps 1 to 3 reuses
-     * that contact and lead; their mapped fields are then updated, a new non-empty answer replacing the
-     * value in Close (Queue, fill() and fillContact()). A lead found by step 4 gets mapped values only
-     * where its fields are empty; a differing answer is named in the review task instead. Several
-     * matches in a step never block: the booking gets a new lead, and the leads that matched are named
-     * in its note and review task as possible duplicates. A name step that reaches its bound is
-     * MATCH_NAME_LIMIT: a new lead, the note and the review task say that the company could not be
-     * checked for every contact with the name, and the leads read are named as possible duplicates
-     * (those of the company when one was found among them). Without any match, leads with a similar
-     * company name are named the same way (only with the review task). Each step sends Close only the
-     * value it searches for, which the new lead would carry anyway.
+     * that contact and lead; every empty field the form has a value for is filled, and a new non-empty
+     * answer replaces the value of a mapped field in Close (Queue, fill() and fillContact()). The
+     * contact's e-mail address, telephone number and title are only added while it has none
+     * (contactDetails()). A lead found by step 4 gets form values only where its fields are empty; a
+     * differing answer is named in the review task instead. Several matches in a step never block: the
+     * booking gets a new lead, and the leads that matched are named in its note as possible duplicates.
+     * A name step that reaches its bound is MATCH_NAME_LIMIT: a new lead, the note says that the
+     * company could not be checked for every contact with the name, and the leads read are named as
+     * possible duplicates (those of the company when one was found among them). Without any match,
+     * leads with a similar company name are named the same way (only while the profile's review task
+     * option is on). Each step sends Close only the value it searches for, which the new lead would
+     * carry anyway.
      *
      * @return array{match_rule: string, match_candidates: string, contact_id?: string, lead_id?: string}
      */
@@ -232,7 +242,7 @@ final class Client
             }
         }
         // No person and no company domain found: leads with a similar name are possible duplicates, named
-        // in the note and the review task. Only with the review task, which is where they are checked.
+        // in the note. Only while the profile's review task option is on.
         $similar = $this->profile->task ? $this->similarLeads($this->first(self::answers($booking), $this->profile->leadName)) : [];
         return ['match_rule' => self::MATCH_NONE, 'match_candidates' => implode(',', $similar)];
     }
@@ -644,22 +654,21 @@ final class Client
     }
 
     /**
-     * The update of the mapped contact fields of the booking person's existing contact, or null when
-     * nothing changes. Like the answers in fill(): a new non-empty answer replaces the value in Close,
-     * an empty answer never clears it, nothing else of the contact changes.
+     * The update of the booking person's existing contact (match() steps 1 to 3), or null when nothing
+     * changes. The e-mail address, telephone number and title of the form are added only while the
+     * contact has none (contactDetails()). Like the answers in fill(), a mapped contact field is filled
+     * when empty and a new non-empty answer replaces its value in Close; an empty answer never clears
+     * it. The name and everything else of the contact stay.
      */
     public function fillContact(string $contact, array $booking): ?array
     {
         $values = $this->answerValues($booking, 'contact');
-        if ($values === []) {
-            return null;
-        }
         $contact = Settings::id($contact, 'cont');
         $current = $this->request('GET', '/api/v1/contact/' . $contact . '/');
         if (($current['id'] ?? '') !== $contact) {
             throw new DeliveryException('blocked', 'invalid_contact');
         }
-        $payload = [];
+        $payload = $this->contactDetails($current, $booking);
         foreach ($values as $key => $value) {
             $id = $this->fillIds[$key];
             $update = self::changed($current['custom.' . $id] ?? null, true);
@@ -669,6 +678,90 @@ final class Client
             }
         }
         return $payload === [] ? null : $payload;
+    }
+
+    /**
+     * The e-mail address, telephone number and title of the form for the booking person's existing
+     * contact, each only while the contact has none. Close replaces the whole list of e-mail addresses
+     * or telephone numbers it receives, so a list is sent only when the contact's list is empty, never
+     * when the contact as read does not carry it. A present address, number or title is never replaced:
+     * when the form value differs from all of them, it is recorded as kept (not applied). Each value
+     * added is recorded as filled.
+     *
+     * @return array<string, mixed>
+     */
+    private function contactDetails(array $current, array $booking): array
+    {
+        $payload = [];
+        $listed = static function (mixed $list, string $key): array {
+            $values = [];
+            foreach ($list as $entry) {
+                if (is_array($entry) && is_string($entry[$key] ?? null) && trim($entry[$key]) !== '') {
+                    $values[] = trim($entry[$key]);
+                }
+            }
+            return $values;
+        };
+        $email = trim((string) $booking['invitee_email']);
+        if (is_array($current['emails'] ?? null)) {
+            $present = $listed($current['emails'], 'email');
+            if ($present === []) {
+                $payload['emails'] = [['email' => $email, 'type' => 'office']];
+                $this->recordDetail('email', '', $email);
+            } elseif (array_filter($present, static fn (string $address): bool => strcasecmp($address, $email) === 0) === []) {
+                $this->recordDetail('email', implode(', ', $present), $email, true);
+            }
+        }
+        $phone = is_string($booking['invitee_phone'] ?? null) ? trim($booking['invitee_phone']) : '';
+        if ($phone !== '' && is_array($current['phones'] ?? null)) {
+            $present = $listed($current['phones'], 'phone');
+            // Numbers compare in E.164 form, else by their digits.
+            $comparable = static fn (string $number): string => self::e164($number) !== '' ? self::e164($number)
+                : (string) preg_replace('/[^0-9+]/', '', $number);
+            if ($present === []) {
+                $payload['phones'] = [['phone' => $phone, 'type' => 'office']];
+                $this->recordDetail('phone', '', $phone);
+            } elseif (!in_array($comparable($phone), array_map($comparable, $present), true)) {
+                $this->recordDetail('phone', implode(', ', $present), $phone, true);
+            }
+        }
+        $title = $this->first(self::answers($booking), $this->profile->contactTitle);
+        if ($title !== '' && array_key_exists('title', $current) && ($current['title'] === null || is_string($current['title']))) {
+            $present = trim((string) $current['title']);
+            if ($present === '') {
+                $payload['title'] = $title;
+                $this->recordDetail('title', '', $title);
+            } elseif (self::comparable($present) !== self::comparable($title)) {
+                $this->recordDetail('title', $present, $title, true);
+            }
+        }
+        return $payload;
+    }
+
+    /** Notes a contact detail added to an empty contact field (old '') or, with $kept, one not applied. */
+    private function recordDetail(string $field, string $old, string $new, bool $kept = false): void
+    {
+        $this->changes[] = ['question' => 0, 'field' => $field, 'old' => $old, 'new' => $new] + ($kept ? ['kept' => true] : []);
+    }
+
+    /**
+     * Whether the changes of an existing contact and lead need the review task: a present value was
+     * replaced or kept although the form differs, or the changes can no longer be told (null). Filling
+     * empty fields alone needs no review.
+     *
+     * @param ?list<array{question: int, field?: string, old: string, new: string, kept?: true}> $changes
+     */
+    public static function review(?array $changes): bool
+    {
+        if ($changes === null) {
+            return true;
+        }
+        foreach ($changes as $change) {
+            if (($change['old'] ?? '') !== '' || !empty($change['kept'])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -689,27 +782,28 @@ final class Client
     }
 
     /**
-     * Notes a present value that a form answer replaces, or, with $kept, a present value that stays
-     * although the answer differs (a lead found only by its company domain); filling an empty field is
-     * no change.
+     * Notes a form answer written to an existing lead or contact: an empty field filled (old ''), a
+     * present value replaced, or, with $kept, a present value that stays although the answer differs (a
+     * lead found only by its company domain). Origin and campaign values are not noted; the note lists
+     * them anyway.
      */
     private function recordChange(string $key, mixed $present, string|array $value, bool $kept = false): void
     {
         $old = self::flat($present);
-        if ($old !== '' && preg_match('/^(?:answer|contact)_(\d+)$/D', $key, $match) === 1) {
+        if (preg_match('/^(?:answer|contact|lead)_(\d+)$/D', $key, $match) === 1) {
             $this->changes[] = ['question' => (int) $match[1], 'old' => $old, 'new' => self::flat($value)] + ($kept ? ['kept' => true] : []);
         }
     }
 
     /**
-     * The lines that name each replaced value, «label: old «…» → new «…»» in the site's language, and
-     * each kept value with the new answer that was not applied, long values shortened, the one line that
-     * nothing was replaced, or, without a record ($changes null), the one line that the replaced values
-     * can no longer be told.
+     * The lines that name each filled field, «label: empty → new «…»», each replaced value, «label: old
+     * «…» → new «…»» in the site's language, and each kept value with the form value that was not
+     * applied, long values shortened, the one line that nothing was changed, or, without a record
+     * ($changes null), the one line that the earlier values can no longer be told.
      *
-     * @param ?list<array{question: int, old: string, new: string, kept?: true}> $changes
-     * @param array<int, string>                                                 $labels  question ID => field label
-     * @param \Closure(string): string                                           $text    translation of the component's language keys
+     * @param ?list<array{question: int, field?: string, old: string, new: string, kept?: true}> $changes
+     * @param array<int, string>                                                                 $labels  question ID => field label
+     * @param \Closure(string): string                                                           $text    translation of the component's language keys
      *
      * @return list<string>
      */
@@ -724,10 +818,14 @@ final class Client
         $short = static fn (string $value): string => mb_strlen($value) > 120 ? rtrim(mb_substr($value, 0, 119)) . '…' : $value;
         $lines = [];
         foreach (array_slice($changes, 0, 30) as $change) {
-            $label = trim((string) ($labels[$change['question']] ?? ''));
-            // A kept value: the lead was found by its company domain only, the new answer is a proposal.
-            $lines[] = sprintf($text(!empty($change['kept']) ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT' : 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE'),
-                $label !== '' ? $label : '#' . $change['question'], $short($change['old']), $short($change['new']));
+            $field = (string) ($change['field'] ?? '');
+            $label = isset(self::DETAIL_TEXTS[$field]) ? $text(self::DETAIL_TEXTS[$field])
+                : trim((string) ($labels[$change['question']] ?? ''));
+            // A kept value: the form value is a proposal (a lead found by its company domain only, or a
+            // contact detail that is never replaced). An empty old value: the field was filled.
+            $key = !empty($change['kept']) ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT'
+                : ($change['old'] === '' ? 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_FILLED' : 'COM_APPOINTMENTS_CLOSE_CHANGE_LINE');
+            $lines[] = sprintf($text($key), $label !== '' ? $label : '#' . $change['question'], $short($change['old']), $short($change['new']));
         }
         return $lines;
     }
@@ -778,7 +876,9 @@ final class Client
      *
      * Without $replace (a lead found only by the company domain of a new person, match() step 4) form
      * answers too fill empty fields only: a present value that differs stays and is recorded as kept
-     * ($changes), so the review task names the new answer as a proposal instead of writing it.
+     * ($changes), so the review task names the new answer as a proposal instead of writing it. The
+     * 'Lead fields from answers' of new leads fill an existing lead's fields only while they are empty.
+     * Every answer written is recorded ($changes), a filled field with an empty old value.
      */
     public function fill(string $lead, array $booking, ?\Closure $text = null, bool $replace = true): ?array
     {
@@ -787,7 +887,10 @@ final class Client
         if (isset($values['origin']) && $this->origin($booking)['channel'] === 'unknown') {
             unset($values['origin']);
         }
-        if ($values === []) {
+        $answers = self::answers($booking);
+        $leadAnswers = array_filter($this->profile->leadAnswers, static fn ($field, $question): bool
+            => !in_array($answers[$question] ?? null, [null, '', []], true), ARRAY_FILTER_USE_BOTH);
+        if ($values === [] && $leadAnswers === []) {
             return null;
         }
         $current = $this->readLead($lead);
@@ -809,6 +912,16 @@ final class Client
             } elseif ($answer && self::changed($present, true)($value)) {
                 $this->recordChange($parameter, $present, $value, true);
             }
+        }
+        // 'Lead fields from answers': only empty fields of the existing lead, a present value always stays.
+        foreach ($leadAnswers as $question => $field) {
+            $present = $current['custom.' . $field] ?? null;
+            if (isset($payload['custom.' . $field]) || !in_array($present, [null, '', []], true)
+                || ($value = $this->leadValue($field, $answers[$question])) === null) {
+                continue;
+            }
+            $payload['custom.' . $field] = $value;
+            $this->recordChange('lead_' . $question, $present, $value);
         }
         return $payload === [] ? null : $payload;
     }
@@ -931,10 +1044,11 @@ final class Client
     }
 
     /**
-     * The review task of a booking's first transfer: "check the new booking" with the event type, due
-     * now, on the booking's lead and contact, assigned to the profile's Close user (else the key's
-     * user). The possible duplicates of the assignment are named with their lead names; a lead that
-     * cannot be read is named by its ID.
+     * The review task of a booking's first transfer, created only when a present value of the existing
+     * lead or contact was replaced or kept (review(), Queue): "check the new booking" with the event
+     * type, due now, on the booking's lead and contact, assigned to the profile's Close user (else the
+     * key's user). The possible duplicates of the assignment are named with their lead names; a lead
+     * that cannot be read is named by its ID.
      *
      * @param \Closure(string): string $text translation of the component's language keys
      */

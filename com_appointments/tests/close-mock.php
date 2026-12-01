@@ -439,7 +439,9 @@ namespace {
         };
     };
     $translate = static fn (string $key): string => ['COM_APPOINTMENTS_CLOSE_CHANGE_LINE' => '%1$s: old «%2$s» → new «%3$s»',
-    'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT' => '%1$s: kept «%2$s», not applied «%3$s»'][$key] ?? $key;
+    'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_KEPT' => '%1$s: kept «%2$s», not applied «%3$s»',
+    'COM_APPOINTMENTS_CLOSE_CHANGE_LINE_FILLED' => '%1$s: empty → new «%3$s»', 'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_EMAIL' => 'E-mail',
+    'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_PHONE' => 'Telephone', 'COM_APPOINTMENTS_CLOSE_CHANGE_FIELD_TITLE' => 'Title'][$key] ?? $key;
     $queue = new Queue($db, $params, $factory, static fn (array $row): array => $row, $translate, 'Europe/Zurich');
     $all = static function () use (&$remote): array {
         return array_merge(...array_map(static fn (FakeClose $close) => $close->requests, array_values($remote)));
@@ -497,6 +499,8 @@ namespace {
     $qr = $enrol($booking(4, 3, 'known@example.test', ['31' => 'Synthetic Club', '32' => 'Template', '33' => 'Excel for Windows']));
     $remote['qr']->contacts['cont_known'] = ['id' => 'cont_known', 'lead_id' => 'lead_known',
         'emails' => [['email' => 'KNOWN@example.test']], 'name' => 'Existing'];
+    // The known lead already has a product: 'Lead fields from answers' fill existing leads only where empty.
+    $remote['qr']->objects['lead_known'] = ['name' => 'Existing club', 'custom.cf_product' => 'Add-in'];
     $result = $queue->run();
     $check($result['failed'] === 0 && $state(3)['state'] === 'done' && $state(4)['state'] === 'done', 'both profiles deliver');
     $check($origins === ['main' => 'https://main.example.test', 'qr' => 'https://qr.example.test'],
@@ -618,16 +622,23 @@ namespace {
     $enrol($phoneBooking);
     $queue->run();
     $check($state(41)['state'] === 'done' && $state(41)['lead_id'] === 'lead_phone' && $state(41)['contact_id'] === 'cont_phone'
-        && $state(41)['match_rule'] === 'phone' && $main->count('PUT') + $main->count('POST', '/api/v1/lead/') === $writesBefore
+        && $state(41)['match_rule'] === 'phone' && $main->count('PUT') + $main->count('POST', '/api/v1/lead/') === $writesBefore + 1
+        && $main->count('PUT', '/api/v1/contact/cont_phone/') === 0
         && $main->searches === ['contact_email', 'contact_phone'] && $main->searchModes === ['exact_value', 'exact_value']
         && str_contains($noteOf(41), 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH: COM_APPOINTMENTS_CLOSE_NOTE_MATCH_PHONE')
         && str_contains($noteOf(41), 'COM_APPOINTMENTS_CLOSE_NOTE_EMAIL: private-address@example.test')
         && str_contains($noteOf(41), 'COM_APPOINTMENTS_CLOSE_NOTE_PHONE: 0041 000 000 41'),
-        'formatted invitee input searches the documented canonical Close phone field without changing the existing contact');
+        'formatted invitee input searches the documented canonical Close phone field without changing the contact\'s details');
+    // Owner decision 01.12.2026: the contact keeps its e-mail address and number (never replaced, the
+    // differing address is named as not applied); the lead's empty 'Lead fields from answers' are filled.
     $check($main->contacts['cont_phone']['emails'] === [['email' => 'office@phone.example.test']]
         && $main->contacts['cont_phone']['phones'] === [['phone' => '+4100000041', 'phone_formatted' => 'display +4100000041']]
-        && $main->objects['lead_phone'] === ['name' => 'Phone Company AG'],
-        'the lead and contact found by telephone are not changed');
+        && $main->objects['lead_phone'] === ['name' => 'Phone Company AG', 'custom.cf_systems' => ['ERP', 'LIMS']]
+        && $main->count('PUT', '/api/v1/lead/lead_phone/') === 1
+        && str_contains($noteOf(41), '- Systems: empty → new «ERP, LIMS»')
+        && str_contains($noteOf(41), '- E-mail: kept «office@phone.example.test», not applied «private-address@example.test»')
+        && !str_contains($noteOf(41), 'Telephone:'),
+        'the contact found by telephone keeps its details; an empty lead field is filled; the note names both');
 
     // An e-mail match wins over a telephone match of another contact.
     $seed('cont_mail42', 'lead_mail42', 'Mail AG', 'Mail Person', 'mail42@example.test', '');
@@ -1229,7 +1240,7 @@ namespace {
     // Field definitions and choice lists belong to Close: narrowing a choices list deletes the removed
     // value on every lead. The extension reads them and writes lead values only.
     $writes = array_filter($all(), static fn (array $r): bool => $r[0] !== 'GET');
-    $check(array_filter($writes, static fn (array $r): bool => !preg_match('~^/api/v1/(lead|activity/note|activity/custom|data/search)/~', $r[1])) === []
+    $check(array_filter($writes, static fn (array $r): bool => !preg_match('~^/api/v1/(lead|contact|activity/note|activity/custom|data/search)/~', $r[1])) === []
         && array_filter($writes, static fn (array $r): bool => str_contains($r[1], 'custom_field')) === [],
         'no request ever writes a custom field definition or a choices list');
     $closeSources = implode("\n", array_map('file_get_contents', glob(dirname(__DIR__) . '/administrator/components/com_appointments/src/Service/Close/*.php')));
@@ -1292,15 +1303,9 @@ namespace {
     $check(count(\Joomla\CMS\Log\Log::$entries) === 1 && str_contains(\Joomla\CMS\Log\Log::$entries[0], 'cf_topics')
         && str_contains(\Joomla\CMS\Log\Log::$entries[0], 'booking 80') && !str_contains(\Joomla\CMS\Log\Log::$entries[0], 'Other'),
         'an answer that is no choice of its field is left out of the field and logged without its value');
-    $task80 = $fullClose->objects[$state(80)['task_id']] ?? [];
-    $check(($task80['_type'] ?? '') === 'lead' && ($task80['lead_id'] ?? '') === $state(80)['lead_id']
-        && ($task80['contact_id'] ?? '') === $state(80)['contact_id'] && ($task80['assigned_to'] ?? '') === 'user_reviewer'
-        && ($task80['is_complete'] ?? null) === false && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D', (string) ($task80['date'] ?? '')) === 1
-        && str_starts_with((string) ($task80['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_TASK_TEXT')
-        && !str_contains((string) $task80['text'], 'DUPLICATES'), 'every booking creates a review task due now, assigned to the profile user');
-    $paths80 = $fullPaths($before);
-    $check(array_search('POST /api/v1/task/', $paths80, true) < array_search('POST /api/v1/activity/note/', $paths80, true),
-        'the review task is created before the booking note');
+    // Owner decision 01.12.2026: a new lead needs no review, so it gets no task, only its note.
+    $check((string) $state(80)['task_id'] === '' && !in_array('POST /api/v1/task/', $fullPaths($before), true)
+        && in_array('POST /api/v1/activity/note/', $fullPaths($before), true), 'a new lead creates no review task, only its note');
     foreach (['Company: Synthetic Muster AG', 'Function: CFO', 'Employees: up to 10', 'Topics: Training, Consulting, Other',
         'Message: Please call me', 'Never transferred: NEVER_EXPORT', 'COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN: COM_APPOINTMENTS_CLOSE_ORIGIN_GOOGLE',
         'COM_APPOINTMENTS_CLOSE_NOTE_REFERRER: search.example.test', 'COM_APPOINTMENTS_CLOSE_NOTE_LANDING: /b',
@@ -1320,7 +1325,7 @@ namespace {
         'a change of the booking updates the note, the task stays the one of the first transfer');
 
     // An existing person (e-mail): a new form answer replaces the value in Close, origin fields are only filled
-    // while empty, the name stays, and a task is still created.
+    // while empty, the name stays, and the replaced value creates the review task.
     $fullClose->objects['lead_fullknown'] = ['name' => 'Known Muster AG', 'custom.cf_size' => '11-50', 'custom.cf_herkunft' => ''];
     $fullClose->contacts['cont_fullknown'] = ['id' => 'cont_fullknown', 'lead_id' => 'lead_fullknown', 'name' => 'Known Person',
         'emails' => [['email' => 'known@muster-known.test']], 'title' => 'Old title'];
@@ -1342,13 +1347,18 @@ namespace {
     $check(str_contains($task81, 'Employees: old «11-50» → new «1-10»') && !str_contains($task81, 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE')
         && str_contains($fullNote(81), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- Employees: old «11-50» → new «1-10»"),
         'task and note name the replaced value of the existing lead, old and new');
-    $check(str_contains((string) ($fullClose->objects[$state(80)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE')
-        && str_contains($fullNote(80), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- COM_APPOINTMENTS_CLOSE_CHANGES_NONE"),
-        'a booking that replaced nothing says so in task and note');
+    $check(str_contains($task81, 'Topics: empty → new «Beratung»') && str_contains($task81, 'Message: empty → new «Text»')
+        && str_contains($task81, 'Function: empty → new «Owner»') && str_contains($fullNote(81), '- Topics: empty → new «Beratung»'),
+        'task and note also name every empty field the form filled, empty → new');
+    $check(str_contains($task81, 'Title: kept «Old title», not applied «Owner»') && str_contains($fullNote(81), '- Title: kept «Old title», not applied «Owner»'),
+        'a differing title of the existing contact is named as not applied');
+    $check(str_contains($fullNote(80), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- COM_APPOINTMENTS_CLOSE_CHANGES_NONE"),
+        'a booking that changed nothing says so in its note');
     $check(str_starts_with((string) $state(81)['changes'], 'v1:') && !str_contains((string) $state(81)['changes'], '11-50')
         && (string) $state(80)['changes'] === '', 'the replaced values are kept sealed in the transfer record only');
-    $check(($fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] ?? '') === 'Owner' && $fullClose->contacts['cont_fullknown']['title'] === 'Old title',
-        'an empty contact field of an existing contact is filled, its title stays');
+    $check(($fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] ?? '') === 'Owner' && $fullClose->contacts['cont_fullknown']['title'] === 'Old title'
+        && $fullClose->contacts['cont_fullknown']['emails'] === [['email' => 'known@muster-known.test']] && !isset($fullClose->contacts['cont_fullknown']['phones']),
+        'an empty contact field of an existing contact is filled, its title stays; a list Close did not report is never sent');
     $enrol($fullBooking(90, 'known@muster-known.test', ['72' => 'Managing director'], $origin([], ['utm_source' => 'linkedin'])));
     $queue->run();
     $check($state(90)['state'] === 'done' && $fullClose->contacts['cont_fullknown']['custom.cf_functiontext'] === 'Managing director'
@@ -1394,6 +1404,68 @@ namespace {
     $check($state(95)['state'] === 'done' && $fieldPuts() === $putsBefore,
 'answers equal to the values in Close write nothing');
 
+    // Owner decision 01.12.2026: an existing contact gets the e-mail address, telephone number and title of the
+    // form while it has none; present ones are never replaced. Filling empty fields alone creates no review task.
+    $fullClose->objects['lead_fill98'] = ['name' => 'Fill AG'];
+    $fullClose->contacts['cont_fill98'] = ['id' => 'cont_fill98', 'lead_id' => 'lead_fill98', 'name' => 'Phone Only',
+        'title' => null, 'emails' => [], 'phones' => [['phone' => '+4100000098', 'type' => 'mobile']]];
+    $before = count($fullClose->requests);
+    $enrol($fullBooking(98, 'fill98@fill-ag.test', ['72' => 'CTO']));
+    $queue->run();
+    $put98 = array_values(array_filter(array_slice($fullClose->requests, $before),
+        static fn (array $r): bool => $r[0] === 'PUT' && $r[1] === '/api/v1/contact/cont_fill98/'));
+    $check($state(98)['state'] === 'done' && $state(98)['match_rule'] === 'phone' && count($put98) === 1
+        && $put98[0][2] === ['emails' => [['email' => 'fill98@fill-ag.test', 'type' => 'office']], 'title' => 'CTO', 'custom.cf_functiontext' => 'CTO']
+        && $fullClose->contacts['cont_fill98']['phones'] === [['phone' => '+4100000098', 'type' => 'mobile']]
+        && $fullClose->contacts['cont_fill98']['name'] === 'Phone Only',
+        'an empty e-mail list and title of the existing contact are filled; its number and name stay, the number list is not sent');
+    $check((string) $state(98)['task_id'] === '' && str_contains($fullNote(98), '- E-mail: empty → new «fill98@fill-ag.test»')
+        && str_contains($fullNote(98), '- Title: empty → new «CTO»') && str_contains($fullNote(98), '- Function: empty → new «CTO»')
+        && !str_contains($fullNote(98), 'Telephone:'),
+        'only filled fields: the note names each as empty → new, and no review task is created');
+    // Name and company: the contact has another address and no number. The number is added, the address stays
+    // and is named as not applied, which needs the review task.
+    $fullClose->objects['lead_fill99'] = ['name' => 'Name Fill AG'];
+    $fullClose->contacts['cont_fill99'] = ['id' => 'cont_fill99', 'lead_id' => 'lead_fill99', 'name' => 'Synthetic Invitee 99',
+        'title' => 'Lead engineer', 'emails' => [['email' => 'office@name-fill.test', 'type' => 'office']], 'phones' => []];
+    $enrol($fullBooking(99, 'private99@example.test', ['71' => 'Name Fill AG', '72' => 'lead  ENGINEER']));
+    $queue->run();
+    $task99 = (string) ($fullClose->objects[$state(99)['task_id']]['text'] ?? '');
+    $check($state(99)['state'] === 'done' && $state(99)['match_rule'] === 'name_company'
+        && $fullClose->contacts['cont_fill99']['phones'] === [['phone' => '+4100000099', 'type' => 'office']]
+        && $fullClose->contacts['cont_fill99']['emails'] === [['email' => 'office@name-fill.test', 'type' => 'office']]
+        && $fullClose->contacts['cont_fill99']['title'] === 'Lead engineer',
+        'an empty number list is filled; a present address and an equal title (case and spacing) stay');
+    $check(str_contains($task99, 'E-mail: kept «office@name-fill.test», not applied «private99@example.test»')
+        && str_contains($task99, 'Telephone: empty → new «+4100000099»') && !str_contains($task99, 'Title:')
+        && str_contains($fullNote(99), '- E-mail: kept «office@name-fill.test», not applied «private99@example.test»'),
+        'a differing address is named as not applied in task and note, and it creates the review task');
+    // A failed contact update is retried: the filled address is named once, from the record of the first attempt.
+    $fullClose->objects['lead_fill100'] = ['name' => 'Retry Fill AG'];
+    $fullClose->contacts['cont_fill100'] = ['id' => 'cont_fill100', 'lead_id' => 'lead_fill100', 'name' => 'Retry Fill',
+        'emails' => [], 'phones' => [['phone' => '+41000000100']]];
+    $fullClose->mode = 'contact503';
+    $enrol($fullBooking(100, 'fill100@retry-fill.test', []));
+    $queue->run();
+    $fullClose->mode = 'ok';
+    $GLOBALS['close_mock_time'] = ($GLOBALS['close_mock_time'] ?? time()) + 3600;
+    $queue->run();
+    $queue->run();
+    $check($state(100)['state'] === 'done' && $fullClose->contacts['cont_fill100']['emails'] === [['email' => 'fill100@retry-fill.test', 'type' => 'office']]
+        && substr_count($fullNote(100), 'E-mail: empty → new «fill100@retry-fill.test»') === 1 && (string) $state(100)['task_id'] === '',
+        'the retry fills the address once and names it once');
+    // A contact read without its lists never gets them sent: Close would replace the whole list.
+    $detailClient = new Client(new Profile(['key' => 'details', 'origin' => 'https://api.close.test', 'eventtypes' => [1], 'contact_title' => '72']),
+        static fn (string $method, string $path, ?array $payload): array => ['code' => 200, 'data' => ['id' => 'cont_nolists', 'lead_id' => 'lead_x', 'name' => 'No Lists']]);
+    $check($detailClient->fillContact('cont_nolists', $booking(101, 1, 'n@no-lists.test', ['72' => 'CEO'])) === null && $detailClient->changes === [],
+        'a contact read without e-mail list, number list and title is left unchanged');
+    $check(Client::review([]) === false && Client::review([['question' => 0, 'field' => 'email', 'old' => '', 'new' => 'a@b.test']]) === false
+        && Client::review([['question' => 73, 'old' => '11-50', 'new' => '1-10']]) === true
+        && Client::review([['question' => 0, 'field' => 'phone', 'old' => '+41', 'new' => '+42', 'kept' => true]]) === true
+        && Client::review(null) === true, 'only a replaced, kept or no longer known value needs the review task');
+    $check(Client::changeLines([['question' => 0, 'field' => 'title', 'old' => '', 'new' => 'CEO'], ['question' => 0, 'field' => 'bogus', 'old' => '', 'new' => 'x']],
+        [], $translate) === ['Title: empty → new «CEO»', '#0: empty → new «x»'], 'contact details are labelled by their own text');
+
     // A new person of a known company domain: a new contact on that lead, no new lead, nothing merged.
     $leadsBefore = $fullClose->count('POST', '/api/v1/lead/');
     $enrol($fullBooking(82, 'new.person@Muster-Known.test', ['71' => 'Known Muster', '72' => 'Head of IT', '74' => ['Training']]));
@@ -1421,9 +1493,10 @@ namespace {
     $enrol($fullBooking(97, 'third.person@muster-known.test', ['75' => 'Fill me', '74' => ['Consulting']]));
     $queue->run();
     $check($state(97)['match_rule'] === 'domain' && $fullClose->objects['lead_fullknown']['custom.cf_message'] === 'Fill me'
-        && $fullClose->objects['lead_fullknown']['custom.cf_topics'] === ['Beratung']
-        && str_contains((string) ($fullClose->objects[$state(97)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_CHANGES_NONE'),
-        'a domain match fills an empty lead field, and an equal answer is no proposal');
+        && $fullClose->objects['lead_fullknown']['custom.cf_topics'] === ['Beratung'] && (string) $state(97)['task_id'] === ''
+        && str_contains($fullNote(97), "COM_APPOINTMENTS_CLOSE_NOTE_CHANGES:\n- Message: empty → new «Fill me»")
+        && !str_contains($fullNote(97), 'Topics: kept'),
+        'a domain match fills an empty lead field without a review task, the note names it, and an equal answer is no proposal');
 
     // Free mail domains never identify a company: built-in and the profile's own list.
     $fullClose->contacts['cont_gmailx'] = ['id' => 'cont_gmailx', 'lead_id' => 'lead_gmailx', 'name' => 'Someone', 'emails' => [['email' => 'someone@gmail.com']]];
@@ -1454,9 +1527,9 @@ namespace {
     $enrol($fullBooking(85, 'c@two-leads.test', ['71' => 'Two C AG']));
     $queue->run();
     $check($state(85)['state'] === 'done' && $state(85)['match_rule'] === 'ambiguous_domain' && $state(85)['match_candidates'] === 'lead_twoa,lead_twob'
-        && !in_array($state(85)['lead_id'], ['lead_twoa', 'lead_twob'], true)
-        && str_contains((string) ($fullClose->objects[$state(85)['task_id']]['text'] ?? ''), 'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES'),
-        'a domain of several leads gives a new lead whose task names the possible duplicates');
+        && !in_array($state(85)['lead_id'], ['lead_twoa', 'lead_twob'], true) && (string) $state(85)['task_id'] === ''
+        && str_contains($fullNote(85), 'COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES: lead_twoa, lead_twob'),
+        'a domain of several leads gives a new lead whose note names the possible duplicates, without a review task');
     $taskText = static fn (string $key): string => ['COM_APPOINTMENTS_CLOSE_TASK_TEXT' => 'Check new booking: %s',
         'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATE' => 'Possible duplicate: lead %s',
         'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES' => 'Possible duplicates: leads %s'][$key] ?? $key;
@@ -1468,13 +1541,13 @@ namespace {
     $check($task['text'] === "Check new booking: First call\nPossible duplicate: lead Two A AG (lead_twoa)",
         'one possible duplicate is named in the singular');
 
-    // No person and no domain, but a lead with a similar name: a new lead, the similar one named in task and note.
+    // No person and no domain, but a lead with a similar name: a new lead, the similar one named in the note.
     $fullClose->objects['lead_similar'] = ['name' => 'Synthetic Similar GmbH'];
     $enrol($fullBooking(86, 'x@similar-new.test', ['71' => 'synthetic  similar ag']));
     $queue->run();
     $check($state(86)['state'] === 'done' && $state(86)['match_rule'] === 'none' && $state(86)['match_candidates'] === 'lead_similar'
         && $state(86)['lead_id'] !== 'lead_similar' && $fullClose->objects['lead_similar'] === ['name' => 'Synthetic Similar GmbH']
-        && preg_match('/COM_APPOINTMENTS_CLOSE_TASK_DUPLICATE(?!S)/', (string) ($fullClose->objects[$state(86)['task_id']]['text'] ?? '')) === 1
+        && (string) $state(86)['task_id'] === ''
         && str_contains($fullNote(86), 'COM_APPOINTMENTS_CLOSE_NOTE_DUPLICATES: lead_similar'),
         'a similar lead name apart from legal form and case is named as a possible duplicate, never merged');
     $check(Client::companyCore('Muster AG') === 'muster' && Client::companyCore('MUSTER  GmbH') === 'muster'
@@ -1482,9 +1555,17 @@ namespace {
         && Client::companyCore('Muster & Co. KG') === 'muster' && Client::companyCore('Agentur Muster') === 'agentur muster',
         'legal forms, case, punctuation and spacing are ignored, words that only start like a legal form stay');
 
+    // Only a replaced or kept value creates the review task: these bookings reach an existing person whose
+    // company size differs from the new answer.
+    $review = static function (int $id, string $email) use ($fullClose): void {
+        $fullClose->objects['lead_review' . $id] = ['name' => 'Review ' . $id . ' AG', 'custom.cf_size' => '11-50'];
+        $fullClose->contacts['cont_review' . $id] = ['id' => 'cont_review' . $id, 'lead_id' => 'lead_review' . $id,
+            'name' => 'Review Person', 'emails' => [['email' => $email]]];
+    };
     // An uncertain task creation is never sent again; it is reconciled with the task found in Close.
+    $review(87, 'd@muster-new87.test');
     $fullClose->mode = 'tasktimeout';
-    $enrol($fullBooking(87, 'd@muster-new87.test', ['71' => 'Eighty Seven AG']));
+    $enrol($fullBooking(87, 'd@muster-new87.test', ['71' => 'Eighty Seven AG', '73' => 'up to 10']));
     $queue->run();
     $fullClose->mode = 'ok';
     $tasks = $fullClose->count('POST', '/api/v1/task/');
@@ -1499,7 +1580,8 @@ namespace {
 
     // A Close user that does not exist blocks before the note; the repaired profile releases the booking.
     $params->values['close_profiles']['close_profiles4']['review_task_user'] = 'user_unknown';
-    $enrol($fullBooking(88, 'e@muster-new88.test', ['71' => 'Eighty Eight AG']));
+    $review(88, 'e@muster-new88.test');
+    $enrol($fullBooking(88, 'e@muster-new88.test', ['71' => 'Eighty Eight AG', '73' => 'up to 10']));
     $queue->run();
     $check($state(88)['state'] === 'blocked' && $state(88)['reason'] === 'http_400' && $state(88)['activity_id'] === '',
         'a refused task blocks the booking before its note');
@@ -1556,7 +1638,8 @@ namespace {
 
     // A booking already cancelled before its first transfer gets its note, but no review task.
     $tasks = $fullClose->count('POST', '/api/v1/task/');
-    $enrol(['state' => 2] + $fullBooking(94, 'g@cancelled-first.test', ['71' => 'Cancelled AG']));
+    $review(94, 'g@cancelled-first.test');
+    $enrol(['state' => 2] + $fullBooking(94, 'g@cancelled-first.test', ['71' => 'Cancelled AG', '73' => 'up to 10']));
     $queue->run();
     $check($state(94)['state'] === 'done' && $state(94)['activity_id'] !== '' && (string) $state(94)['task_id'] === ''
         && $fullClose->count('POST', '/api/v1/task/') === $tasks, 'a booking cancelled before its first transfer creates no review task');
