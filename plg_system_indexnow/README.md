@@ -29,13 +29,12 @@ extension installer. The shared
 applies: the installer decides by itself, keeps no file copies, recommends a current complete site
 backup before the first update attempt and stops on modified or unknown files.
 
-Installation leaves the plugin **disabled** and ships no endpoint, no host and no key. To use it:
+Installation leaves the plugin **disabled** and ships no host and no key. The endpoint is preset to the shared IndexNow endpoint (see [Default endpoint](#default-endpoint)). To use it:
 
 1. Check that the site's privacy policy covers the submission of page URLs to the IndexNow search
    engines (see [Data and privacy](#data-and-privacy)).
-2. Open **System - IndexNow** and enter the **IndexNow endpoint**, for example the shared endpoint
-   `https://api.indexnow.org/indexnow` or the endpoint of one participating search engine. There is
-   no default value, in line with the repository rule that no external service is a default.
+2. Open **System - IndexNow**. Keep the preset **IndexNow endpoint** `https://api.indexnow.org/indexnow`
+   or enter the endpoint of one participating search engine.
 3. Leave **Host** empty to submit for the host of the site URL, or enter the host of the live site
    when copies of the site run under other hosts.
 4. Enable the plugin and save, then save a second time. The plugin is loaded only once it is enabled,
@@ -43,11 +42,25 @@ Installation leaves the plugin **disabled** and ships no endpoint, no host and n
 5. Check that `https://<host>/<key>.txt` shows the key, then save an article and look for the
    message «IndexNow: 1 URL(s) submitted.».
 
+### Default endpoint
+
+The endpoint setting is preset to `https://api.indexnow.org/indexnow`. This is a deliberate exception,
+decided by the maintainer, to the repository rule that no external service is hard-coded or preset
+(`AGENTS.md`, «Label swiss made software»). Reasons:
+
+- It is the official, protocol-neutral shared endpoint of IndexNow, which forwards a submission to
+  every participating search engine, not the service of one vendor.
+- The plugin is disabled by default; nothing is submitted before an administrator enables it.
+- Only public URLs of the site itself are submitted, no personal data (see [Data and privacy](#data-and-privacy)).
+
+The value is only the manifest default of the setting; the run-time code contains no endpoint, and the
+administrator can replace it with any other https endpoint or empty it to stop all submissions.
+
 ### Help
 
 The plugin's edit screen has a **Help** tab (de-DE, en-GB, fr-FR), the first tab after Joomla's own
 **Plugin** tab, which points to it with a note. It explains what the plugin does, the setup step by
-step, every setting, why a site copy never submits, which data leaves the site and how to read the
+step, every setting including the preset endpoint and why it is an exception, why a site copy never submits, which data leaves the site and how to read the
 log when something goes wrong.
 
 ### Distribution and updates
@@ -80,7 +93,7 @@ longer needed.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| IndexNow endpoint | empty | https URL the submissions are posted to. While it is empty, nothing is submitted. |
+| IndexNow endpoint | `https://api.indexnow.org/indexnow` | https URL the submissions are posted to. While it is empty, nothing is submitted. See [Default endpoint](#default-endpoint). |
 | Host | empty | Empty: the host of the site URL. With a host entered, the plugin submits only while the site runs under exactly this host. |
 | Key | empty | Created on save when empty or invalid (32 hexadecimal characters). Empty the field and save for a new key; the old key file is removed. |
 | Submit articles | Yes | Articles saved in the backend or the frontend editor and articles published in the list. |
@@ -126,7 +139,7 @@ server. The key is public by design (it is in the key file); it is never written
   `src/Support/IndexNow.php` (host and endpoint checks, URL filter, key and key file, public state,
   payload, product links) and the places in the plugin source that must call them.
 - `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation
-  leaves the plugin disabled and ships no endpoint, host or key; key creation, key change and key
+  leaves the plugin disabled, presets the shared endpoint and ships no host or key; key creation, key change and key
   file on saving the settings; the public filter on articles; no submission from a site that is not
   the reported host; the shared help-page suite; uninstall and reinstall.
 

@@ -144,10 +144,10 @@ jobs:
             ### Installation
             1. Download `${{ steps.package.outputs.file }}`.
             2. Install through Joomla Extension Manager.
-            3. Enter the IndexNow endpoint, enable System - IndexNow and save twice
+            3. Check the IndexNow endpoint, enable System - IndexNow and save twice
                (the second save creates the key and the key file).
 
-            Installation does not enable the plugin and ships no endpoint, host or key.
+            Installation does not enable the plugin and ships no host or key. The endpoint is preset to the shared IndexNow endpoint.
 
             ### Requirements
             - Joomla 5.4 or later (5.4.x, 6.x)

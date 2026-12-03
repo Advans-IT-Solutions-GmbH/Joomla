@@ -32,5 +32,11 @@ class PlgSystemIndexnowInstallerScript extends InstallerScript
         return parent::preflight($type, $parent);
     }
 
-    // Installation leaves the plugin disabled: the administrator chooses the endpoint and enables it.
+    /**
+     * Nothing to do after installation or update: the plugin stays disabled after installation, and an
+     * update keeps its state and settings. The administrator checks the endpoint and enables it.
+     */
+    protected function extensionPostflight(string $type, object $parent): void
+    {
+    }
 }

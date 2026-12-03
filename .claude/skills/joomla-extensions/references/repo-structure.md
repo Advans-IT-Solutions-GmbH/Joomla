@@ -14,7 +14,7 @@
 | DMARC Reports Dashboard Module | `mod_dmarcreports/` | module (administrator) | Backend cpanel module showing the DMARC multi-domain summary and top Action Center items; reads `com_dmarcreports` |
 | DMARC Reports Task | `plg_task_dmarcreports/` | plugin (task) | Scheduler task for automatic, continuous IMAP/TLS-RPT ingestion; reuses the component's Ingestor and locks |
 | DMARC Reports MTA-STS | `plg_system_dmarcmtasts/` | plugin (system) | Serves the generated MTA-STS policy at `/.well-known/mta-sts.txt` from the component options |
-| IndexNow | `plg_system_indexnow/` | plugin (system) | Opt-in IndexNow submissions of public article, menu item and optional J2Store/J2Commerce product URLs to an administrator-chosen endpoint; no endpoint, host or key shipped |
+| IndexNow | `plg_system_indexnow/` | plugin (system) | Opt-in IndexNow submissions of public article, menu item and optional J2Store/J2Commerce product URLs to a configurable endpoint (preset: shared IndexNow endpoint, maintainer-approved exception); no host or key shipped |
 | Core Privacy Requests | `plg_system_privacyrequests/` | plugin (system) | Opt-in account-free removal requests through native Core privacy models, administrator actions and active privacy plugins |
 | DMARC Reports Package | `pkg_dmarcreports/` | package | Bundles the component, dashboard module, task plugin and system plugin into one install/update/uninstall |
 | Appointments | `com_appointments/` | component | Self-hosted appointment scheduling (administrator and site part, booking pages, iCalendar, calendar feeds) |

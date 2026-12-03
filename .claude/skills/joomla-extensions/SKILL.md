@@ -161,4 +161,7 @@ section "Label swiss made software".
   and register it again on install and update when it is missing, and `updates/update.xml` points to
   packages in GitHub Releases. Only version data and packages are transferred; GitHub sees the public
   IP address and HTTP metadata of the requesting Joomla server, as with any download. A new external
-  address in run-time code and a new external default value need a maintainer decision.
+  address in run-time code and a new external default value need a maintainer decision. Approved
+  exception: `plg_system_indexnow` presets the protocol-neutral shared endpoint
+  `https://api.indexnow.org/indexnow` in its manifest (disabled by default, own URLs only, no personal
+  data; see its README).

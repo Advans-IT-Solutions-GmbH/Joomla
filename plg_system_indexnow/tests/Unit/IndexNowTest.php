@@ -212,13 +212,18 @@ final class IndexNowTest extends TestCase
         $this->assertSame(1, substr_count($ext, '->post('));
     }
 
-    public function testNoKeyNoEndpointAndNoHostShipped(): void
+    public function testNoKeyAndNoHostShippedAndTheSharedEndpointPreset(): void
     {
         $xml = self::plugin('indexnow.xml');
 
-        foreach (['key', 'endpoint', 'host'] as $field) {
+        foreach (['key', 'host'] as $field) {
             $this->assertMatchesRegularExpression('~name="' . $field . '"[^>]*default=""~s', $xml, $field);
         }
+
+        // Maintainer-approved exception: the protocol-neutral shared endpoint, only as the manifest default.
+        $this->assertMatchesRegularExpression('~name="endpoint"[^>]*default="https://api\.indexnow\.org/indexnow"~s', $xml);
+        $this->assertSame('https://api.indexnow.org/indexnow', I::normalizeEndpoint('https://api.indexnow.org/indexnow'));
+        $this->assertSame(I::OK, I::decide('https://www.example.com/', '', $this->key, 'https://api.indexnow.org/indexnow'));
 
         $code = $xml . self::plugin('src/Extension/IndexNow.php') . self::plugin('src/Support/IndexNow.php');
         $this->assertDoesNotMatchRegularExpression('~[0-9a-f]{32}~', $code);

@@ -6,7 +6,8 @@ $plugin = $db->setQuery("SELECT extension_id, enabled, client_id, params FROM #_
 indexnowAssert($plugin !== null && (int) $plugin->extension_id > 0, 'Native installer registers the plugin');
 indexnowAssert((int) $plugin->enabled === 0 && (int) $plugin->client_id === 0, 'Installation leaves the site plugin disabled');
 $params = new \Joomla\Registry\Registry((string) $plugin->params);
-foreach (['endpoint', 'host', 'key'] as $name) {
+indexnowAssert((string) $params->get('endpoint', '') === 'https://api.indexnow.org/indexnow', 'Installation presets the shared IndexNow endpoint');
+foreach (['host', 'key'] as $name) {
     indexnowAssert((string) $params->get($name, '') === '', "Installation ships no $name");
 }
 $base = JPATH_PLUGINS . '/system/indexnow/';

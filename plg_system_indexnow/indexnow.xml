@@ -26,8 +26,8 @@
         <fields name="params" addfieldprefix="Advans\Plugin\System\IndexNow\Field">
             <fieldset name="basic">
                 <field name="help_note" type="note" class="alert alert-info" description="PLG_SYSTEM_INDEXNOW_HELP_NOTE"/>
-                <!-- No default: the administrator chooses the IndexNow endpoint (no external service as default value). -->
-                <field name="endpoint" type="url" filter="url" validate="url" scheme="https" default="" maxlength="2048"
+                <!-- Default: the protocol-neutral shared IndexNow endpoint, a maintainer-approved exception to the rule of no external default (README, "Default endpoint"). -->
+                <field name="endpoint" type="url" filter="url" validate="url" scheme="https" default="https://api.indexnow.org/indexnow" maxlength="2048"
                     label="PLG_SYSTEM_INDEXNOW_ENDPOINT_LABEL"
                     description="PLG_SYSTEM_INDEXNOW_ENDPOINT_DESC" />
                 <!-- Empty: the host of the site URL of this installation. -->
@@ -100,6 +100,7 @@
                             <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI1</li>
                             <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI2</li>
                             <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI3</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI4</li>
                         </ul>
                     </section>
                     <section title="PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_TITLE">

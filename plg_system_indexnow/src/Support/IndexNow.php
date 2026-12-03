@@ -24,7 +24,7 @@ namespace Advans\Plugin\System\IndexNow\Support;
  *    host, because the key file must be reachable at https://<host>/<key>.txt.
  *  - The key is never shipped: the plugin creates it when its settings are saved and the field is empty,
  *    and writes the key file <key>.txt into the site root.
- *  - The endpoint has no default value. The administrator chooses the IndexNow endpoint.
+ *  - The endpoint is a setting. Its default (the shared IndexNow endpoint) lives in the manifest, not in code.
  */
 final class IndexNow
 {
