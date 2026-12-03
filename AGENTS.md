@@ -127,6 +127,7 @@ Generische Extensions in diesem Repository:
 - `plg_task_dmarcreports`
 - `plg_system_dmarcmtasts`
 - `plg_system_privacyrequests`
+- `plg_system_indexnow`
 - `pkg_dmarcreports`
 - `com_appointments` (ausgeliefert als `pkg_appointments`)
 - `pkg_appointments`

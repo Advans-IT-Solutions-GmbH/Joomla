@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<extension type="plugin" group="system" method="upgrade">
+    <name>PLG_SYSTEM_INDEXNOW</name>
+    <element>indexnow</element>
+    <author>Advans IT Solutions GmbH</author>
+    <creationDate>2026-12</creationDate>
+    <copyright>(C) 2026 Advans IT Solutions GmbH</copyright>
+    <license>GNU General Public License version 3 or later; see LICENSE.txt</license>
+    <version>0.1.0</version>
+    <description>PLG_SYSTEM_INDEXNOW_XML_DESCRIPTION</description>
+    <namespace path="src">Advans\Plugin\System\IndexNow</namespace>
+    <scriptfile>script.php</scriptfile>
+    <files>
+        <folder plugin="indexnow">services</folder>
+        <folder>src</folder>
+        <folder>language</folder>
+        <filename>LICENSE.txt</filename>
+        <filename>script.php</filename>
+    </files>
+    <updateservers>
+        <server type="extension" name="IndexNow">https://raw.githubusercontent.com/Advans-IT-Solutions-GmbH/Joomla/main/plg_system_indexnow/updates/update.xml</server>
+    </updateservers>
+    <targetplatform name="joomla" version="(5\.[4-9]|6\.[0-9])" />
+    <php_minimum>8.1</php_minimum>
+    <config>
+        <fields name="params" addfieldprefix="Advans\Plugin\System\IndexNow\Field">
+            <fieldset name="basic">
+                <field name="help_note" type="note" class="alert alert-info" description="PLG_SYSTEM_INDEXNOW_HELP_NOTE"/>
+                <!-- No default: the administrator chooses the IndexNow endpoint (no external service as default value). -->
+                <field name="endpoint" type="url" filter="url" validate="url" scheme="https" default="" maxlength="2048"
+                    label="PLG_SYSTEM_INDEXNOW_ENDPOINT_LABEL"
+                    description="PLG_SYSTEM_INDEXNOW_ENDPOINT_DESC" />
+                <!-- Empty: the host of the site URL of this installation. -->
+                <field name="host" type="text" filter="string" default="" maxlength="253"
+                    label="PLG_SYSTEM_INDEXNOW_HOST_LABEL"
+                    description="PLG_SYSTEM_INDEXNOW_HOST_DESC" />
+                <!-- No default: the key is never shipped, the plugin creates it when the settings are saved. -->
+                <field name="key" type="text" filter="cmd" default="" maxlength="128"
+                    label="PLG_SYSTEM_INDEXNOW_KEY_LABEL"
+                    description="PLG_SYSTEM_INDEXNOW_KEY_DESC"
+                    hint="PLG_SYSTEM_INDEXNOW_KEY_HINT" />
+                <field name="send_articles" type="radio" layout="joomla.form.field.radio.switcher" default="1" filter="integer"
+                    label="PLG_SYSTEM_INDEXNOW_SEND_ARTICLES_LABEL">
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field name="send_menu" type="radio" layout="joomla.form.field.radio.switcher" default="1" filter="integer"
+                    label="PLG_SYSTEM_INDEXNOW_SEND_MENU_LABEL">
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field name="send_products" type="radio" layout="joomla.form.field.radio.switcher" default="0" filter="integer"
+                    label="PLG_SYSTEM_INDEXNOW_SEND_PRODUCTS_LABEL"
+                    description="PLG_SYSTEM_INDEXNOW_SEND_PRODUCTS_DESC">
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+            </fieldset>
+            <fieldset name="help" label="PLG_SYSTEM_INDEXNOW_HELP_TAB">
+                <field name="helppage" type="helppage" hiddenLabel="true">
+                    <section title="PLG_SYSTEM_INDEXNOW_HELP_WHAT_TITLE">
+                        <p>PLG_SYSTEM_INDEXNOW_HELP_WHAT_P1</p>
+                        <ul>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_WHAT_LI1</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_WHAT_LI2</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_WHAT_LI3</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_WHAT_LI4</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_WHAT_LI5</li>
+                        </ul>
+                        <note>PLG_SYSTEM_INDEXNOW_HELP_WHAT_NOTE1</note>
+                    </section>
+                    <section title="PLG_SYSTEM_INDEXNOW_HELP_SETUP_TITLE">
+                        <ol>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETUP_STEP1</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETUP_STEP2</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETUP_STEP3</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETUP_STEP4</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETUP_STEP5</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETUP_STEP6</li>
+                        </ol>
+                    </section>
+                    <section title="PLG_SYSTEM_INDEXNOW_HELP_SETTING_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETTING_LI1</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETTING_LI2</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETTING_LI3</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SETTING_LI4</li>
+                        </ul>
+                    </section>
+                    <section title="PLG_SYSTEM_INDEXNOW_HELP_SAFETY_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SAFETY_LI1</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SAFETY_LI2</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SAFETY_LI3</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_SAFETY_LI4</li>
+                        </ul>
+                    </section>
+                    <section title="PLG_SYSTEM_INDEXNOW_HELP_DATA_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI1</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI2</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_DATA_LI3</li>
+                        </ul>
+                    </section>
+                    <section title="PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_LI1</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_LI2</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_LI3</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_LI4</li>
+                            <li>PLG_SYSTEM_INDEXNOW_HELP_PROBLEMS_LI5</li>
+                        </ul>
+                    </section>
+                </field>
+            </fieldset>
+        </fields>
+    </config>
+</extension>

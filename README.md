@@ -24,6 +24,7 @@ Joomla/
 ├── com_appointments/         # Appointments Component (with its dashboard module and plugins)
 ├── pkg_appointments/         # Appointments Package (bundles the component, module and plugins)
 ├── plg_system_privacyrequests/ # Account-free native Core privacy request adapter
+├── plg_system_indexnow/      # IndexNow submissions for articles, menu items and shop products
 ├── j2commerce/               # J2Commerce Extensions
 │   ├── com_j2commerce_importexport/
 │   ├── com_j2store_cleanup/
@@ -48,6 +49,7 @@ Joomla/
 | [DMARC Reports MTA-STS Policy](plg_system_dmarcmtasts/) | System plugin that serves the generated MTA-STS policy (RFC 8461) at `/.well-known/mta-sts.txt` for each configured domain, so the policy stays in sync with the component options without a hand-maintained static file | 5.4 – 6.x |
 | [DMARC Reports Package](pkg_dmarcreports/) | Joomla package that bundles the DMARC Reports component, dashboard module, scheduler task plugin and MTA-STS system plugin into one install, update and uninstall for the administrator | 5.4 – 6.x |
 | [Appointments](pkg_appointments/) | **Pre-release.** Delivered as the package `pkg_appointments` (component, dashboard module and six plugins). Self-hosted scheduling, no-JavaScript booking, approval, signed management links, invitations, reminders/retention and opt-in conferencing; encrypted internet calendars with CalDAV, device credentials and grants; Joomla privacy integration. See the component README for setup and limitations | 5.4 – 6.x |
+| [IndexNow](plg_system_indexnow/) | **Pre-release.** System plugin that submits the public URLs of new and changed articles and menu items, optionally also of J2Store or J2Commerce product pages, to an IndexNow endpoint chosen by the administrator. No endpoint, host or key is shipped, a site copy under another host never submits, and only public URLs of the site itself are sent, no personal data | 5.4 – 6.x |
 | [Core privacy requests](plg_system_privacyrequests/) | **Pre-release.** Standalone, opt-in no-account removal request and email confirmation through the native Core privacy lifecycle; administrators and active privacy plugins retain authorization, legal blocking and separate completion responsibility | 5.4 – 6.x |
 
 ### J2Commerce Extensions
@@ -194,6 +196,7 @@ Each extension has automated tests that run via GitHub Actions on pushes and pul
 | `moddmarcreports.yml` | DMARC Reports Dashboard Module | `mod_dmarcreports/**`, the shared files below, own workflow file |
 | `task-dmarcreports.yml` | DMARC Reports Scheduler Task | `plg_task_dmarcreports/**`, the shared files below, own workflow file |
 | `system-dmarcmtasts.yml` | DMARC Reports MTA-STS Policy | `plg_system_dmarcmtasts/**`, the shared files below, own workflow file |
+| `system-indexnow.yml` | IndexNow | `plg_system_indexnow/**`, consumed shared files, own build/release/publish workflows |
 | `system-privacyrequests.yml` | Core Privacy Requests | `plg_system_privacyrequests/**`, consumed shared files, own build/release/publish workflows |
 | `pkg-dmarcreports.yml` | DMARC Reports Package | `pkg_dmarcreports/**`, the shared files below, own workflow file |
 | `appointments.yml` | Appointments package | `pkg_appointments/**`, `com_appointments/**`, the shared files below, own workflow file |
@@ -334,6 +337,7 @@ Only `fix`, `feat` and `!`/`BREAKING CHANGE` trigger a bump; all other types (`d
 | `release-task-dmarcreports.yml` | `task-dmarcreports-v*` |
 | `release-system-dmarcmtasts.yml` | `system-dmarcmtasts-v*` |
 | `release-system-privacyrequests.yml` | `system-privacyrequests-v*` |
+| `release-system-indexnow.yml` | `system-indexnow-v*` |
 | `release-pkg-dmarcreports.yml` | `pkgdmarcreports-v*` |
 | `release-appointments.yml` | `appointments-v*` (asset `pkg_appointments_<version>.zip`) |
 | `release-importexport.yml` | `importexport-v*` |
