@@ -34,6 +34,7 @@ on:
       - 'pkg_dmarcreports/updates/update.xml'
       - 'plg_ajax_joomlaajaxforms/updates/update.xml'
       - 'plg_system_dmarcmtasts/updates/update.xml'
+      - 'plg_system_indexnow/updates/update.xml'
       - 'plg_system_privacyrequests/updates/update.xml'
       - 'plg_task_dmarcreports/updates/update.xml'
       - 'com_appointments/updates/changelog.xml'
@@ -49,6 +50,7 @@ on:
       - 'pkg_dmarcreports/updates/changelog.xml'
       - 'plg_ajax_joomlaajaxforms/updates/changelog.xml'
       - 'plg_system_dmarcmtasts/updates/changelog.xml'
+      - 'plg_system_indexnow/updates/changelog.xml'
       - 'plg_system_privacyrequests/updates/changelog.xml'
       - 'plg_task_dmarcreports/updates/changelog.xml'
   pull_request:
@@ -71,6 +73,7 @@ on:
       - 'pkg_dmarcreports/updates/update.xml'
       - 'plg_ajax_joomlaajaxforms/updates/update.xml'
       - 'plg_system_dmarcmtasts/updates/update.xml'
+      - 'plg_system_indexnow/updates/update.xml'
       - 'plg_system_privacyrequests/updates/update.xml'
       - 'plg_task_dmarcreports/updates/update.xml'
       - 'com_appointments/updates/changelog.xml'
@@ -86,6 +89,7 @@ on:
       - 'pkg_dmarcreports/updates/changelog.xml'
       - 'plg_ajax_joomlaajaxforms/updates/changelog.xml'
       - 'plg_system_dmarcmtasts/updates/changelog.xml'
+      - 'plg_system_indexnow/updates/changelog.xml'
       - 'plg_system_privacyrequests/updates/changelog.xml'
       - 'plg_task_dmarcreports/updates/changelog.xml'
 

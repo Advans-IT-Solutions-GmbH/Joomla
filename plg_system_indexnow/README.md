@@ -1,0 +1,160 @@
+# IndexNow
+
+<a href="https://www.swissmadesoftware.org/en/about/swiss-made-software.html">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../.github/assets/labels/sms-logo-1v-300dpi-rgb-on-white.png">
+    <img src="../.github/assets/labels/sms-logo-1v-300dpi-rgb.png" width="110" alt="swiss made software">
+  </picture>
+</a>
+
+This extension carries the swiss made software label.
+
+**Pre-release.** A standalone Joomla system plugin that tells search engines taking part in
+[IndexNow](https://www.indexnow.org/) right away when a public page of the site is new or has
+changed. It submits the URLs of articles and menu items when they are saved or published and,
+optionally, the product pages of J2Store or J2Commerce products. Requires Joomla 5.4 or 6 and
+PHP 8.1+. It does not require a shop, a component of its own or changes to Joomla Core files.
+
+## Requirements
+
+Joomla 5.4.x or 6.x, PHP 8.1+, a site served over https in the root of its host (not in a
+subfolder, not on another port) and a writable site root for the key file. J2Store or J2Commerce
+is optional.
+
+## Installation and activation
+
+Build `plg_system_indexnow` with its `build.sh` wrapper and install the ZIP through Joomla's normal
+extension installer. The shared
+[installer conflict and recovery policy](../README.md#installation-safety-and-repeatable-system-checks)
+applies: the installer decides by itself, keeps no file copies, recommends a current complete site
+backup before the first update attempt and stops on modified or unknown files.
+
+Installation leaves the plugin **disabled** and ships no host and no key. The endpoint is preset to the shared IndexNow endpoint (see [Default endpoint](#default-endpoint)). To use it:
+
+1. Check that the site's privacy policy covers the submission of page URLs to the IndexNow search
+   engines (see [Data and privacy](#data-and-privacy)).
+2. Open **System - IndexNow**. Keep the preset **IndexNow endpoint** `https://api.indexnow.org/indexnow`
+   or enter the endpoint of one participating search engine.
+3. Leave **Host** empty to submit for the host of the site URL, or enter the host of the live site
+   when copies of the site run under other hosts.
+4. Enable the plugin and save, then save a second time. The plugin is loaded only once it is enabled,
+   so the second save creates the key and writes `<key>.txt` into the site root.
+5. Check that `https://<host>/<key>.txt` shows the key, then save an article and look for the
+   message «IndexNow: 1 URL(s) submitted.».
+
+### Default endpoint
+
+The endpoint setting is preset to `https://api.indexnow.org/indexnow`. This is a deliberate exception,
+decided by the maintainer, to the repository rule that no external service is hard-coded or preset
+(`AGENTS.md`, «Label swiss made software»). Reasons:
+
+- It is the official, protocol-neutral shared endpoint of IndexNow, which forwards a submission to
+  every participating search engine, not the service of one vendor.
+- The plugin is disabled by default; nothing is submitted before an administrator enables it.
+- Only public URLs of the site itself are submitted, no personal data (see [Data and privacy](#data-and-privacy)).
+
+The value is only the manifest default of the setting; the run-time code contains no endpoint, and the
+administrator can replace it with any other https endpoint or empty it to stop all submissions.
+
+### Help
+
+The plugin's edit screen has a **Help** tab (de-DE, en-GB, fr-FR), the first tab after Joomla's own
+**Plugin** tab, which points to it with a note. It explains what the plugin does, the setup step by
+step, every setting including the preset endpoint and why it is an exception, why a site copy never submits, which data leaves the site and how to read the
+log when something goes wrong.
+
+### Distribution and updates
+
+The approved update channel uses this repository's GitHub raw update feed and version-specific
+GitHub Release ZIPs. The manifest registers
+`https://raw.githubusercontent.com/Advans-IT-Solutions-GmbH/Joomla/main/plg_system_indexnow/updates/update.xml`.
+Joomla's updater therefore discloses the fetching server's public IP address and normal HTTP
+metadata to GitHub. No site content is uploaded through this channel.
+
+`release-system-indexnow.yml` prepares a human-reviewed release PR and generates the version files
+and update feed. The first feed is created by that workflow, not hand-written for an unpublished
+development version; until the first release is prepared and published, the registered feed is not
+yet available. `publish-system-indexnow.yml` publishes only the verified merged release commit,
+using `system-indexnow-v*` tags and a `plg_system_indexnow_<version>.zip` asset with the shared
+publication safeguards.
+
+## Updating
+
+Install the newer ZIP over the existing plugin or use Joomla Update. An update keeps the enabled
+state and every setting, including the key, so the key file stays valid.
+
+## Uninstall
+
+Uninstalling removes the plugin and its update server. The key file `<key>.txt` in the site root
+and the log `administrator/logs/plg_system_indexnow.php` stay; delete them yourself if they are no
+longer needed.
+
+## Configuration
+
+| Setting | Default | Meaning |
+|---|---|---|
+| IndexNow endpoint | `https://api.indexnow.org/indexnow` | https URL the submissions are posted to. While it is empty, nothing is submitted. See [Default endpoint](#default-endpoint). |
+| Host | empty | Empty: the host of the site URL. With a host entered, the plugin submits only while the site runs under exactly this host. |
+| Key | empty | Created on save when empty or invalid (32 hexadecimal characters). Empty the field and save for a new key. The key file is created exclusively and never over another file of that name (for example `security.txt` for the key `security`); the old key file is removed only after the save, once the new one holds the new key. |
+| Submit articles | Yes | Articles saved in the backend or the frontend editor and articles published in the list. |
+| Submit menu items | Yes | Site menu items of type component, saved or published in the list. |
+| Submit shop products | No | Also the product page of an enabled J2Store (`com_j2store`) or J2Commerce 6 (`com_j2commerce`) product whose article is submitted. Without an enabled shop component it does nothing. |
+
+## How it works
+
+- Events: `onContentAfterSave` and `onContentChangeState` (value «Published») for
+  `com_content.article`, `com_content.form` and `com_menus.item`; `onExtensionBeforeSave` and
+  `onExtensionAfterSave` for the plugin's own row (key and key file).
+- Only public pages are submitted: published, access «Public», start of publishing not in the
+  future, not expired, robots without `noindex`. An empty robots value inherits as in core: the
+  article (or other target), then the menu item, then the global configuration. An article also needs
+  a published, public category chain. A menu item must be a component item, and its target must be
+  public as well (`Support/IndexNow::menuTarget()`): articles, contacts, categories of both and J2Store
+  or J2Commerce products with their article are checked; a view without a record of its own (featured,
+  archive, a list) follows the menu item; a menu item for any other record is not submitted, because its
+  public visibility cannot be established.
+- URLs are built with the site router (`Route::link('site', …)`) and made absolute on the reported
+  host. An article is routed with an explicit `Itemid` of a menu item a guest can open (for exactly the
+  article, else for its category or the nearest parent, else the home item of its language), so the
+  view levels of the user who saves never decide the URL; without such an item it is not submitted. Only https URLs of exactly that host are sent, without fragment and without duplicates, at
+  most 10,000 per submission, and each URL at most once per request.
+- The submission leaves the site only when the key is valid, an https endpoint is set, the site runs
+  over https in the root of the reported host, the request itself arrived over https on that host
+  (`Uri::root()` follows `live_site`, so a copy that kept it is caught by the request origin) and the
+  key file in the site root holds the key (`Support/IndexNow::decide()` plus the key file check).
+  Otherwise the plugin writes the reason to its log and stops: `no_key`, `no_endpoint`, `no_host`,
+  `not_https`, `not_site_root`, `other_host`, `request_other_origin`, `no_key_file`, `no_urls`.
+- The POST has a 5-second timeout. HTTP 200 and 202 count as success. A failure is logged and shown
+  as a warning in the administrator; it never stops the save.
+- Shop products: the plugin reads the enabled products whose `product_source` is `com_content` and
+  whose `product_source_id` is the submitted article, from `#__j2store_products` when `com_j2store`
+  is enabled and from `#__j2commerce_products` when `com_j2commerce` is enabled, and submits
+  `index.php?option=com_j2store&view=products&task=view&id=<id>` or
+  `index.php?option=com_j2commerce&view=product&id=<id>` through the site router. There is no hard
+  dependency: a missing or disabled shop is skipped.
+
+## Data and privacy
+
+Submitted to the configured endpoint are only the host, the key, the location of the key file and
+the public URLs of the site's own pages. No personal data, no visitor data and no page content
+leave the site. Like any outgoing request, the endpoint sees the public IP address of the web
+server. The key is public by design (it is in the key file); it is never written to the log.
+
+## Tests
+
+- `tests/Unit/IndexNowTest.php` (PHPUnit, `composer test:unit`): the Joomla-free rules in
+  `src/Support/IndexNow.php` (host and endpoint checks, URL filter, key and key file, public state,
+  payload, product links) and the places in the plugin source that must call them.
+- `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation
+  leaves the plugin disabled, presets the shared endpoint and ships no host or key; key creation, key change and key
+  file on saving the settings; the public filter on articles; no submission from a site that is not
+  the reported host; the shared help-page suite; uninstall and reinstall.
+
+## Multi-Language Support
+
+Exactly de-DE, en-GB and fr-FR are shipped; de-DE uses Swiss High German. Another locale requires a
+repository-wide maintainer decision.
+
+## License
+
+GPL-3.0-or-later; see [LICENSE.txt](LICENSE.txt).

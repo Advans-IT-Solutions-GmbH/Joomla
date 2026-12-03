@@ -251,7 +251,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
 
     def test_every_release_workflow_commits_through_the_api(self):
         workflows = sorted((ROOT / ".github/workflows").glob("release-*.yml"))
-        self.assertEqual(len(workflows), 13, [w.name for w in workflows])
+        self.assertEqual(len(workflows), 14, [w.name for w in workflows])
         for workflow in workflows:
             with self.subTest(workflow=workflow.name):
                 text = workflow.read_text(encoding="utf-8").replace("\r\n", "\n")
