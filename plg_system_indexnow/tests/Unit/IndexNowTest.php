@@ -29,6 +29,15 @@ final class IndexNowTest extends TestCase
         $this->key = str_repeat('ab12', 8);
     }
 
+    /** decide() for a request that came in on the site URL itself, unless another request origin is given. */
+    private static function decide(string $site, string $host, string $key, string $endpoint, ?string $request = null): string
+    {
+        $request ??= (string) parse_url($site, PHP_URL_SCHEME) . '://' . (string) parse_url($site, PHP_URL_HOST)
+            . (parse_url($site, PHP_URL_PORT) !== null ? ':' . parse_url($site, PHP_URL_PORT) : '');
+
+        return I::decide($site, $host, $key, $endpoint, $request);
+    }
+
     private static function plugin(string $file): string
     {
         return (string) file_get_contents(\dirname(__DIR__, 2) . '/' . $file);
@@ -38,9 +47,9 @@ final class IndexNowTest extends TestCase
 
     public function testSiteWithKeyEndpointAndOwnHostMaySubmit(): void
     {
-        $this->assertSame(I::OK, I::decide('https://www.example.com/', '', $this->key, self::ENDPOINT));
-        $this->assertSame(I::OK, I::decide('https://www.example.com/', 'www.example.com', $this->key, self::ENDPOINT));
-        $this->assertSame(I::OK, I::decide('https://www.example.com', 'https://WWW.example.com/', $this->key, self::ENDPOINT));
+        $this->assertSame(I::OK, self::decide('https://www.example.com/', '', $this->key, self::ENDPOINT));
+        $this->assertSame(I::OK, self::decide('https://www.example.com/', 'www.example.com', $this->key, self::ENDPOINT));
+        $this->assertSame(I::OK, self::decide('https://www.example.com', 'https://WWW.example.com/', $this->key, self::ENDPOINT));
     }
 
     public function testEmptyHostMeansTheHostOfTheSiteUrl(): void
@@ -52,29 +61,42 @@ final class IndexNowTest extends TestCase
     public function testCopyUnderAnotherHostNeverSubmitsWhenAHostIsConfigured(): void
     {
         foreach (['https://staging.example.com/', 'https://example.com/', 'https://www.example.com.evil.example/', 'https://copy.example.test/'] as $site) {
-            $this->assertSame(I::SKIP_OTHER_HOST, I::decide($site, 'www.example.com', $this->key, self::ENDPOINT), $site);
+            $this->assertSame(I::SKIP_OTHER_HOST, self::decide($site, 'www.example.com', $this->key, self::ENDPOINT), $site);
         }
     }
 
     public function testHttpSubfolderPortAndLocalSitesNeverSubmit(): void
     {
-        $this->assertSame(I::SKIP_NOT_HTTPS, I::decide('http://www.example.com/', '', $this->key, self::ENDPOINT));
-        $this->assertSame(I::SKIP_NOT_ROOT, I::decide('https://www.example.com/joomla/', '', $this->key, self::ENDPOINT));
-        $this->assertSame(I::SKIP_NOT_ROOT, I::decide('https://www.example.com:8443/', '', $this->key, self::ENDPOINT));
-        $this->assertSame(I::SKIP_NO_HOST, I::decide('https://localhost/', '', $this->key, self::ENDPOINT));
-        $this->assertSame(I::SKIP_NO_HOST, I::decide('https://192.0.2.10/', '', $this->key, self::ENDPOINT));
+        $this->assertSame(I::SKIP_NOT_HTTPS, self::decide('http://www.example.com/', '', $this->key, self::ENDPOINT));
+        $this->assertSame(I::SKIP_NOT_ROOT, self::decide('https://www.example.com/joomla/', '', $this->key, self::ENDPOINT));
+        $this->assertSame(I::SKIP_NOT_ROOT, self::decide('https://www.example.com:8443/', '', $this->key, self::ENDPOINT));
+        $this->assertSame(I::SKIP_NO_HOST, self::decide('https://localhost/', '', $this->key, self::ENDPOINT));
+        $this->assertSame(I::SKIP_NO_HOST, self::decide('https://192.0.2.10/', '', $this->key, self::ENDPOINT));
+    }
+
+    public function testTheRequestItselfMustComeInOverHttpsOnTheReportedHost(): void
+    {
+        // A restored copy that kept live_site: Uri::root() still says www.example.com, the request does not.
+        foreach (['https://staging.example.com', 'http://www.example.com', 'https://www.example.com:8443', 'https://localhost', '',
+            'https://user@www.example.com', 'https://www.example.com.evil.example'] as $request) {
+            $this->assertSame(I::SKIP_REQUEST, self::decide('https://www.example.com/', '', $this->key, self::ENDPOINT, $request), $request);
+            $this->assertSame(I::SKIP_REQUEST, self::decide('https://www.example.com/', 'www.example.com', $this->key, self::ENDPOINT, $request), $request);
+        }
+
+        $this->assertSame(I::OK, self::decide('https://www.example.com/', '', $this->key, self::ENDPOINT, 'https://WWW.example.com'));
+        $this->assertSame(I::OK, self::decide('https://www.example.com/', '', $this->key, self::ENDPOINT, 'https://www.example.com:443'));
     }
 
     public function testMissingOrInvalidKeyNeverSubmits(): void
     {
         foreach (['', 'short', 'a b c d e f g h'] as $key) {
-            $this->assertSame(I::SKIP_NO_KEY, I::decide('https://www.example.com/', '', $key, self::ENDPOINT));
+            $this->assertSame(I::SKIP_NO_KEY, self::decide('https://www.example.com/', '', $key, self::ENDPOINT));
         }
     }
 
     public function testNoEndpointByDefaultAndOnlyHttpsEndpoints(): void
     {
-        $this->assertSame(I::SKIP_NO_ENDPOINT, I::decide('https://www.example.com/', '', $this->key, ''));
+        $this->assertSame(I::SKIP_NO_ENDPOINT, self::decide('https://www.example.com/', '', $this->key, ''));
 
         foreach (['http://indexnow.example.org/indexnow', 'https://user@indexnow.example.org/indexnow', 'https:///indexnow',
             'https://indexnow.example.org/index now', 'ftp://indexnow.example.org/', 'https://indexnow.example.org/#x'] as $endpoint) {
@@ -176,7 +198,76 @@ final class IndexNowTest extends TestCase
         }
     }
 
+    public function testKeyFileIsWrittenExclusivelyAndNeverOverAnotherFile(): void
+    {
+        $dir = sys_get_temp_dir() . '/indexnow-test-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        file_put_contents($dir . '/security.txt', 'Contact: mailto:security@example.com');
+
+        try {
+            // A valid custom key whose file name is already taken by an unrelated file: left alone.
+            $this->assertFalse(I::writeKeyFile($dir, 'security'));
+            $this->assertSame('Contact: mailto:security@example.com', file_get_contents($dir . '/security.txt'));
+            $this->assertFalse(I::keyFileMatches($dir, 'security'));
+
+            // A new key: created; written again: kept as it is.
+            $this->assertTrue(I::writeKeyFile($dir, $this->key));
+            $this->assertSame($this->key, file_get_contents($dir . '/' . $this->key . '.txt'));
+            $this->assertTrue(I::writeKeyFile($dir, $this->key));
+
+            $this->assertFalse(I::writeKeyFile($dir, '../outside'));
+            $this->assertFalse(is_file(\dirname($dir) . '/outside.txt'));
+
+            if (\function_exists('symlink') && @symlink($dir . '/security.txt', $dir . '/linkedkey1.txt')) {
+                $this->assertFalse(I::writeKeyFile($dir, 'linkedkey1'), 'a symbolic link is never followed');
+                $this->assertSame('Contact: mailto:security@example.com', file_get_contents($dir . '/security.txt'));
+                file_put_contents($dir . '/target.txt', 'linkedkey2');
+                symlink($dir . '/target.txt', $dir . '/linkedkey2.txt');
+                $this->assertFalse(I::keyFileMatches($dir, 'linkedkey2'), 'a symbolic link never counts as the key file');
+            }
+        } finally {
+            foreach (glob($dir . '/*') ?: [] as $file) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
+    }
+
     // D. Public ---------------------------------------------------------------------------------------------------
+
+    public function testRobotsInheritLikeCore(): void
+    {
+        // Empty means «inherit»: article (or other target), then menu item, then global configuration.
+        $this->assertSame('noindex, follow', I::effectiveRobots('', '', 'noindex, follow'));
+        $this->assertSame('noindex, nofollow', I::effectiveRobots('', 'noindex, nofollow', 'index, follow'));
+        $this->assertSame('index, follow', I::effectiveRobots('index, follow', 'noindex, nofollow', 'noindex, follow'));
+        $this->assertSame('', I::effectiveRobots('', ' ', ''));
+        $this->assertFalse(I::mayIndex(I::effectiveRobots('', '', 'noindex, follow')));
+        $this->assertTrue(I::mayIndex(I::effectiveRobots('', '', '')));
+    }
+
+    public function testMenuTargetsAreCheckedOrSkippedWhenNotProvable(): void
+    {
+        $kind = static fn (string $link): string => I::menuTarget($link)['kind'] . ':' . I::menuTarget($link)['id'];
+
+        $this->assertSame('article:5', $kind('index.php?option=com_content&view=article&id=5'));
+        $this->assertSame('category:9', $kind('index.php?option=com_content&view=category&layout=blog&id=9'));
+        $this->assertSame('none:0', $kind('index.php?option=com_content&view=featured'));
+        $this->assertSame('none:0', $kind('index.php?option=com_content&view=categories&id=0'));
+        $this->assertSame('category:12', $kind('index.php?option=com_contact&view=category&id=12'));
+        $this->assertSame('contact:3', $kind('index.php?option=com_contact&view=contact&id=3'));
+        $this->assertSame('product:7', $kind('index.php?option=com_j2store&view=products&task=view&id=7'));
+        $this->assertSame('product:7', $kind('index.php?option=com_j2commerce&view=product&id=7'));
+        $this->assertSame('none:0', $kind('index.php?option=com_j2store&view=products'));
+        $this->assertSame('none:0', $kind('index.php?option=com_users&view=login'));
+        $this->assertSame('com_contact', I::menuTarget('index.php?option=com_contact&view=category&id=12')['option']);
+
+        // A record of a component whose visibility is not checked here: never submitted.
+        foreach (['index.php?option=com_tags&view=tag&id[0]=2', 'index.php?option=com_other&view=item&id=4',
+            'index.php?option=com_content&view=article', 'index.php?option=com_contact&view=contact&id=x'] as $link) {
+            $this->assertSame('unknown', I::menuTarget($link)['kind'], $link);
+        }
+    }
 
     public function testPublicNow(): void
     {
@@ -223,7 +314,7 @@ final class IndexNowTest extends TestCase
         // Maintainer-approved exception: the protocol-neutral shared endpoint, only as the manifest default.
         $this->assertMatchesRegularExpression('~name="endpoint"[^>]*default="https://api\.indexnow\.org/indexnow"~s', $xml);
         $this->assertSame('https://api.indexnow.org/indexnow', I::normalizeEndpoint('https://api.indexnow.org/indexnow'));
-        $this->assertSame(I::OK, I::decide('https://www.example.com/', '', $this->key, 'https://api.indexnow.org/indexnow'));
+        $this->assertSame(I::OK, self::decide('https://www.example.com/', '', $this->key, 'https://api.indexnow.org/indexnow'));
 
         $code = $xml . self::plugin('src/Extension/IndexNow.php') . self::plugin('src/Support/IndexNow.php');
         $this->assertDoesNotMatchRegularExpression('~[0-9a-f]{32}~', $code);
@@ -254,7 +345,33 @@ final class IndexNowTest extends TestCase
 
         $this->assertStringContainsString('&& $this->categoryPublic((int) $row->catid)', $ext);
         $this->assertStringContainsString("'c.level') . ' > 0'", $ext);
-        $this->assertStringContainsString('|| !$this->menuTargetPublic((string) $row->link)', $ext);
+        $this->assertStringContainsString('$target = $this->menuTargetRobots((string) $row->link);', $ext);
+        $this->assertStringContainsString('if ($target === null || !Rules::mayIndex(Rules::effectiveRobots($target, $robots, $this->globalRobots())))', $ext);
+    }
+
+    public function testArticlesAreRoutedThroughAGuestMenuItemWithInheritedRobots(): void
+    {
+        $ext = self::plugin('src/Extension/IndexNow.php');
+
+        $this->assertStringContainsString("->where(\$db->quoteName('access') . ' = 1')", $ext);
+        $this->assertStringContainsString(". '&Itemid=' . (int) \$item->id;", $ext);
+        $this->assertStringContainsString('Rules::effectiveRobots($row->robots, $item->robots, $this->globalRobots())', $ext);
+        $this->assertStringContainsString("get('robots', '')", $ext);
+    }
+
+    public function testTheRequestOriginIsCheckedAndTheOldKeyFileGoesOnlyAfterTheSave(): void
+    {
+        $ext = self::plugin('src/Extension/IndexNow.php');
+
+        $this->assertStringContainsString('$endpoint, $this->requestOrigin());', $ext);
+        $this->assertStringContainsString("Uri::getInstance()->toString(['scheme', 'host', 'port'])", $ext);
+
+        $before = substr($ext, strpos($ext, 'function onExtensionBeforeSave'), strpos($ext, 'function onExtensionAfterSave') - strpos($ext, 'function onExtensionBeforeSave'));
+        $after  = substr($ext, strpos($ext, 'function onExtensionAfterSave'), strpos($ext, 'function arg(') - strpos($ext, 'function onExtensionAfterSave'));
+
+        $this->assertStringNotContainsString('unlink', $before);
+        $this->assertStringNotContainsString('file_put_contents', $ext);
+        $this->assertLessThan(strpos($after, '@unlink('), strpos($after, 'Rules::writeKeyFile(JPATH_ROOT, $key)'));
     }
 
     public function testTheLogNeverCarriesTheKey(): void

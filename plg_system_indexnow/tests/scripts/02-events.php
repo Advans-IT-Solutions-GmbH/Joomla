@@ -29,6 +29,7 @@ $log = static fn (): string => is_file($logFile) ? (string) file_get_contents($l
 $keyFiles = static fn (): array => array_values(preg_grep('~/[0-9a-f]{32}\.txt$~', glob(JPATH_ROOT . '/*.txt') ?: []));
 $articleId = 0;
 $created = [];
+$menuIds = [];
 
 try {
     // Key and key file.
@@ -46,6 +47,15 @@ try {
     indexnowAssert($newKey !== $key && (bool) preg_match('~^[0-9a-f]{32}$~', $newKey), 'An invalid key is replaced by a new one');
     indexnowAssert(!is_file(JPATH_ROOT . '/' . $key . '.txt') && is_file(JPATH_ROOT . '/' . $newKey . '.txt'),
         'A changed key removes the old key file and writes the new one');
+
+    // A custom key whose file name belongs to an unrelated file: that file stays, and so does the old key file.
+    $foreign = JPATH_ROOT . '/customkey1.txt';
+    file_put_contents($foreign, 'unrelated');
+    $created[] = $foreign;
+    $saveSettings($make(['key' => $newKey]), $table('indexnow', ['key' => 'customkey1']));
+    indexnowAssert(file_get_contents($foreign) === 'unrelated', 'An existing file with the name of the key file is never overwritten');
+    indexnowAssert(trim((string) file_get_contents(JPATH_ROOT . '/' . $newKey . '.txt')) === $newKey,
+        'The old key file stays while the new one could not be written');
 
     $other = $table('other', ['key' => '']);
     $before = $keyFiles();
@@ -104,9 +114,66 @@ try {
     $make($params + ['host' => 'www.example.com'])->onContentChangeState(new Event('onContentChangeState',
         ['context' => 'com_content.article', 'subject' => [$articleId], 'value' => 0]));
     indexnowAssert(substr($log(), $start) === '', 'Unpublishing in the list submits nothing and logs nothing');
+
+    // Robots: empty in the article inherits; a global noindex keeps the article out.
+    $globalRobots = (string) $app->get('robots', '');
+    $app->set('robots', 'noindex, follow');
+    $start = strlen($log());
+    $save($make($params + ['host' => 'www.example.com']));
+    $app->set('robots', $globalRobots);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'An article inheriting a global noindex yields no URL');
+
+    // Menu items for the fixture.
+    $menuItem = static function (string $link, int $access, string $params = '{}') use ($db, &$menuIds): int {
+        $row = (object) [
+            'menutype' => 'mainmenu', 'title' => 'IndexNow fixture', 'alias' => 'indexnow-' . bin2hex(random_bytes(4)), 'note' => '',
+            'path' => 'indexnow-fixture', 'link' => $link, 'type' => 'component', 'published' => 1, 'parent_id' => 1, 'level' => 1,
+            'component_id' => 0, 'browserNav' => 0, 'access' => $access, 'img' => '', 'template_style_id' => 0, 'params' => $params,
+            'lft' => 0, 'rgt' => 0, 'home' => 0, 'language' => '*', 'client_id' => 0,
+        ];
+        $db->insertObject('#__menu', $row, 'id');
+        $menuIds[] = (int) $row->id;
+
+        return (int) $row->id;
+    };
+    $guestItem = static function (IndexNow $plugin) use ($articleId, $db): ?int {
+        $article = $db->setQuery('SELECT id, catid, language FROM #__content WHERE id = ' . $articleId)->loadObject();
+        $item    = (new ReflectionMethod($plugin, 'guestMenuItem'))->invoke($plugin, $article);
+
+        return $item ? (int) $item->id : null;
+    };
+
+    // The route goes through a menu item a guest can open, never through a Registered one.
+    $registered = $menuItem('index.php?option=com_content&view=article&id=' . $articleId, 2);
+    $viaGuest   = $guestItem($make($params));
+    indexnowAssert($viaGuest !== null && $viaGuest !== $registered, 'A Registered menu item for the article is never used for its URL');
+    $publicItem = $menuItem('index.php?option=com_content&view=article&id=' . $articleId, 1);
+    indexnowAssert($guestItem($make($params)) === $publicItem, 'A public menu item for exactly the article is preferred');
+
+    $menuSave = static function (IndexNow $plugin, int $id): void {
+        $plugin->onContentAfterSave(new Event('onContentAfterSave', ['context' => 'com_menus.item', 'subject' => (object) ['id' => $id], 'isNew' => false]));
+    };
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $publicItem);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'A public menu item with a public article yields its URL');
+
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_contact&view=contact&id=999999', 1));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A public menu item for a contact that is not public yields no URL');
+
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_other&view=item&id=4', 1));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A menu item whose target cannot be checked yields no URL');
+
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_content&view=featured', 1, '{"robots":"noindex, follow"}'));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A menu item with noindex yields no URL');
 } finally {
     if ($articleId > 0) {
         $db->setQuery('DELETE FROM #__content WHERE id = ' . $articleId)->execute();
+    }
+    foreach ($menuIds as $id) {
+        $db->setQuery('DELETE FROM #__menu WHERE id = ' . (int) $id)->execute();
     }
     foreach ($created as $file) {
         @unlink($file);

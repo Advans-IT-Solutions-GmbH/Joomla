@@ -95,7 +95,7 @@ longer needed.
 |---|---|---|
 | IndexNow endpoint | `https://api.indexnow.org/indexnow` | https URL the submissions are posted to. While it is empty, nothing is submitted. See [Default endpoint](#default-endpoint). |
 | Host | empty | Empty: the host of the site URL. With a host entered, the plugin submits only while the site runs under exactly this host. |
-| Key | empty | Created on save when empty or invalid (32 hexadecimal characters). Empty the field and save for a new key; the old key file is removed. |
+| Key | empty | Created on save when empty or invalid (32 hexadecimal characters). Empty the field and save for a new key. The key file is created exclusively and never over another file of that name (for example `security.txt` for the key `security`); the old key file is removed only after the save, once the new one holds the new key. |
 | Submit articles | Yes | Articles saved in the backend or the frontend editor and articles published in the list. |
 | Submit menu items | Yes | Site menu items of type component, saved or published in the list. |
 | Submit shop products | No | Also the product page of an enabled J2Store (`com_j2store`) or J2Commerce 6 (`com_j2commerce`) product whose article is submitted. Without an enabled shop component it does nothing. |
@@ -106,17 +106,24 @@ longer needed.
   `com_content.article`, `com_content.form` and `com_menus.item`; `onExtensionBeforeSave` and
   `onExtensionAfterSave` for the plugin's own row (key and key file).
 - Only public pages are submitted: published, access «Public», start of publishing not in the
-  future, not expired, robots without `noindex`. An article also needs a published, public category
-  chain. A menu item must be a component item, and an article or category it points to must be
-  public as well.
+  future, not expired, robots without `noindex`. An empty robots value inherits as in core: the
+  article (or other target), then the menu item, then the global configuration. An article also needs
+  a published, public category chain. A menu item must be a component item, and its target must be
+  public as well (`Support/IndexNow::menuTarget()`): articles, contacts, categories of both and J2Store
+  or J2Commerce products with their article are checked; a view without a record of its own (featured,
+  archive, a list) follows the menu item; a menu item for any other record is not submitted, because its
+  public visibility cannot be established.
 - URLs are built with the site router (`Route::link('site', …)`) and made absolute on the reported
-  host. Only https URLs of exactly that host are sent, without fragment and without duplicates, at
+  host. An article is routed with an explicit `Itemid` of a menu item a guest can open (for exactly the
+  article, else for its category or the nearest parent, else the home item of its language), so the
+  view levels of the user who saves never decide the URL; without such an item it is not submitted. Only https URLs of exactly that host are sent, without fragment and without duplicates, at
   most 10,000 per submission, and each URL at most once per request.
 - The submission leaves the site only when the key is valid, an https endpoint is set, the site runs
-  over https in the root of the reported host and the key file in the site root holds the key
-  (`Support/IndexNow::decide()` plus the key file check). Otherwise the plugin writes the reason to
-  its log and stops: `no_key`, `no_endpoint`, `no_host`, `not_https`, `not_site_root`, `other_host`,
-  `no_key_file`, `no_urls`.
+  over https in the root of the reported host, the request itself arrived over https on that host
+  (`Uri::root()` follows `live_site`, so a copy that kept it is caught by the request origin) and the
+  key file in the site root holds the key (`Support/IndexNow::decide()` plus the key file check).
+  Otherwise the plugin writes the reason to its log and stops: `no_key`, `no_endpoint`, `no_host`,
+  `not_https`, `not_site_root`, `other_host`, `request_other_origin`, `no_key_file`, `no_urls`.
 - The POST has a 5-second timeout. HTTP 200 and 202 count as success. A failure is logged and shown
   as a warning in the administrator; it never stops the save.
 - Shop products: the plugin reads the enabled products whose `product_source` is `com_content` and

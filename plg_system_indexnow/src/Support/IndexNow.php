@@ -18,8 +18,10 @@ namespace Advans\Plugin\System\IndexNow\Support;
  *
  *  - A submission leaves the site only from the host it reports for: the host of the running site
  *    (Uri::root()) must be the configured host, or, when no host is configured, the site's own host.
- *    A copy of the site under another host (staging, a local copy, a preview) never submits, even with
- *    the key of the live site from a restored database.
+ *    The origin of the actual request must be that host too, over https and without another port,
+ *    because Uri::root() follows the configured live_site. A copy of the site under another host
+ *    (staging, a local copy, a preview) never submits, even with the key and live_site of the live site
+ *    from a restored database.
  *  - Only https addresses of exactly that host are reported, and only from a site in the root of the
  *    host, because the key file must be reachable at https://<host>/<key>.txt.
  *  - The key is never shipped: the plugin creates it when its settings are saved and the field is empty,
@@ -39,6 +41,7 @@ final class IndexNow
     public const SKIP_NOT_HTTPS   = 'not_https';
     public const SKIP_NOT_ROOT    = 'not_site_root';
     public const SKIP_OTHER_HOST  = 'other_host';
+    public const SKIP_REQUEST     = 'request_other_origin';
     public const SKIP_NO_KEY_FILE = 'no_key_file';
     public const SKIP_NO_URLS     = 'no_urls';
 
@@ -120,8 +123,10 @@ final class IndexNow
      * @param  string  $configuredHost  plugin parameter, empty for the host of the site URL
      * @param  string  $key             plugin parameter
      * @param  string  $endpoint        plugin parameter
+     * @param  string  $requestOrigin   scheme, host and port of the actual request (not Uri::root(), which
+     *                                  follows live_site), empty outside a web request
      */
-    public static function decide(string $siteRoot, string $configuredHost, string $key, string $endpoint): string
+    public static function decide(string $siteRoot, string $configuredHost, string $key, string $endpoint, string $requestOrigin): string
     {
         if (!self::isValidKey($key)) {
             return self::SKIP_NO_KEY;
@@ -153,6 +158,17 @@ final class IndexNow
             return self::SKIP_OTHER_HOST;
         }
 
+        // Uri::root() is the configured live_site when one is set. The request itself must come in over https on
+        // exactly this host and the standard port, otherwise a copy that kept live_site would pass.
+        $request = strtolower(trim($requestOrigin));
+        $port    = parse_url($request, PHP_URL_PORT);
+
+        if (!str_starts_with($request, 'https://') || ($port !== null && $port !== 443)
+            || trim((string) parse_url($request, PHP_URL_PATH), '/') !== '' || parse_url($request, PHP_URL_USER) !== null
+            || self::normalizeHost($request) !== $host) {
+            return self::SKIP_REQUEST;
+        }
+
         return self::OK;
     }
 
@@ -165,7 +181,115 @@ final class IndexNow
 
         $file = rtrim($siteRootPath, '/\\') . '/' . self::keyFileName($key);
 
-        return is_file($file) && trim((string) @file_get_contents($file)) === $key;
+        return !is_link($file) && is_file($file) && trim((string) @file_get_contents($file)) === $key;
+    }
+
+    /**
+     * Writes the key file, never over anything else: an existing file with exactly the key is kept, any other
+     * existing entry of that name (another file such as security.txt, a symbolic link, a directory) is left
+     * alone and the result is false. A new file is created exclusively.
+     */
+    public static function writeKeyFile(string $siteRootPath, string $key): bool
+    {
+        if (!self::isValidKey($key)) {
+            return false;
+        }
+
+        if (self::keyFileMatches($siteRootPath, $key)) {
+            return true;
+        }
+
+        $file = rtrim($siteRootPath, '/\\') . '/' . self::keyFileName($key);
+
+        if (file_exists($file) || is_link($file)) {
+            return false;
+        }
+
+        $handle = @fopen($file, 'x');
+
+        if ($handle === false) {
+            return false;
+        }
+
+        $ok = fwrite($handle, $key) === \strlen($key);
+        fclose($handle);
+
+        if (!$ok) {
+            @unlink($file);
+        }
+
+        return $ok && self::keyFileMatches($siteRootPath, $key);
+    }
+
+    /**
+     * The robots value that applies: the first one that is set, from the most specific level (article or other
+     * target) over the menu item to the global configuration. Empty at one level means «inherit», as in core.
+     */
+    public static function effectiveRobots(string ...$levels): string
+    {
+        foreach ($levels as $robots) {
+            if (trim($robots) !== '') {
+                return trim($robots);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * What a site menu item of type component shows, so its target can be checked on its own:
+     *  - article (com_content), contact (com_contact), product (com_j2store, com_j2commerce): one record by id
+     *  - category: a category of com_content or com_contact by id (also «categories» with a parent id)
+     *  - none: a view without a record of its own (featured, archive, a list without id, a form); the menu
+     *    item decides
+     *  - unknown: any other view or component that names a record (id, catid, …). Its public visibility
+     *    cannot be established here, so it is not submitted.
+     *
+     * @return array{kind: string, option: string, id: int}
+     */
+    public static function menuTarget(string $link): array
+    {
+        parse_str((string) parse_url($link, PHP_URL_QUERY), $q);
+
+        $option = \is_string($q['option'] ?? null) ? $q['option'] : '';
+        $view   = \is_string($q['view'] ?? null) ? $q['view'] : '';
+        $id     = \is_scalar($q['id'] ?? null) ? (int) $q['id'] : 0;
+        $out    = static fn (string $kind, int $id = 0): array => ['kind' => $kind, 'option' => $option, 'id' => $id];
+
+        if (\in_array($option, ['com_content', 'com_contact'], true)) {
+            if ($view === 'categories') {
+                // All categories from the root: core lists only what the visitor may see.
+                return $id > 1 ? $out('category', $id) : $out('none');
+            }
+
+            if ($view === 'category') {
+                return $id > 0 ? $out('category', $id) : $out('unknown');
+            }
+
+            if (($option === 'com_content' && $view === 'article') || ($option === 'com_contact' && $view === 'contact')) {
+                return $id > 0 ? $out($option === 'com_content' ? 'article' : 'contact', $id) : $out('unknown');
+            }
+        }
+
+        if (($option === 'com_j2store' && ($view === 'product' || ($view === 'products' && ($q['task'] ?? '') === 'view')))
+            || ($option === 'com_j2commerce' && $view === 'product')) {
+            return $id > 0 ? $out('product', $id) : $out('unknown');
+        }
+
+        // Any other parameter naming a record: not provable here.
+        foreach (array_keys($q) as $name) {
+            if (!\in_array($name, ['option', 'view', 'layout', 'task', 'Itemid', 'lang'], true)) {
+                return $out('unknown');
+            }
+        }
+
+        return $out('none');
+    }
+
+    /** May a page with this robots value be indexed? */
+    public static function mayIndex(string $robots): bool
+    {
+        return !preg_match('~\bnoindex\b~i', $robots);
     }
 
     /**
@@ -241,7 +365,7 @@ final class IndexNow
      */
     public static function isPublicNow(int $state, int $access, ?string $publishUp, ?string $publishDown, string $robots, \DateTimeImmutable $now): bool
     {
-        if ($state !== 1 || $access !== 1 || preg_match('~\bnoindex\b~i', $robots)) {
+        if ($state !== 1 || $access !== 1 || !self::mayIndex($robots)) {
             return false;
         }
 

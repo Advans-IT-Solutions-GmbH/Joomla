@@ -107,8 +107,8 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * The plugin's own settings are being saved: a missing or invalid key is replaced by a new one. The old
-     * key file is removed when the key changes.
+     * The plugin's own settings are being saved: a missing or invalid key is replaced by a new one. Nothing is
+     * removed here: the save can still fail, and the stored key must keep its key file.
      */
     public function onExtensionBeforeSave(Event $event): void
     {
@@ -122,19 +122,16 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $key    = trim((string) $params->get('key', ''));
 
         if (!Rules::isValidKey($key)) {
-            $key = Rules::generateKey();
-            $params->set('key', $key);
+            $params->set('key', Rules::generateKey());
             $table->params = $params->toString();
-        }
-
-        $old = trim((string) $this->params->get('key', ''));
-
-        if ($old !== $key && Rules::keyFileMatches(JPATH_ROOT, $old)) {
-            @unlink(JPATH_ROOT . '/' . Rules::keyFileName($old));
         }
     }
 
-    /** After the plugin's own settings are saved: key file in the site root. */
+    /**
+     * After the plugin's own settings are saved: key file in the site root, created exclusively and never over
+     * another file of that name. Only once the new key file holds the new key is the key file of the previous
+     * key removed.
+     */
     public function onExtensionAfterSave(Event $event): void
     {
         $table = $this->arg($event, 'subject', 1) ?? $this->arg($event, 'table', 1);
@@ -145,13 +142,22 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
 
         $key = trim((string) (new Registry((string) $table->params))->get('key', ''));
 
-        if (!Rules::isValidKey($key) || Rules::keyFileMatches(JPATH_ROOT, $key)) {
+        if (!Rules::isValidKey($key)) {
             return;
         }
 
-        if (@file_put_contents(JPATH_ROOT . '/' . Rules::keyFileName($key), $key) === false) {
+        if (!Rules::writeKeyFile(JPATH_ROOT, $key)) {
             $this->getApplication()->enqueueMessage($this->getApplication()->getLanguage()->_('PLG_SYSTEM_INDEXNOW_KEYFILE_FAILED'), 'warning');
             $this->log('key file not written', Log::WARNING);
+
+            return;
+        }
+
+        // $this->params still holds the settings loaded before this save.
+        $old = trim((string) $this->params->get('key', ''));
+
+        if ($old !== $key && Rules::keyFileMatches(JPATH_ROOT, $old)) {
+            @unlink(JPATH_ROOT . '/' . Rules::keyFileName($old));
         }
     }
 
@@ -177,7 +183,9 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * URLs of public articles and, if enabled, of their shop products.
+     * URLs of public articles and, if enabled, of their shop products. Each article is routed through a menu
+     * item a guest can open (guestMenuItem()), never through the editor's view levels, and its robots value is
+     * resolved as core does: article, then that menu item, then the global configuration.
      *
      * @param  int[]  $ids
      *
@@ -193,9 +201,16 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $public = [];
 
         foreach ($this->publicArticles($ids) as $row) {
+            $item = $this->guestMenuItem($row);
+
+            if ($item === null || !Rules::mayIndex(Rules::effectiveRobots($row->robots, $item->robots, $this->globalRobots()))) {
+                continue;
+            }
+
             $public[] = (int) $row->id;
             $link     = 'index.php?option=com_content&view=article&id=' . (int) $row->id . '&catid=' . (int) $row->catid
-                . ($row->language !== '*' && $row->language !== '' ? '&lang=' . rawurlencode((string) $row->language) : '');
+                . ($row->language !== '*' && $row->language !== '' ? '&lang=' . rawurlencode((string) $row->language) : '')
+                . '&Itemid=' . (int) $item->id;
             $urls[] = $this->siteUrl($link);
         }
 
@@ -218,32 +233,11 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
      */
     private function productLinks(array $articleIds): array
     {
-        $db    = $this->getDatabase();
         $links = [];
 
-        foreach (self::SHOPS as $option => $shop) {
-            if (!ComponentHelper::isEnabled($option)) {
-                continue;
-            }
-
-            $query = $this->query()
-                ->select($db->quoteName($shop['id'], 'id'))
-                ->from($db->quoteName($shop['table']))
-                ->where($db->quoteName('product_source') . ' = ' . $db->quote('com_content'))
-                ->where($db->quoteName('enabled') . ' = 1')
-                ->whereIn($db->quoteName('product_source_id'), $articleIds, ParameterType::INTEGER);
-
-            try {
-                $ids = $db->setQuery($query)->loadColumn();
-            } catch (\Throwable $e) {
-                // A shop component without its products table: nothing to report for it.
-                $this->log('products of ' . $option . ' not readable: ' . \get_class($e), Log::WARNING);
-
-                continue;
-            }
-
-            foreach ($ids as $id) {
-                $links[] = Rules::productLink($option, (int) $id);
+        foreach (array_keys(self::SHOPS) as $option) {
+            foreach ($this->enabledProducts($option, 'product_source_id', $articleIds) as $product) {
+                $links[] = Rules::productLink($option, (int) $product->id);
             }
         }
 
@@ -251,12 +245,46 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * Articles that are public and indexable now, including their category and its parents (published,
-     * access «Public»).
+     * Enabled products of one shop whose source is an article, by product id or by article id. A shop that is
+     * not installed or not enabled, or a missing products table, yields none.
+     *
+     * @param  string  $column  'id' (product ids) or 'product_source_id' (article ids)
+     * @param  int[]   $ids
+     *
+     * @return object[]  rows with id and article
+     */
+    private function enabledProducts(string $option, string $column, array $ids): array
+    {
+        if ($ids === [] || !isset(self::SHOPS[$option]) || !ComponentHelper::isEnabled($option)) {
+            return [];
+        }
+
+        $db    = $this->getDatabase();
+        $shop  = self::SHOPS[$option];
+        $query = $this->query()
+            ->select([$db->quoteName($shop['id'], 'id'), $db->quoteName('product_source_id', 'article')])
+            ->from($db->quoteName($shop['table']))
+            ->where($db->quoteName('product_source') . ' = ' . $db->quote('com_content'))
+            ->where($db->quoteName('enabled') . ' = 1')
+            ->whereIn($db->quoteName($column === 'id' ? $shop['id'] : 'product_source_id'), $ids, ParameterType::INTEGER);
+
+        try {
+            return $db->setQuery($query)->loadObjectList();
+        } catch (\Throwable $e) {
+            // A shop component without its products table: nothing to report for it.
+            $this->log('products of ' . $option . ' not readable: ' . \get_class($e), Log::WARNING);
+
+            return [];
+        }
+    }
+
+    /**
+     * Articles that are public now, including their category and its parents (published, access «Public»).
+     * The robots value is returned, not judged: it may inherit from the menu item and the configuration.
      *
      * @param  int[]  $ids
      *
-     * @return object[]  rows with id, catid, language
+     * @return object[]  rows with id, catid, language, robots (the article's own, empty = inherit)
      */
     private function publicArticles(array $ids): array
     {
@@ -273,9 +301,9 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $out = [];
 
         foreach ($db->setQuery($query)->loadObjectList() as $row) {
-            $robots = (string) (new Registry((string) $row->metadata))->get('robots', '');
+            $row->robots = trim((string) (new Registry((string) $row->metadata))->get('robots', ''));
 
-            if (Rules::isPublicNow((int) $row->state, (int) $row->access, $row->publish_up, $row->publish_down, $robots, $now)
+            if (Rules::isPublicNow((int) $row->state, (int) $row->access, $row->publish_up, $row->publish_down, '', $now)
                 && $this->categoryPublic((int) $row->catid)) {
                 $out[] = $row;
             }
@@ -284,61 +312,189 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         return $out;
     }
 
-    /** Category and all its parents published and with access «Public»? A missing category: no. */
-    private function categoryPublic(int $catid): bool
+    /**
+     * Ids of the category and all its parents, nearest first, when every one of them is published and has
+     * access «Public». Empty for a missing category or one that is not public.
+     *
+     * @return int[]
+     */
+    private function publicCategoryChain(int $catid, string $extension = 'com_content'): array
     {
         if ($catid <= 0) {
-            return false;
+            return [];
         }
 
         $db    = $this->getDatabase();
         $query = $this->query()
-            ->select($db->quoteName(['c.published', 'c.access']))
+            ->select($db->quoteName(['c.id', 'c.published', 'c.access']))
             ->from($db->quoteName('#__categories', 'c'))
             ->join('INNER', $db->quoteName('#__categories', 't'), $db->quoteName('t.lft') . ' BETWEEN ' . $db->quoteName('c.lft') . ' AND ' . $db->quoteName('c.rgt'))
             ->where($db->quoteName('t.id') . ' = :catid')
-            ->where($db->quoteName('c.extension') . ' = ' . $db->quote('com_content'))
+            ->where($db->quoteName('c.extension') . ' = :extension')
             ->where($db->quoteName('c.level') . ' > 0')
-            ->bind(':catid', $catid, ParameterType::INTEGER);
+            ->order($db->quoteName('c.level') . ' DESC')
+            ->bind(':catid', $catid, ParameterType::INTEGER)
+            ->bind(':extension', $extension);
         $rows = $db->setQuery($query)->loadObjectList();
-
-        if ($rows === []) {
-            return false;
-        }
+        $ids  = [];
 
         foreach ($rows as $row) {
             if ((int) $row->published !== 1 || (int) $row->access !== 1) {
-                return false;
+                return [];
+            }
+
+            $ids[] = (int) $row->id;
+        }
+
+        return $ids;
+    }
+
+    /** Category and all its parents published and with access «Public»? A missing category: no. */
+    private function categoryPublic(int $catid, string $extension = 'com_content'): bool
+    {
+        return $this->publicCategoryChain($catid, $extension) !== [];
+    }
+
+    /**
+     * Site menu items a guest can open now: published, access «Public», within their publishing dates, of
+     * type component, in the given language or all languages.
+     *
+     * @return object[]  rows with id, link, home, language, robots
+     */
+    private function guestMenuItems(string $language): array
+    {
+        $db        = $this->getDatabase();
+        $languages = array_values(array_unique([$language === '' ? '*' : $language, '*']));
+        $query     = $this->query()
+            ->select($db->quoteName(['id', 'link', 'home', 'language', 'published', 'access', 'publish_up', 'publish_down', 'params']))
+            ->from($db->quoteName('#__menu'))
+            ->where($db->quoteName('client_id') . ' = 0')
+            ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
+            ->where($db->quoteName('published') . ' = 1')
+            ->where($db->quoteName('access') . ' = 1')
+            ->whereIn($db->quoteName('language'), $languages, ParameterType::STRING)
+            ->order($db->quoteName('lft') . ' ASC');
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $out = [];
+
+        foreach ($db->setQuery($query)->loadObjectList() as $row) {
+            if (Rules::isPublicNow((int) $row->published, (int) $row->access, $row->publish_up, $row->publish_down, '', $now)) {
+                $row->robots = trim((string) (new Registry((string) $row->params))->get('robots', ''));
+                $out[]       = $row;
             }
         }
 
-        return true;
+        return $out;
     }
 
     /**
-     * Is the target of a menu item public? An article must be public itself (publicArticles()), a category
-     * including its parents (categoryPublic()). Other targets have no publication state of their own, there
-     * the menu item decides.
+     * The menu item a guest reaches the article through, chosen explicitly so that the site router does not
+     * pick one by the view levels of the user who saves: a public item for exactly this article, otherwise one
+     * for its category or the nearest parent category, otherwise the public home item of its language. Items
+     * of the article's language come before items for all languages. Null when a guest has none.
      */
-    private function menuTargetPublic(string $link): bool
+    private function guestMenuItem(object $article): ?object
     {
-        parse_str((string) parse_url($link, PHP_URL_QUERY), $q);
+        $items = $this->guestMenuItems((string) $article->language);
+        $rank  = static fn (object $item): int => $item->language === '*' ? 1 : 0;
+        usort($items, static fn (object $a, object $b): int => $rank($a) <=> $rank($b));
 
-        if (($q['option'] ?? '') !== 'com_content') {
-            return true;
+        $find = static function (callable $match) use ($items): ?object {
+            foreach ($items as $item) {
+                if ($match(Rules::menuTarget((string) $item->link), $item)) {
+                    return $item;
+                }
+            }
+
+            return null;
+        };
+
+        $item = $find(static fn (array $t): bool => $t['kind'] === 'article' && $t['id'] === (int) $article->id);
+
+        foreach ($item === null ? $this->publicCategoryChain((int) $article->catid) : [] as $catid) {
+            $item = $find(static fn (array $t): bool => $t['kind'] === 'category' && $t['option'] === 'com_content' && $t['id'] === $catid);
+
+            if ($item !== null) {
+                break;
+            }
         }
 
-        $id = (int) ($q['id'] ?? 0);
+        return $item ?? $find(static fn (array $t, object $i): bool => (int) $i->home === 1);
+    }
 
-        return match ($q['view'] ?? '') {
-            'article'  => $this->publicArticles([$id]) !== [],
-            'category' => $this->categoryPublic($id),
-            default    => true,
-        };
+    /** The robots value of the global configuration, the last level of inheritance. */
+    private function globalRobots(): string
+    {
+        return trim((string) $this->getApplication()->get('robots', ''));
     }
 
     /**
-     * URLs of public site menu items (components only, no URL, separator or heading items).
+     * Is the target of a menu item public, and which robots value does it set itself? Null when it is not
+     * public or its visibility cannot be established (Rules::menuTarget()). Supported: articles, contacts,
+     * categories of both, and J2Store or J2Commerce products together with their article. A view without a
+     * record of its own: the menu item decides.
+     */
+    private function menuTargetRobots(string $link): ?string
+    {
+        $target = Rules::menuTarget($link);
+
+        switch ($target['kind']) {
+            case 'none':
+                return '';
+
+            case 'article':
+                $rows = $this->publicArticles([$target['id']]);
+
+                return $rows === [] ? null : (string) $rows[0]->robots;
+
+            case 'category':
+                return $this->categoryPublic($target['id'], $target['option']) ? '' : null;
+
+            case 'contact':
+                return $this->publicContactRobots($target['id']);
+
+            case 'product':
+                $products = $this->enabledProducts($target['option'], 'id', [$target['id']]);
+                $rows     = $products === [] ? [] : $this->publicArticles([(int) $products[0]->article]);
+
+                return $rows === [] ? null : (string) $rows[0]->robots;
+
+            default:
+                return null;
+        }
+    }
+
+    /** Robots value of a public contact (published, «Public», within its dates, public category), else null. */
+    private function publicContactRobots(int $id): ?string
+    {
+        if ($id <= 0) {
+            return null;
+        }
+
+        $db    = $this->getDatabase();
+        $query = $this->query()
+            ->select($db->quoteName(['id', 'catid', 'published', 'access', 'publish_up', 'publish_down', 'metadata']))
+            ->from($db->quoteName('#__contact_details'))
+            ->where($db->quoteName('id') . ' = :id')
+            ->bind(':id', $id, ParameterType::INTEGER);
+
+        try {
+            $row = $db->setQuery($query)->loadObject();
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if (!$row || !Rules::isPublicNow((int) $row->published, (int) $row->access, $row->publish_up, $row->publish_down, '', new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
+            || !$this->categoryPublic((int) $row->catid, 'com_contact')) {
+            return null;
+        }
+
+        return trim((string) (new Registry((string) $row->metadata))->get('robots', ''));
+    }
+
+    /**
+     * URLs of public site menu items (components only, no URL, separator or heading items) whose target is
+     * public as well. Robots: the target's own value, then the menu item's, then the global configuration.
      *
      * @param  int[]  $ids
      *
@@ -359,11 +515,15 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $urls = [];
 
         foreach ($db->setQuery($query)->loadObjectList() as $row) {
+            if ((int) $row->client_id !== 0 || $row->type !== 'component'
+                || !Rules::isPublicNow((int) $row->published, (int) $row->access, $row->publish_up, $row->publish_down, '', $now)) {
+                continue;
+            }
+
+            $target = $this->menuTargetRobots((string) $row->link);
             $robots = (string) (new Registry((string) $row->params))->get('robots', '');
 
-            if ((int) $row->client_id !== 0 || $row->type !== 'component'
-                || !Rules::isPublicNow((int) $row->published, (int) $row->access, $row->publish_up, $row->publish_down, $robots, $now)
-                || !$this->menuTargetPublic((string) $row->link)) {
+            if ($target === null || !Rules::mayIndex(Rules::effectiveRobots($target, $robots, $this->globalRobots()))) {
                 continue;
             }
 
@@ -378,6 +538,19 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     private function host(): string
     {
         return Rules::reportHost(Uri::root(), (string) $this->params->get('host', ''));
+    }
+
+    /**
+     * Scheme, host and port of the request being handled, from the server variables (Uri::getInstance()), not
+     * from Uri::root(), which follows live_site. Empty outside a web request.
+     */
+    private function requestOrigin(): string
+    {
+        if ((string) $this->getApplication()->getInput()->server->getString('HTTP_HOST', '') === '') {
+            return '';
+        }
+
+        return Uri::getInstance()->toString(['scheme', 'host', 'port']);
     }
 
     /** Site URL (site router, also in the administrator) on the reported host. */
@@ -396,7 +569,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $host     = $this->host();
         $key      = trim((string) $this->params->get('key', ''));
         $endpoint = Rules::normalizeEndpoint((string) $this->params->get('endpoint', ''));
-        $reason   = Rules::decide(Uri::root(), (string) $this->params->get('host', ''), $key, $endpoint);
+        $reason   = Rules::decide(Uri::root(), (string) $this->params->get('host', ''), $key, $endpoint, $this->requestOrigin());
         $urls     = array_values(array_diff(Rules::filterUrls($urls, $host), $this->sent));
 
         if ($reason === Rules::OK && !Rules::keyFileMatches(JPATH_ROOT, $key)) {
