@@ -148,3 +148,50 @@ function osmap_make_item(array $props): object
     }
     return $item;
 }
+
+/**
+ * The URL prefix (e.g. '/en', or '') Joomla serves a language-neutral ('*') item
+ * under on this site: the default site language's SEF code while
+ * plg_system_languagefilter is enabled and does not drop the default prefix,
+ * nothing otherwise. Read straight from the database as an oracle independent of
+ * the plugin, because the stacks differ (the production-like lane has the filter
+ * on, the standard lanes have it off).
+ */
+function osmap_wildcard_url_prefix(\Joomla\Database\DatabaseInterface $db): string
+{
+    $q = static fn () => method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+
+    $filter = $db->setQuery(
+        $q()->select([$db->quoteName('enabled'), $db->quoteName('params')])
+            ->from($db->quoteName('#__extensions'))
+            ->where($db->quoteName('type') . ' = ' . $db->quote('plugin'))
+            ->where($db->quoteName('folder') . ' = ' . $db->quote('system'))
+            ->where($db->quoteName('element') . ' = ' . $db->quote('languagefilter'))
+    )->loadObject();
+
+    if (!$filter || (int) $filter->enabled !== 1) {
+        return '';
+    }
+
+    $filterParams = json_decode((string) $filter->params, true) ?: [];
+    if ((int) ($filterParams['remove_default_prefix'] ?? 0) === 1) {
+        return '';
+    }
+
+    $languageParams = json_decode((string) $db->setQuery(
+        $q()->select($db->quoteName('params'))
+            ->from($db->quoteName('#__extensions'))
+            ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
+            ->where($db->quoteName('element') . ' = ' . $db->quote('com_languages'))
+    )->loadResult(), true) ?: [];
+    $default = (string) ($languageParams['site'] ?? 'en-GB');
+
+    $sef = (string) $db->setQuery(
+        $q()->select($db->quoteName('sef'))
+            ->from($db->quoteName('#__languages'))
+            ->where($db->quoteName('lang_code') . ' = ' . $db->quote($default))
+            ->where($db->quoteName('published') . ' = 1')
+    )->loadResult();
+
+    return $sef !== '' ? '/' . $sef : '';
+}
