@@ -523,6 +523,13 @@ final class AttributionTest extends TestCase
             'number, underscores and commas' => ['099_123,45:67'],
             'number, full-width digits' => [rawurlencode("\u{FF10}\u{FF19}\u{FF19}\u{FF11}\u{FF12}\u{FF13}\u{FF14}\u{FF15}\u{FF16}\u{FF17}")],
             'number, zero-width characters between the digits' => ['0%E2%80%8B9%E2%80%8B9%E2%80%8B1%E2%80%8B2%E2%80%8B3%E2%80%8B4%E2%80%8B5%E2%80%8B6'],
+            'number, mathematical digits as pairs of surrogate escapes' => [str_repeat('\uD835\uDFCE', 10)],
+            'number, mathematical digits as pairs of percent-u surrogate escapes' => [str_repeat('%uD835%uDFCF', 10)],
+            'number, mathematical digits as mixed pairs of surrogate escapes' => [str_repeat('%ud835\udfd0', 10)],
+            'number, surrogate pairs encoded again' => [rawurlencode(str_repeat('\uD835\uDFCE', 10))],
+            'number, mathematical digits as braced escapes' => [str_repeat('\u{1D7CE}', 10)],
+            'number, single surrogates between the digits' => ['099\uD835123\uDFCE45%uD83567'],
+            'number, braced escapes of digits' => ['\u{30}\u{39}\u{39}\u{31}\u{32}\u{33}\u{34}\u{35}\u{36}\u{37}'],
             'address, backslash escape of the at sign' => ['anna\u0040example.org'],
             'address, hexadecimal backslash escape of the at sign' => ['anna\x40example.org'],
             'address, reference with leading zeros' => ['anna&#x0000040;example.org'],
@@ -556,7 +563,7 @@ final class AttributionTest extends TestCase
 
     public function testAnEncodedValueWithoutAnAddressOrNumberStaysAsItWasStored(): void
     {
-        foreach (['spring%20sale', 'caf%C3%A9', '50%25-off', '100%', 'a%2Bb', 'q&amp;a', 'launch-2026-11-16', 'webinar%2D20261116',
+        foreach (['spring%20sale', 'caf%C3%A9', '50%25-off', '100%', 'a%2Bb', 'q&amp;a', 'launch-2026-11-16', 'webinar%2D20261116', '%32%30%32%36%31%31%31%36', 'launch%2D%32%30%32%36%2D11%2D16', '&#50&#48&#50&#54&#49&#49&#49&#54', '%u0032%u0030%u0032%u0036-11-16', 'sale\u0032\u0030\u0032\u0036', '%2532%2530%2532%2536%2531%2531',
             '%u00E9t%u00E9', 'tom &amp; anna', '0', 'r%E9sum%E9'] as $value) {
             self::assertSame($value, Attribution::campaignValue($value, 255), $value);
         }

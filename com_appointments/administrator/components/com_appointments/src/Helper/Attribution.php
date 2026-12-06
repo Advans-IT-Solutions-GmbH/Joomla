@@ -62,6 +62,14 @@ final class Attribution
     private const UTF8_CHARACTER = '/[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}'
         . '|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}/';
 
+    /**
+     * The notations {@see self::decodeLayer()} opens. In a layer that is still encoded they stand for
+     * one character each and are no digits of the value: «%32%30%32%36» is the year 2026, not eight
+     * digits. {@see self::personal()} reads each of them as one letter there and sees what they
+     * stand for in the next layer.
+     */
+    private const ESCAPES = '/(?:%u|\\\\u)[0-9a-f]{4}|\\\\u\{[0-9a-f]{1,6}\}|\\\\x[0-9a-f]{2}|%[0-9a-f]{2}|&#(?:x[0-9a-f]+|[0-9]+);?/i';
+
     /** How many layers of encoding {@see self::personal()} opens before it gives up and reports personal data. */
     private const DECODE_ROUNDS = 5;
 
@@ -574,18 +582,20 @@ final class Attribution
      * stands and after each layer of decoding ({@see self::decodeLayer()}), until decoding changes
      * nothing. A value still encoded after {@see self::DECODE_ROUNDS} layers is no campaign name or
      * path anyone wrote by hand: it counts as personal, so in doubt more is redacted, never less.
+     * In a layer that is still encoded, the notations of the encoding are not read as digits
+     * ({@see self::ESCAPES}): an encoded date stays, an encoded number is found one layer further.
      */
     private static function personal(string $value): bool
     {
         for ($round = 0; ; $round++) {
-            if (self::personalText($value)) {
+            if (self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
                 return true;
             }
 
             $decoded = self::decodeLayer($value);
 
             if ($decoded === $value) {
-                return false;
+                return self::personalText($value);
             }
 
             if ($round === self::DECODE_ROUNDS) {
@@ -597,8 +607,10 @@ final class Attribution
     }
 
     /**
-     * One layer of encoding opened: percent-encoding, the escapes «%uXXXX», «\uXXXX» and «\xXX», and
-     * HTML character references. Numeric references are opened here, with or without their semicolon
+     * One layer of encoding opened: percent-encoding, the escapes «%uXXXX», «\uXXXX», «\u{X}» and
+     * «\xXX», and HTML character references. Two escapes that are a pair of UTF-16 surrogates are
+     * one character (the digits beyond the basic plane are written that way), a single surrogate is
+     * none. Numeric references are opened here, with or without their semicolon
      * and for every code point: PHP's own decoder leaves those of control characters as they are,
      * which would keep «099&#10;123» apart. A code point that does not exist yields nothing.
      */
@@ -611,8 +623,17 @@ final class Attribution
 
             return $character === false ? '' : $character;
         };
-        $value = preg_replace_callback('/(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
-            static fn (array $match): string => $character($match[1] !== '' ? $match[1] : ($match[2] ?? ''), 16), $value) ?? $value;
+        $value = preg_replace_callback(
+            '/(?:%u|\\\\u)(d[89ab][0-9a-f]{2})(?:%u|\\\\u)(d[c-f][0-9a-f]{2})|\\\\u\{([0-9a-f]{1,6})\}|(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
+            static function (array $match) use ($character): string {
+                if ($match[1] !== '') {
+                    return $character(dechex(0x10000 + ((hexdec($match[1]) - 0xD800) << 10) + hexdec($match[2]) - 0xDC00), 16);
+                }
+
+                return $character(($match[3] ?? '') . ($match[4] ?? '') . ($match[5] ?? ''), 16);
+            },
+            $value
+        ) ?? $value;
         $value = rawurldecode($value);
         $value = preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
             static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;

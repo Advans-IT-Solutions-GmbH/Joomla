@@ -104,7 +104,7 @@ class FieldTable extends Table
         $db->transactionStart();
 
         try {
-            if ((int) $this->eventtype_id < 1 || $this->lockEventTypes((int) $this->eventtype_id) === []) {
+            if ($this->lockEventTypes([(int) $this->eventtype_id]) === []) {
                 $db->transactionRollback();
                 $this->setError(Text::_('COM_APPOINTMENTS_FIELD_ERROR_REQUIRED'));
 
@@ -140,9 +140,12 @@ class FieldTable extends Table
      * Publishes, unpublishes or trashes fields from the list. Taking a field out of the trash makes
      * it a holder of its prefill value again, without check(): when another field of the event type
      * took the value meanwhile, or two fields of one request share it, nothing is changed and the
-     * operator is told which field holds the value. The rows of all event types are locked for the
-     * test and the write, in the order store() and the deletion of an event type lock them, so a save
-     * at the same moment cannot slip in between. A move into the trash needs no test.
+     * operator is told which field holds the value. The rows of the event types of the selected
+     * fields are locked for the test and the write, in the order of their IDs like everywhere else,
+     * so a save at the same moment cannot slip in between and bookings and fields of other event
+     * types are not held up. The selected fields are read again under these locks: when one of them
+     * moved to another event type meanwhile, the locks are taken anew for the event types found, and
+     * after two such rounds for all of them. A move into the trash needs no test.
      *
      * @throws \RuntimeException When a field would take a prefill value another field holds. The list
      *                           controller shows the message; a returned false would be reported
@@ -164,12 +167,32 @@ class FieldTable extends Table
         $db->transactionStart();
 
         try {
-            $this->lockEventTypes();
-            $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
-            $query->select($db->quoteName(['id', 'eventtype_id', 'prefill_key', 'published']))->from($db->quoteName('#__appointments_fields'))
-                ->where($db->quoteName('prefill_key') . ' <> ' . $db->quote(''))
-                ->order($db->quoteName('id'));
-            $rows = $db->setQuery((string) $query . ' FOR UPDATE')->loadAssocList();
+            $eventtypes = $this->eventTypesOf($ids, false);
+
+            for ($round = 0; ; $round++) {
+                $this->lockEventTypes($round < 2 ? $eventtypes : null);
+                $current = $this->eventTypesOf($ids, true);
+
+                if ($round === 2 || array_diff($current, $eventtypes) === []) {
+                    break;
+                }
+
+                $db->transactionRollback();
+                $db->transactionStart();
+                $eventtypes = $current;
+            }
+
+            $rows = [];
+
+            if ($current !== []) {
+                $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+                $query->select($db->quoteName(['id', 'eventtype_id', 'prefill_key', 'published']))->from($db->quoteName('#__appointments_fields'))
+                    ->where($db->quoteName('eventtype_id') . ' IN (' . implode(',', $current) . ')')
+                    ->where($db->quoteName('prefill_key') . ' <> ' . $db->quote(''))
+                    ->order($db->quoteName('id'));
+                $rows = $db->setQuery((string) $query . ' FOR UPDATE')->loadAssocList() ?: [];
+            }
+
             $holders = [];
             $restored = [];
 
@@ -249,20 +272,49 @@ class FieldTable extends Table
     }
 
     /**
-     * Locks the row of one event type, or of all of them (0), until the transaction ends, in the
-     * order of their IDs. Every writer of a prefill value takes this lock first, which is what makes
-     * «one field per value and event type» hold for writes at the same moment.
+     * The IDs of the event types the given fields belong to, in ascending order. $lock reads the
+     * committed rows inside a transaction and keeps them until it ends (publish()).
      *
-     * @return  int[]  The IDs of the locked rows: empty when the one event type does not exist.
+     * @param   int[]  $ids  IDs of fields, at least one.
+     *
+     * @return  int[]
      */
-    private function lockEventTypes(int $eventtypeId = 0): array
+    private function eventTypesOf(array $ids, bool $lock): array
     {
+        $db = $this->getDatabase();
+        $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+        $query->select($db->quoteName('eventtype_id'))->from($db->quoteName('#__appointments_fields'))
+            ->where($db->quoteName('id') . ' IN (' . implode(',', array_map('intval', $ids)) . ')')
+            ->order($db->quoteName('id'));
+        $eventtypes = array_values(array_unique(array_map('intval', $db->setQuery($lock ? (string) $query . ' FOR UPDATE' : $query)->loadColumn() ?: [])));
+        sort($eventtypes);
+
+        return $eventtypes;
+    }
+
+    /**
+     * Locks the rows of the given event types, or of all of them (null), until the transaction ends,
+     * in the order of their IDs. Every writer of a prefill value takes this lock first, which is what
+     * makes «one field per value and event type» hold for writes at the same moment.
+     *
+     * @param   int[]|null  $ids  IDs of event types, null for all.
+     *
+     * @return  int[]  The IDs of the locked rows: empty when none of the event types exists.
+     */
+    private function lockEventTypes(?array $ids = null): array
+    {
+        $ids = $ids === null ? null : array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0);
+
+        if ($ids === []) {
+            return [];
+        }
+
         $db = $this->getDatabase();
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
         $query->select($db->quoteName('id'))->from($db->quoteName('#__appointments_eventtypes'))->order($db->quoteName('id'));
 
-        if ($eventtypeId > 0) {
-            $query->where($db->quoteName('id') . ' = ' . $eventtypeId);
+        if ($ids !== null) {
+            $query->where($db->quoteName('id') . ' IN (' . implode(',', $ids) . ')');
         }
 
         return array_map('intval', $db->setQuery((string) $query . ' FOR UPDATE')->loadColumn() ?: []);
