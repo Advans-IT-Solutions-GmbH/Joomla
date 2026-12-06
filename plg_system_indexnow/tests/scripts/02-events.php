@@ -37,6 +37,7 @@ $articleId = 0;
 $created = [];
 $menuIds = [];
 $categoryMetadata = null;
+$liveSite = null;
 $shopExtension = 0;
 $shopTable = false;
 // ComponentHelper keeps the list of enabled components for the whole process.
@@ -287,9 +288,13 @@ try {
     indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 2 url(s)'), 'With only public, indexable shop menu items the product is reported again');
 
     // The submission itself, through a replaced transport: the site now answers as https://www.example.com.
+    // The configured site address decides the root, whatever script path the fixture runs under.
+    $liveSite = (string) $app->get('live_site', '');
     $_SERVER['HTTPS']     = 'on';
     $_SERVER['HTTP_HOST'] = 'www.example.com';
     $app->getInput()->server->set('HTTP_HOST', 'www.example.com');
+    $app->set('live_site', 'https://www.example.com');
+    \Joomla\CMS\Factory::getContainer()->get('config')->set('live_site', 'https://www.example.com');
     Uri::reset();
     indexnowAssert(Uri::root() === 'https://www.example.com/', 'The fixture answers as the reported https host for the submission tests');
 
@@ -364,6 +369,10 @@ try {
     $_SERVER['HTTP_HOST'] = 'localhost';
     unset($_SERVER['HTTPS']);
     $app->getInput()->server->set('HTTP_HOST', 'localhost');
+    if ($liveSite !== null) {
+        $app->set('live_site', $liveSite);
+        \Joomla\CMS\Factory::getContainer()->get('config')->set('live_site', $liveSite);
+    }
     Uri::reset();
 
     if ($categoryMetadata !== null) {
