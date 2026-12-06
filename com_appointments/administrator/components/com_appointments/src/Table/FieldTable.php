@@ -85,10 +85,134 @@ class FieldTable extends Table
     }
 
     /**
-     * The ID of another field of the same event type that already takes this value of a prefill link,
-     * 0 for none. A field in the trash (published -2) no longer counts.
+     * Stores the field. One field per event type holds a value of a prefill link, and check() tells
+     * the operator so, but two saves at the same moment both pass check(). A store that makes this
+     * field a holder (a value on a field that is not in the trash) therefore locks the row of its
+     * event type, tests again under that lock and writes in the same transaction, so only one of
+     * two such saves stores the value. A field that already holds its value in the database (a
+     * change of its order or label) makes no new holder and is stored without the test.
      */
-    private function prefillTaken(string $prefill): int
+    public function store($updateNulls = false)
+    {
+        $prefill = (string) ($this->prefill_key ?? '');
+
+        if ($prefill === '' || (int) $this->published < 0) {
+            return parent::store($updateNulls);
+        }
+
+        $db = $this->getDatabase();
+        $db->transactionStart();
+
+        try {
+            if ((int) $this->eventtype_id < 1 || $this->lockEventTypes((int) $this->eventtype_id) === []) {
+                $db->transactionRollback();
+                $this->setError(Text::_('COM_APPOINTMENTS_FIELD_ERROR_REQUIRED'));
+
+                return false;
+            }
+
+            $taken = $this->holdsPrefill($prefill) ? 0 : $this->prefillTaken($prefill, true);
+
+            if ($taken > 0) {
+                $db->transactionRollback();
+                $this->setError(Text::sprintf('COM_APPOINTMENTS_FIELD_ERROR_PREFILL_TAKEN', $taken));
+
+                return false;
+            }
+
+            if (!parent::store($updateNulls)) {
+                $db->transactionRollback();
+
+                return false;
+            }
+
+            $db->transactionCommit();
+        } catch (\Throwable $e) {
+            $db->transactionRollback();
+
+            throw $e;
+        }
+
+        return true;
+    }
+
+    /**
+     * Publishes, unpublishes or trashes fields from the list. Taking a field out of the trash makes
+     * it a holder of its prefill value again, without check(): when another field of the event type
+     * took the value meanwhile, or two fields of one request share it, nothing is changed and the
+     * operator is told which field holds the value. The rows of all event types are locked for the
+     * test and the write, in the order store() and the deletion of an event type lock them, so a save
+     * at the same moment cannot slip in between. A move into the trash needs no test.
+     *
+     * @throws \RuntimeException When a field would take a prefill value another field holds. The list
+     *                           controller shows the message; a returned false would be reported
+     *                           there as a success for «unpublish».
+     */
+    public function publish($pks = null, $state = 1, $userId = 0)
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($pks ?? [])), static fn (int $id): bool => $id > 0)));
+
+        if ($ids === [] && (int) $this->id > 0) {
+            $ids = [(int) $this->id];
+        }
+
+        if ((int) $state < 0 || $ids === []) {
+            return parent::publish($pks, $state, $userId);
+        }
+
+        $db = $this->getDatabase();
+        $db->transactionStart();
+
+        try {
+            $this->lockEventTypes();
+            $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+            $query->select($db->quoteName(['id', 'eventtype_id', 'prefill_key', 'published']))->from($db->quoteName('#__appointments_fields'))
+                ->where($db->quoteName('prefill_key') . ' <> ' . $db->quote(''))
+                ->order($db->quoteName('id'));
+            $rows = $db->setQuery((string) $query . ' FOR UPDATE')->loadAssocList();
+            $holders = [];
+            $restored = [];
+
+            foreach ($rows as $row) {
+                $slot = (int) $row['eventtype_id'] . ':' . $row['prefill_key'];
+
+                if ((int) $row['published'] >= 0) {
+                    $holders[$slot] ??= (int) $row['id'];
+                } elseif (in_array((int) $row['id'], $ids, true)) {
+                    $restored[] = [$slot, (int) $row['id']];
+                }
+            }
+
+            foreach ($restored as [$slot, $id]) {
+                if (isset($holders[$slot])) {
+                    throw new \RuntimeException(Text::sprintf('COM_APPOINTMENTS_FIELD_ERROR_PREFILL_TAKEN', $holders[$slot]));
+                }
+
+                $holders[$slot] = $id;
+            }
+
+            if (!parent::publish($pks, $state, $userId)) {
+                $db->transactionRollback();
+
+                return false;
+            }
+
+            $db->transactionCommit();
+        } catch (\Throwable $e) {
+            $db->transactionRollback();
+
+            throw $e;
+        }
+
+        return true;
+    }
+
+    /**
+     * The ID of another field of the same event type that already takes this value of a prefill link,
+     * 0 for none. A field in the trash (published -2) no longer counts. $lock reads the committed
+     * rows inside a transaction (store()), not the transaction's earlier view of them.
+     */
+    private function prefillTaken(string $prefill, bool $lock = false): int
     {
         $db = $this->getDatabase();
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
@@ -100,6 +224,47 @@ class FieldTable extends Table
             ->order($db->quoteName('id'))
             ->setLimit(1);
 
-        return (int) $db->setQuery($query)->loadResult();
+        return (int) $db->setQuery($lock ? (string) $query . ' FOR UPDATE' : $query)->loadResult();
+    }
+
+    /**
+     * Whether the stored row of this field already holds this prefill value for the same event type
+     * and is not in the trash. Read under the lock of store().
+     */
+    private function holdsPrefill(string $prefill): bool
+    {
+        if ((int) $this->id < 1) {
+            return false;
+        }
+
+        $db = $this->getDatabase();
+        $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+        $query->select($db->quoteName('id'))->from($db->quoteName('#__appointments_fields'))
+            ->where($db->quoteName('id') . ' = ' . (int) $this->id)
+            ->where($db->quoteName('eventtype_id') . ' = ' . (int) $this->eventtype_id)
+            ->where($db->quoteName('prefill_key') . ' = ' . $db->quote($prefill))
+            ->where($db->quoteName('published') . ' >= 0');
+
+        return (int) $db->setQuery((string) $query . ' FOR UPDATE')->loadResult() > 0;
+    }
+
+    /**
+     * Locks the row of one event type, or of all of them (0), until the transaction ends, in the
+     * order of their IDs. Every writer of a prefill value takes this lock first, which is what makes
+     * «one field per value and event type» hold for writes at the same moment.
+     *
+     * @return  int[]  The IDs of the locked rows: empty when the one event type does not exist.
+     */
+    private function lockEventTypes(int $eventtypeId = 0): array
+    {
+        $db = $this->getDatabase();
+        $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+        $query->select($db->quoteName('id'))->from($db->quoteName('#__appointments_eventtypes'))->order($db->quoteName('id'));
+
+        if ($eventtypeId > 0) {
+            $query->where($db->quoteName('id') . ' = ' . $eventtypeId);
+        }
+
+        return array_map('intval', $db->setQuery((string) $query . ' FOR UPDATE')->loadColumn() ?: []);
     }
 }
