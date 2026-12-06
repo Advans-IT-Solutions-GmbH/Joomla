@@ -3,6 +3,7 @@
 namespace Advans\Component\Appointments\Tests\Unit;
 
 use Advans\Component\Appointments\Administrator\Helper\Attribution;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class AttributionTest extends TestCase
@@ -448,6 +449,138 @@ final class AttributionTest extends TestCase
             'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         self::assertSame(Attribution::REDACTED, Attribution::campaign(Attribution::record($long, $this->submit(),
             $this->at('2026-11-16 08:30:00')))['utm_campaign'], 'The statistics check the value before cutting it');
+    }
+
+    /**
+     * Values a link can carry that show an e-mail address or a telephone number only once they are
+     * decoded: each must leave the record as `(redacted)`.
+     *
+     * @return  array<string, array{0: string}>
+     */
+    public static function encodedPersonalValues(): array
+    {
+        $digits = static fn (string $number, bool $upper): string => implode('', array_map(
+            static fn (string $char): string => '%' . ($upper ? strtoupper(bin2hex($char)) : bin2hex($char)), str_split($number)));
+        $nested = 'anna@example.org';
+
+        for ($layer = 0; $layer < 12; $layer++) {
+            $nested = rawurlencode($nested);
+        }
+
+        return [
+            'address, %40' => ['anna%40example.org'],
+            'address, every character encoded in lower case' => [strtolower($digits('anna@example.org', false))],
+            'address, every character encoded in upper case' => [$digits('anna@example.org', true)],
+            'address, encoded twice' => ['anna%2540example.org'],
+            'address, encoded three times' => ['anna%252540example.org'],
+            'address, mixed plain and encoded' => ['%61nna%40ex%61mple.org'],
+            'address, full-width at sign' => ['anna%EF%BC%A0example.org'],
+            'address, full-width at sign in lower case' => ['anna%ef%bc%a0example.org'],
+            'address, small at sign unencoded' => ["anna\u{FE6B}example.org"],
+            'address, %u0040' => ['anna%u0040example.org'],
+            'address, numeric character reference' => ['anna&#64;example.org'],
+            'address, hexadecimal character reference' => ['anna&#x40;example.org'],
+            'address, named character reference' => ['anna&commat;example.org'],
+            'address, character reference without semicolon' => ['anna&#64example.org'],
+            'address, hexadecimal character reference without semicolon' => ['anna&#x40.example.org'],
+            'address, encoded character reference' => ['anna%26%2364%3Bexample.org'],
+            'address, next to bytes that are no UTF-8' => ['anna%FF%40example.org'],
+            'address, character reference next to bytes that are no UTF-8' => ['anna%FF&#64;example.org'],
+            'address, encoded percent sign of its escape' => ['anna&#37;40example.org'],
+            'address, more layers than are opened' => [$nested],
+            'number, runs of encoded spaces' => ['099%20%20%20123%20%20%2045%20%20%2067'],
+            'number, encoded digits in lower case' => [$digits('0991234567', false)],
+            'number, encoded digits in upper case' => [$digits('+41991234567', true)],
+            'number, encoded digits encoded again' => [rawurlencode($digits('0991234567', true))],
+            'number, some digits encoded' => ['09%39123%34567'],
+            'number, encoded spaces' => ['099%20123%2045%2067'],
+            'number, plus signs for spaces' => ['099+123+45+67'],
+            'number, encoded hyphens in both cases' => ['099%2D123%2d45%2D67'],
+            'number, encoded plus and spaces' => ['%2B41%2099%20123%2045%2067'],
+            'number, mixed separators and encodings' => ['09%39 123%2045+67'],
+            'number, control characters between the digits' => ['099%0A123%0945%0D67'],
+            'number, no-break spaces between the digits' => ['099%C2%A0123%C2%A045%C2%A067'],
+            'number, digits of another script' => [rawurlencode("\u{0660}\u{0669}\u{0669}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}")],
+            'number, next to bytes that are no UTF-8' => ['%FF099%20123%2045%2067'],
+        ];
+    }
+
+    #[DataProvider('encodedPersonalValues')]
+    public function testAnEncodedAddressOrNumberNeverLeavesTheRecord(string $value): void
+    {
+        $record = fn (string $uri): array => Attribution::record(Attribution::visit(null, $this->request($uri, 'https://www.linkedin.com/'),
+            $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame(Attribution::REDACTED, Attribution::campaignValue($value, 255));
+        self::assertSame(Attribution::REDACTED, Attribution::campaignValue($value, Attribution::AGGREGATE_LENGTH));
+        self::assertSame(Attribution::REDACTED, Attribution::campaignValue('spring-' . $value . '-sale', 255), 'Inside other text');
+
+        // The query string: the campaign parameters for the CRM and for the statistics.
+        $query = $record('/lp?utm_source=linkedin&utm_campaign=' . rawurlencode($value) . '&utm_term=' . rawurlencode('kept ' . $value));
+        self::assertSame($value, $query['last_touch']['parameters']['utm_campaign'], 'The encrypted record keeps what the link carried');
+        self::assertSame(['linkedin', Attribution::REDACTED, Attribution::REDACTED],
+            [Attribution::utm($query)['utm_source'], Attribution::utm($query)['utm_campaign'], Attribution::utm($query)['utm_term']]);
+        self::assertSame(Attribution::REDACTED, Attribution::campaign($query)['utm_campaign']);
+
+        // The path: the landing page for the CRM, of a campaign visit and of a direct one.
+        if (!str_contains($value, '&') && !str_contains($value, '#')) {
+            self::assertSame(Attribution::REDACTED, Attribution::origin($record('/user/' . $value . '/termin?utm_source=linkedin'))['landing']);
+            self::assertSame(Attribution::REDACTED, Attribution::origin(Attribution::record(Attribution::visit(null,
+                $this->request('/user/' . $value), $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00')))['landing']);
+        }
+    }
+
+    public function testAnEncodedValueWithoutAnAddressOrNumberStaysAsItWasStored(): void
+    {
+        foreach (['spring%20sale', 'caf%C3%A9', '50%25-off', '100%', 'a%2Bb', 'q&amp;a', 'launch-2026-11-16', 'webinar%2D20261116',
+            '%u00E9t%u00E9', 'tom &amp; anna', '0', 'r%E9sum%E9'] as $value) {
+            self::assertSame($value, Attribution::campaignValue($value, 255), $value);
+        }
+
+        $record = Attribution::record(Attribution::visit(null, $this->request('/de/caf%C3%A9/erstgespr%c3%a4ch?utm_source=linkedin',
+            'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00'));
+        self::assertSame('/de/caf%C3%A9/erstgespr%c3%a4ch', Attribution::origin($record)['landing'], 'An ordinary encoded path is sent unchanged');
+    }
+
+    public function testAnOversizedRecordIsCheckedDecodedBeforeItIsCut(): void
+    {
+        $query = static function (string $term): string {
+            $parts = [];
+            foreach (Attribution::PARAMETERS as $name) {
+                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', 2000));
+            }
+            return '/lp?' . implode('&', $parts);
+        };
+        // The address begins before the cut and its «@» is encoded: cutting alone would keep its start.
+        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . 'anna.muster%40example.org' . str_repeat('b', 1500);
+        $big = Attribution::visit(null, $this->request($query($term), 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $big = Attribution::visit($big, $this->request($query($term) . '&x=1', 'https://news.example.org/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($big, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame(Attribution::FIT_LENGTH, mb_strlen($record['last_touch']['parameters']['utm_source']), 'The record was cut to fit');
+        self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_term']);
+        self::assertSame(Attribution::REDACTED, $record['first_touch']['parameters']['utm_term']);
+        self::assertSame(Attribution::REDACTED, Attribution::utm($record)['utm_term']);
+    }
+
+    public function testACampaignCalledZeroNamesTheSameVisitForTheParametersAndTheOrigin(): void
+    {
+        $state = Attribution::visit(null, $this->request('/first?utm_campaign=spring', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $state = Attribution::visit($state, $this->request('/second?utm_campaign=0', 'https://www.google.com/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame('0', Attribution::utm($record)['utm_campaign']);
+        self::assertSame(['channel' => 'google', 'referrer' => 'google.com', 'landing' => '/second'], Attribution::origin($record),
+            'The origin is of the visit the parameters are of');
+        self::assertSame('spring', Attribution::utm($record, true)['utm_campaign']);
+        self::assertSame(['channel' => 'linkedin', 'referrer' => 'linkedin.com', 'landing' => '/first'], Attribution::origin($record, true));
+
+        // The other way round: the first visit carries only «0», the last one a name.
+        $state = Attribution::visit(null, $this->request('/first?utm_term=0', 'https://www.bing.com/'), $this->at('2026-11-16 08:00:00'));
+        $state = Attribution::visit($state, $this->request('/second?utm_campaign=autumn', 'https://www.google.com/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+        self::assertSame('0', Attribution::utm($record, true)['utm_term']);
+        self::assertSame(['channel' => 'bing', 'referrer' => 'bing.com', 'landing' => '/first'], Attribution::origin($record, true));
     }
 
     public function testLinesForTheHostAreLabelledAndLeaveOutEmptyValues(): void

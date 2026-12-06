@@ -49,8 +49,18 @@ final class Attribution
     /** What the statistics keep instead of a value that looks like an e-mail address or a telephone number. */
     public const REDACTED = '(redacted)';
 
-    /** An e-mail address or a telephone number (nine or more digits, also with separators) in a campaign value. */
-    private const PERSONAL = '/@|\d(?:[ ().\/-]{0,2}\d){8,}/u';
+    /**
+     * An e-mail address (also the full-width and the small form of the «@») or a telephone number
+     * (nine or more digits of any script, also with separators) in a campaign value. A «+» counts
+     * as a separator because forms write a space that way.
+     */
+    private const PERSONAL = '/[@\x{FE6B}\x{FF20}]|\d(?:[ ().\/+-]{0,2}\d){8,}/u';
+
+    /** The same for text that is not valid UTF-8 (only decoding produces that), read as bytes. */
+    private const PERSONAL_BYTES = '/@|\xEF\xB9\xAB|\xEF\xBC\xA0|[0-9](?:[ ().\/+-]{0,2}[0-9]){8,}/';
+
+    /** How many layers of encoding {@see self::personal()} opens before it gives up and reports personal data. */
+    private const DECODE_ROUNDS = 5;
 
     /** The longest campaign value of the non-personal aggregate, in characters. */
     public const AGGREGATE_LENGTH = 100;
@@ -336,7 +346,7 @@ final class Attribution
         // e-mail address or a telephone number that the full value would have redacted (campaignValue()).
         foreach (['first_touch', 'last_touch'] as $touch) {
             foreach (\is_array($record[$touch]['parameters'] ?? null) ? $record[$touch]['parameters'] : [] as $name => $value) {
-                if (\is_string($value) && mb_strlen($value) > self::FIT_LENGTH && preg_match(self::PERSONAL, $value) === 1) {
+                if (\is_string($value) && mb_strlen($value) > self::FIT_LENGTH && self::personal($value)) {
                     $record[$touch]['parameters'][$name] = self::REDACTED;
                 }
             }
@@ -542,13 +552,78 @@ final class Attribution
      * or more digits, also with spaces, hyphens, dots, slashes or brackets between them) never
      * reaches the statistics, which are kept after the booking is anonymised, nor a CRM. A date such
      * as 2026-11-16 has eight digits and stays. The whole stored value is checked before it is cut to
-     * $max, so cutting can never hide an address or number at the end.
+     * $max, so cutting can never hide an address or number at the end. An encoded address or number
+     * («%40» for «@», percent-encoded digits, also encoded twice) is redacted as well
+     * ({@see self::personal()}); a value without one is returned as it was stored, still encoded.
      */
     public static function campaignValue(mixed $value, int $max): string
     {
         $value = self::clean($value);
 
-        return preg_match(self::PERSONAL, $value) === 1 ? self::REDACTED : self::clean($value, $max);
+        return self::personal($value) ? self::REDACTED : self::clean($value, $max);
+    }
+
+    /**
+     * Whether a value carries an e-mail address or a telephone number, as it stands or behind an
+     * encoding. A link can carry both encoded, and the receiving system or its reader decodes them:
+     * «%40» for «@», «%30» to «%39» for digits, «%20» or «+» between them, in upper or lower case,
+     * mixed with plain characters, and encoded again («%2540»). The value is therefore checked as it
+     * stands and after each layer of percent-encoding, «%uXXXX» and HTML character references, until
+     * decoding changes nothing. A value still encoded after {@see self::DECODE_ROUNDS} layers is
+     * no campaign name or path anyone wrote by hand: it counts as personal, so in doubt more is
+     * redacted, never less.
+     */
+    private static function personal(string $value): bool
+    {
+        for ($round = 0; ; $round++) {
+            if (self::personalText($value)) {
+                return true;
+            }
+
+            $decoded = preg_replace_callback('/%u([0-9a-f]{4})/i',
+                static fn (array $match): string => (string) mb_chr((int) hexdec($match[1]), 'UTF-8'), $value) ?? $value;
+            // A browser reads a numeric character reference without its semicolon too («&#64»).
+            $decoded = preg_replace('/&#(x[0-9a-f]+(?![0-9a-f;])|[0-9]+(?![0-9;]))/i', '&#$1;', rawurldecode($decoded)) ?? $decoded;
+            $decoded = html_entity_decode($decoded, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+            if ($decoded === $value) {
+                return false;
+            }
+
+            if ($round === self::DECODE_ROUNDS) {
+                return true;
+            }
+
+            $value = $decoded;
+        }
+    }
+
+    /**
+     * Whether a text, decoded or not, shows an e-mail address or a telephone number. Decoding can
+     * bring control and format characters or runs of any kind of space between the digits, and
+     * bytes that are no valid UTF-8: the former are removed or read as one space, the latter is
+     * checked byte by byte.
+     */
+    private static function personalText(string $text): bool
+    {
+        if (preg_match('//u', $text) !== 1) {
+            return preg_match(self::PERSONAL_BYTES, (string) preg_replace(['/[\x00-\x1F\x7F]+/', '/ {2,}/'], ['', ' '], $text)) === 1;
+        }
+
+        $text = (string) preg_replace(['/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', '/\p{Zs}+/u'], ['', ' '], $text);
+
+        return preg_match(self::PERSONAL, $text) === 1;
+    }
+
+    /**
+     * Whether any of the values is filled. «0» is a value like any other (a campaign may be called
+     * that), so PHP's own notion of empty must not decide it.
+     *
+     * @param   array<string, string>  $values
+     */
+    private static function filled(array $values): bool
+    {
+        return array_filter($values, static fn (string $value): bool => $value !== '') !== [];
     }
 
     /**
@@ -575,7 +650,7 @@ final class Attribution
                 $values[$name] = self::campaignValue($parameters[$name] ?? '', 255);
             }
 
-            if (array_filter($values, static fn (string $value): bool => $value !== '') !== []) {
+            if (self::filled($values)) {
                 return $values;
             }
         }
@@ -593,7 +668,7 @@ final class Attribution
      * referring visit the channel is `direct` and the landing page is the first page of the visit;
      * without an origin record, or for a campaign link (any campaign parameter or click ID) that no rule
      * recognises and that came without a referring site, it is `unknown`. Domain and path pass {@see self::campaignValue()} with
-     * at most 255 characters, so an e-mail address or telephone number in them is never sent.
+     * at most 255 characters, so an e-mail address or telephone number in them is never sent, encoded or not.
      *
      * @param   array<string, mixed>|null  $record
      *
@@ -611,7 +686,8 @@ final class Attribution
         foreach ($order as $name) {
             $parameters = \is_array($record[$name]['parameters'] ?? null) ? $record[$name]['parameters'] : [];
 
-            if (array_filter(self::utm([$name => ['parameters' => $parameters]], false)) !== []) {
+            // The same test as utm(), so both always name the same visit: «0» is a campaign value too.
+            if (self::filled(self::utm([$name => ['parameters' => $parameters]], false))) {
                 $touch = $record[$name];
                 break;
             }
