@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<changelogs>
+    <changelog>
+        <element>indexnow</element>
+        <type>plugin</type>
+        <folder>system</folder>
+        <version>0.1.0</version>
+        <change>
+            <item>Release notes: https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/tag/system-indexnow-v0.1.0</item>
+        </change>
+    </changelog>
+</changelogs>

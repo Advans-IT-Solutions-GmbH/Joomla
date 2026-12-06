@@ -154,6 +154,21 @@ updates:
       - "dependencies"
 
   - package-ecosystem: "composer"
+    directory: "/plg_system_indexnow"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "phpunit/phpunit"
+        versions: [">= 11"]
+    groups:
+      dependencies:
+        patterns:
+          - "*"
+    labels:
+      - "dependencies"
+
+  - package-ecosystem: "composer"
     directory: "/com_appointments"
     schedule:
       interval: "weekly"

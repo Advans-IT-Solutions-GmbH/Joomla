@@ -93,6 +93,7 @@
 - **Herkunftsangaben** («Swiss Made», Labelname) nur, wie das Label es erlaubt, also für die Extensions dieses Repos.
 - **Regel des Hauses, getrennt von den Label-Kriterien:** Kein ausländischer Dienst fest im Laufzeitcode und keiner als Vorgabewert. Alles Externe ist konfigurierbar und hat keine ausländische Vorgabe.
 - **Bekannter Punkt:** Die Manifeste nennen GitHub (`raw.githubusercontent.com`) als Update-Server, die `script.php` mehrerer Extensions tragen dieselbe Adresse fest ein und registrieren sie bei Installation und Update neu, wenn sie fehlt (z.B. `j2commerce/com_j2commerce_importexport/script.php`). Die `updates/update.xml` verweisen auf Pakete in GitHub Releases, und Release-Workflows erzeugen diese Download-Adressen. Inhaltlich laufen darüber nur Versionsdaten und Pakete, keine Kunden- oder Rechnungsdaten. GitHub sieht dabei wie bei jedem Abruf die öffentliche IP-Adresse und die HTTP-Metadaten des abrufenden Joomla-Servers.
+- **Ausnahme (Entscheid des Maintainers, 03.12.2026):** `plg_system_indexnow` gibt als Endpunkt den offiziellen, protokollneutralen Sammelendpunkt `https://api.indexnow.org/indexnow` vor (nur im Manifest, nicht im Laufzeitcode). Begründung: Plugin standardmässig deaktiviert, gemeldet werden nur eigene URLs, keine Personendaten. Einzelheiten im README des Plugins.
 - **Prüfpunkte bei jeder Änderung:** keine neue externe Adresse im Laufzeitcode und kein neuer externer Vorgabewert ohne Entscheid des Maintainers. Logo und Link wie oben.
 - Massgeblich ist die intern gepflegte SSOT (Handbuch, Abschnitt «Swiss Label Conformity»). Kurzfassung für die Skills: `.claude/skills/joomla-extensions/SKILL.md`, Abschnitt «swiss made software label».
 
@@ -127,6 +128,7 @@ Generische Extensions in diesem Repository:
 - `plg_task_dmarcreports`
 - `plg_system_dmarcmtasts`
 - `plg_system_privacyrequests`
+- `plg_system_indexnow`
 - `pkg_dmarcreports`
 - `com_appointments` (ausgeliefert als `pkg_appointments`)
 - `pkg_appointments`
