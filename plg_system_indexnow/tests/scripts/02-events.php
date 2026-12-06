@@ -38,6 +38,8 @@ $created = [];
 $menuIds = [];
 $categoryMetadata = null;
 $liveSite = null;
+// The active item of the site menu, reset after the cases that set it.
+$activeItem = new ReflectionProperty(\Joomla\CMS\Menu\AbstractMenu::class, 'active');
 $shopExtension = 0;
 $shopTable = false;
 // ComponentHelper keeps the list of enabled components for the whole process.
@@ -161,6 +163,25 @@ try {
     $registered = $menuItem('index.php?option=com_content&view=article&id=' . $articleId, 2);
     $viaGuest   = $guestItem($make($params));
     indexnowAssert($viaGuest !== null && $viaGuest !== $registered, 'A Registered menu item for the article is never used for its URL');
+
+    // Saved on the site with the chosen menu item active, core's menu rules look the route up again among the
+    // items of the user who saves: the Registered item for the article could replace the chosen one.
+    $siteMenu = $app->getMenu();
+    $start = strlen($log());
+    $save($make($params + ['host' => 'www.example.com']));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'Without an active menu item the supplied menu item is kept and the article is reported');
+    indexnowAssert($siteMenu->setActive($viaGuest) !== null && (int) $siteMenu->getActive()->id === $viaGuest, 'The menu item chosen for the article is the active one, as on a frontend save');
+    $start = strlen($log());
+    $save($make($params + ['host' => 'www.example.com']));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'),
+        'With the chosen menu item active, a Registered menu item for the article keeps it out');
+    $db->setQuery('UPDATE #__menu SET published = 0 WHERE id = ' . $registered)->execute();
+    $start = strlen($log());
+    $save($make($params + ['host' => 'www.example.com']));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'),
+        'With the chosen menu item active and only public routes, the article is reported');
+    $db->setQuery('UPDATE #__menu SET published = 1 WHERE id = ' . $registered)->execute();
+    $activeItem->setValue($siteMenu, 0);
     $publicItem = $menuItem('index.php?option=com_content&view=article&id=' . $articleId, 1);
     indexnowAssert($guestItem($make($params)) === $publicItem, 'A public menu item for exactly the article is preferred');
 
@@ -178,6 +199,14 @@ try {
     $start = strlen($log());
     $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_other&view=item&id=4', 1));
     indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A menu item whose target cannot be checked yields no URL');
+
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_users&view=profile', 1));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A public menu item for the user profile, a view that is not open to guests, yields no URL');
+
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_content&view=featured', 1));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'A public menu item for the featured articles yields its URL');
 
     $start = strlen($log());
     $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_content&view=featured', 1, '{"robots":"noindex, follow"}'));
@@ -369,6 +398,7 @@ try {
     $_SERVER['HTTP_HOST'] = 'localhost';
     unset($_SERVER['HTTPS']);
     $app->getInput()->server->set('HTTP_HOST', 'localhost');
+    $activeItem->setValue($app->getMenu(), 0);
     if ($liveSite !== null) {
         $app->set('live_site', $liveSite);
         \Joomla\CMS\Factory::getContainer()->get('config')->set('live_site', $liveSite);

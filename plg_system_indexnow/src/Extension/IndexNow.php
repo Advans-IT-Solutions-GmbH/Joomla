@@ -238,6 +238,12 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                 continue;
             }
 
+            // Saved on the site with exactly this menu item active: the router may replace it (see the rule).
+            if ($this->isActiveMenuItem((int) $item->id)
+                && !Rules::articleRouteIsPublic((int) $row->id, $this->publicCategoryChain((int) $row->catid), $this->componentMenuItems('com_content'), (string) $row->robots, $this->globalRobots())) {
+                continue;
+            }
+
             $public[(int) $row->id] = $row;
             $link                   = 'index.php?option=com_content&view=article&id=' . (int) $row->id . '&catid=' . (int) $row->catid
                 . ($row->language !== '*' && $row->language !== '' ? '&lang=' . rawurlencode((string) $row->language) : '')
@@ -278,7 +284,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                     continue;
                 }
 
-                $itemId = Rules::productMenuItem($option, (int) $product->id, $this->shopMenuItems($option), (string) $article->robots, $this->globalRobots(), (string) $article->language);
+                $itemId = Rules::productMenuItem($option, (int) $product->id, $this->componentMenuItems($option), (string) $article->robots, $this->globalRobots(), (string) $article->language);
 
                 if ($itemId === null) {
                     continue;
@@ -293,12 +299,12 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * The published site menu items of one shop component that the site menu holds now (within their
-     * publishing dates), of every access level and language, in menu order. Read once per event.
+     * The published site menu items of one component (a shop, com_content) that the site menu holds now
+     * (within their publishing dates), of every access level and language, in menu order. Read once per event.
      *
      * @return array<int, array{id: int, link: string, public: bool, robots: string, language: string}>
      */
-    private function shopMenuItems(string $option): array
+    private function componentMenuItems(string $option): array
     {
         if (isset($this->batch['shop'][$option])) {
             return $this->batch['shop'][$option];
@@ -319,7 +325,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $out = [];
 
         foreach ($db->setQuery($query)->loadObjectList() as $row) {
-            // Outside its publishing dates an item is not in the site menu: the shop router cannot choose it.
+            // Outside its publishing dates an item is not in the site menu: the router cannot choose it.
             if (!Rules::isPublicNow(1, 1, $row->publish_up, $row->publish_down, '', $now)) {
                 continue;
             }
@@ -550,6 +556,28 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         }
 
         return $item ?? $find(static fn (array $t, object $i): bool => (int) $i->home === 1);
+    }
+
+    /**
+     * Is this menu item the active one of the request on the site? Only then core's menu rules look the
+     * route of an article up again instead of keeping the supplied Itemid. The administrator has no active
+     * site menu item. When the active item cannot be read, the answer is yes, so the stricter rule applies.
+     */
+    private function isActiveMenuItem(int $id): bool
+    {
+        $app = $this->getApplication();
+
+        if (!$app->isClient('site')) {
+            return false;
+        }
+
+        try {
+            $active = $app->getMenu()->getActive();
+        } catch (\Throwable $e) {
+            return true;
+        }
+
+        return $active !== null && (int) $active->id === $id;
     }
 
     /** The robots value of the global configuration, the last level of inheritance. */

@@ -259,7 +259,9 @@ final class IndexNowTest extends TestCase
         $this->assertSame('product:7', $kind('index.php?option=com_j2store&view=products&task=view&id=7'));
         $this->assertSame('product:7', $kind('index.php?option=com_j2commerce&view=product&id=7'));
         $this->assertSame('none:0', $kind('index.php?option=com_j2store&view=products'));
-        $this->assertSame('none:0', $kind('index.php?option=com_users&view=login'));
+        $this->assertSame('none:0', $kind('index.php?option=com_content&view=archive'));
+        $this->assertSame('none:0', $kind('index.php?option=com_contact&view=featured'));
+        $this->assertSame('none:0', $kind('index.php?option=com_j2commerce&view=categories'));
         $this->assertSame('com_contact', I::menuTarget('index.php?option=com_contact&view=category&id=12')['option']);
 
         // A record of a component whose visibility is not checked here: never submitted.
@@ -267,6 +269,38 @@ final class IndexNowTest extends TestCase
             'index.php?option=com_content&view=article', 'index.php?option=com_contact&view=contact&id=x'] as $link) {
             $this->assertSame('unknown', I::menuTarget($link)['kind'], $link);
         }
+
+        // A view without a record is not public by itself: only the views known to be open to guests count.
+        foreach (['index.php?option=com_users&view=profile', 'index.php?option=com_users&view=login', 'index.php?option=com_content&view=form&layout=edit',
+            'index.php?option=com_j2store&view=carts', 'index.php?option=com_j2commerce&view=myprofile', 'index.php?option=com_other&view=list',
+            'index.php?option=com_other', 'index.php?option=com_content'] as $link) {
+            $this->assertSame('unknown', I::menuTarget($link)['kind'], $link);
+        }
+    }
+
+    public function testAnArticleWhoseMenuItemIsActiveNeedsEveryPossibleRouteToBePublic(): void
+    {
+        $item = static fn (string $link, bool $public = true, string $robots = ''): array => ['id' => 1, 'link' => $link, 'public' => $public, 'robots' => $robots, 'language' => '*'];
+        $safe = static fn (array $items, string $articleRobots = '', string $global = ''): bool => I::articleRouteIsPublic(5, [9, 3], $items, $articleRobots, $global);
+
+        $this->assertTrue($safe([]));
+        $this->assertTrue($safe([$item('index.php?option=com_content&view=article&id=5'), $item('index.php?option=com_content&view=category&id=9')]));
+        // A Registered or noindex item for exactly the article, its category or a parent category: not reported.
+        $this->assertFalse($safe([$item('index.php?option=com_content&view=category&id=9'), $item('index.php?option=com_content&view=article&id=5', false)]));
+        $this->assertFalse($safe([$item('index.php?option=com_content&view=category&layout=blog&id=3', false)]));
+        $this->assertFalse($safe([$item('index.php?option=com_content&view=categories&id=9', false)]));
+        $this->assertFalse($safe([$item('index.php?option=com_content&view=article&id=5', true, 'noindex, follow')]));
+        $this->assertFalse($safe([$item('index.php?option=com_content&view=category&id=9')], '', 'noindex'));
+        // The article's own robots value comes first, as in core.
+        $this->assertTrue($safe([$item('index.php?option=com_content&view=article&id=5', true, 'noindex')], 'index, follow'));
+        // Items for other articles, other categories or other components do not count.
+        $this->assertTrue($safe([$item('index.php?option=com_content&view=article&id=6', false), $item('index.php?option=com_content&view=category&id=4', false),
+            $item('index.php?option=com_contact&view=category&id=9', false), $item('index.php?option=com_content&view=featured', false)]));
+
+        $ext = self::plugin('src/Extension/IndexNow.php');
+        $this->assertStringContainsString('if ($this->isActiveMenuItem((int) $item->id)', $ext);
+        $this->assertStringContainsString("&& !Rules::articleRouteIsPublic((int) \$row->id, \$this->publicCategoryChain((int) \$row->catid), \$this->componentMenuItems('com_content'), (string) \$row->robots, \$this->globalRobots())) {", $ext);
+        $this->assertStringContainsString("if (!\$app->isClient('site')) {", $ext);
     }
 
     public function testPublicNow(): void
@@ -422,7 +456,7 @@ final class IndexNowTest extends TestCase
         $ext = self::plugin('src/Extension/IndexNow.php');
 
         $this->assertStringContainsString("->where(\$db->quoteName('visibility') . ' = 1')", $ext);
-        $this->assertStringContainsString('Rules::productMenuItem($option, (int) $product->id, $this->shopMenuItems($option)', $ext);
+        $this->assertStringContainsString('Rules::productMenuItem($option, (int) $product->id, $this->componentMenuItems($option)', $ext);
         $this->assertStringContainsString("'public'   => (int) \$row->access === 1,", $ext);
         $this->assertStringContainsString('Rules::productRobots($target[\'option\'], (string) $rows[0]->robots)', $ext);
         $this->assertStringContainsString(". '&Itemid=' . \$itemId", $ext);

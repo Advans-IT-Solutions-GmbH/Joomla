@@ -113,9 +113,10 @@ longer needed.
   article (or other target), then the menu item, then the global configuration. An article also needs
   a published, public category chain. A menu item must be a component item, and its target must be
   public as well (`Support/IndexNow::menuTarget()`): articles, contacts, categories of both and J2Store
-  or J2Commerce products with their article are checked; a view without a record of its own (featured,
-  archive, a list) follows the menu item; a menu item for any other record is not submitted, because its
-  public visibility cannot be established. A menu item for a category takes the robots value of the
+  or J2Commerce products with their article are checked; a view without a record of its own follows the
+  menu item when it is known to be open to guests (featured and archived articles, featured contacts, the
+  list of all categories, the shop catalogue); any other menu item is not submitted, because its public
+  visibility cannot be established (another record, or a view such as a form, a profile or a cart). A menu item for a category takes the robots value of the
   category itself as the most specific level, as core applies the metadata of the category after the
   robots value of the menu item. The `noindex` of a category does not hide its articles.
 - Within one event the guest menu items of a language, the category chains and the menu items of a shop
@@ -124,7 +125,11 @@ longer needed.
 - URLs are built with the site router (`Route::link('site', …)`) and made absolute on the reported
   host. An article is routed with an explicit `Itemid` of a menu item a guest can open (for exactly the
   article, else for its category or the nearest parent, else the home item of its language), so the
-  view levels of the user who saves never decide the URL; without such an item it is not submitted. Only https URLs of exactly that host are sent, without fragment and without duplicates, at
+  view levels of the user who saves never decide the URL; without such an item it is not submitted. Core's menu rules keep that `Itemid`, unless it is the
+  active menu item of the request (an article saved on the site while its own menu item is open): then they
+  look the route up again among the menu items of the user who saves. In that case the article is submitted
+  only when every published menu item for exactly the article or one of its categories is public and without
+  `noindex` (`Support/IndexNow::articleRouteIsPublic()`). Only https URLs of exactly that host are sent, without fragment and without duplicates, at
   most 10,000 per submission, and each URL at most once per request.
 - The submission leaves the site only when the key is valid, an https endpoint is set, the site runs
   over https in the root of the reported host, the request itself arrived over https on that host

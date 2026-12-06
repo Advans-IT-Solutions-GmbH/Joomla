@@ -237,13 +237,25 @@ final class IndexNow
     }
 
     /**
+     * Views without a record of their own that guests can open, by component. Every other such view is
+     * treated as not provable (menuTarget()): a form, a profile or a cart is no public page.
+     */
+    private const PUBLIC_VIEWS = [
+        'com_content'    => ['featured', 'archive', 'categories'],
+        'com_contact'    => ['featured', 'categories'],
+        'com_j2store'    => ['products'],
+        'com_j2commerce' => ['products', 'categories'],
+    ];
+
+    /**
      * What a site menu item of type component shows, so its target can be checked on its own:
      *  - article (com_content), contact (com_contact), product (com_j2store, com_j2commerce): one record by id
      *  - category: a category of com_content or com_contact by id (also «categories» with a parent id)
-     *  - none: a view without a record of its own (featured, archive, a list without id, a form); the menu
-     *    item decides
-     *  - unknown: any other view or component that names a record (id, catid, …). Its public visibility
-     *    cannot be established here, so it is not submitted.
+     *  - none: a view without a record of its own that is known to be open to guests (PUBLIC_VIEWS: featured,
+     *    archive, the list of all categories, the shop catalogue); the menu item decides
+     *  - unknown: any other view or component, with or without a record (id, catid, …). A view without a
+     *    record is not public by itself (a form, a profile, a cart), and the public visibility of another
+     *    record cannot be established here, so neither is submitted.
      *
      * @return array{kind: string, option: string, id: int}
      */
@@ -283,7 +295,38 @@ final class IndexNow
             }
         }
 
-        return $out('none');
+        return \in_array($view, self::PUBLIC_VIEWS[$option] ?? [], true) ? $out('none') : $out('unknown');
+    }
+
+    /**
+     * May an article be reported while the menu item chosen for it is the active menu item of the request?
+     *
+     * Core's menu rules keep a supplied Itemid, unless it is the active menu item: then they look the route
+     * up again among the menu items the user who saves may see, and a more specific one replaces it. So in
+     * that case the article is reported only when every published menu item that shows exactly this article
+     * or one of its categories is public and may be indexed, whichever of them the router takes.
+     *
+     * @param  int[]  $categoryIds  the category of the article and its parents
+     * @param  array<int, array{id: int, link: string, public: bool, robots: string, language: string}>  $items
+     *         the published menu items of com_content, of every access level
+     */
+    public static function articleRouteIsPublic(int $articleId, array $categoryIds, array $items, string $articleRobots, string $globalRobots): bool
+    {
+        foreach ($items as $item) {
+            $target = self::menuTarget((string) ($item['link'] ?? ''));
+
+            if ($target['option'] !== 'com_content'
+                || !(($target['kind'] === 'article' && $target['id'] === $articleId)
+                    || ($target['kind'] === 'category' && \in_array($target['id'], $categoryIds, true)))) {
+                continue;
+            }
+
+            if (empty($item['public']) || !self::mayIndex(self::effectiveRobots($articleRobots, (string) ($item['robots'] ?? ''), $globalRobots))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** May a page with this robots value be indexed? */
