@@ -83,6 +83,8 @@ class OsmapLoaderTest
     private string $option;
     private string $otherOption;
     private $db;
+    /** Site root plus the prefix a '*' item is served under (see osmap_wildcard_url_prefix()). */
+    private string $wildcardRoot = '';
 
     public function __construct(bool $realOsmap)
     {
@@ -358,6 +360,9 @@ class OsmapLoaderTest
 
         // --- 2. getTree() dispatch: product list view ---
         $root      = rtrim(Uri::root(), '/');
+        // The fixture menu items and articles are '*': with the language filter on
+        // (production-like lane) they are served under the default language prefix.
+        $this->wildcardRoot = $root . osmap_wildcard_url_prefix($this->db);
         $listLink  = 'index.php?option=' . $this->option . '&view=products';
         $parentList = osmap_make_item([
             'id'         => 9001,
@@ -377,8 +382,8 @@ class OsmapLoaderTest
 
         $this->test('getTree(products) emits both enabled product URLs', function () use ($collector, $root) {
             $links = array_map(static fn($n) => $n->link, $collector->nodes);
-            return in_array($root . '/shop/test-product-alpha', $links, true)
-                && in_array($root . '/shop/test-product-beta', $links, true);
+            return in_array($this->wildcardRoot . '/shop/test-product-alpha', $links, true)
+                && in_array($this->wildcardRoot . '/shop/test-product-beta', $links, true);
         });
 
         $this->test('getTree(products) excludes disabled products', function () use ($collector) {
@@ -397,7 +402,7 @@ class OsmapLoaderTest
         if ($this->option === 'com_j2store') {
             $this->test('getTree(products) includes enabled products without a hidden menu item', function () use ($collector, $root) {
                 $links = array_map(static fn($n) => $n->link, $collector->nodes);
-                return in_array($root . '/shop/test-product-nomenu', $links, true);
+                return in_array($this->wildcardRoot . '/shop/test-product-nomenu', $links, true);
             });
 
             $this->test('getTree(products) emits each product once (de-duplicated)', function () use ($collector) {
@@ -437,7 +442,7 @@ class OsmapLoaderTest
 
         $this->test('Single product node URL is shop/test-product-alpha', function () use ($singleCollector, $root) {
             return isset($singleCollector->nodes[0])
-                && $singleCollector->nodes[0]->link === $root . '/shop/test-product-alpha';
+                && $singleCollector->nodes[0]->link === $this->wildcardRoot . '/shop/test-product-alpha';
         });
 
         // --- 4. Single product view for a non-emitting product id ---
@@ -475,8 +480,8 @@ class OsmapLoaderTest
 
             $this->test("getTree({$catView},id=2) emits the category's products", function () use ($catCollector, $root) {
                 $links = array_map(static fn($n) => $n->link, $catCollector->nodes);
-                return in_array($root . '/shop/test-product-alpha', $links, true)
-                    && in_array($root . '/shop/test-product-beta', $links, true);
+                return in_array($this->wildcardRoot . '/shop/test-product-alpha', $links, true)
+                    && in_array($this->wildcardRoot . '/shop/test-product-beta', $links, true);
             });
 
             $this->test("getTree({$catView},id=2) emits each product once", function () use ($catCollector) {
@@ -659,12 +664,12 @@ class OsmapLoaderTest
             // nomenu (catid=2) has no hidden menu item, so only mechanism 2's
             // subtree query can surface it under the root category.
             $this->test('getTree(categories,id=1) emits a menu-less product from a descendant category (#181 subtree)', function () use ($links, $root) {
-                return in_array($root . '/shop/test-product-nomenu', $links, true);
+                return in_array($this->wildcardRoot . '/shop/test-product-nomenu', $links, true);
             });
         } else {
             $this->test('getTree(categories,id=1) emits descendant-category products (#181 subtree)', function () use ($links, $root) {
-                return in_array($root . '/shop/test-product-alpha', $links, true)
-                    && in_array($root . '/shop/test-product-beta', $links, true);
+                return in_array($this->wildcardRoot . '/shop/test-product-alpha', $links, true)
+                    && in_array($this->wildcardRoot . '/shop/test-product-beta', $links, true);
             });
         }
     }
@@ -775,7 +780,7 @@ class OsmapLoaderTest
                   'zz-scheduled'   => 'future-dated article (publish_up in the future)',
                   'zz-expired'     => 'expired article (publish_down in the past)'] as $alias => $why) {
             $this->test("Gate exclusions (#178): excludes {$why}", function () use ($links, $root, $alias) {
-                return !in_array($root . '/shop/' . $alias, $links, true);
+                return !in_array($this->wildcardRoot . '/shop/' . $alias, $links, true);
             });
         }
 
