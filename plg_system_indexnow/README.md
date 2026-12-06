@@ -98,13 +98,16 @@ longer needed.
 | Key | empty | Created on save when empty or invalid (32 hexadecimal characters). Empty the field and save for a new key. The key file is created exclusively and never over another file of that name (for example `security.txt` for the key `security`); the old key file is removed only after the save, once the new one holds the new key. |
 | Submit articles | Yes | Articles saved in the backend or the frontend editor and articles published in the list. |
 | Submit menu items | Yes | Site menu items of type component, saved or published in the list. |
-| Submit shop products | No | Also the product page of an enabled J2Store (`com_j2store`) or J2Commerce 6 (`com_j2commerce`) product whose article is submitted. Without an enabled shop component it does nothing. |
+| Submit shop products | No | Also the product page of an enabled J2Store (`com_j2store`) or J2Commerce 6 (`com_j2commerce`) product that is visible in the catalogue and whose article is submitted, as long as every shop menu item the product can be reached through is public and without `noindex`. Without an enabled shop component it does nothing. |
 
 ## How it works
 
 - Events: `onContentAfterSave` and `onContentChangeState` (value «Published») for
   `com_content.article`, `com_content.form` and `com_menus.item`; `onExtensionBeforeSave` and
-  `onExtensionAfterSave` for the plugin's own row (key and key file).
+  `onExtensionAfterSave` for the plugin's own row (key and key file). The listener for saved content
+  runs at the lowest priority (`Priority::MIN`): system plugins are loaded before content plugins, and
+  a shop stores the product of an article in its own `onContentAfterSave` listener, so only afterwards
+  does the products table hold a product that was just created or changed.
 - Only public pages are submitted: published, access «Public», start of publishing not in the
   future, not expired, robots without `noindex`. An empty robots value inherits as in core: the
   article (or other target), then the menu item, then the global configuration. An article also needs
@@ -112,7 +115,12 @@ longer needed.
   public as well (`Support/IndexNow::menuTarget()`): articles, contacts, categories of both and J2Store
   or J2Commerce products with their article are checked; a view without a record of its own (featured,
   archive, a list) follows the menu item; a menu item for any other record is not submitted, because its
-  public visibility cannot be established.
+  public visibility cannot be established. A menu item for a category takes the robots value of the
+  category itself as the most specific level, as core applies the metadata of the category after the
+  robots value of the menu item. The `noindex` of a category does not hide its articles.
+- Within one event the guest menu items of a language, the category chains and the menu items of a shop
+  are read once and reused for every record of the batch (publishing many articles in the list). Each
+  event starts with an empty batch, so a later save in the same request never sees older data.
 - URLs are built with the site router (`Route::link('site', …)`) and made absolute on the reported
   host. An article is routed with an explicit `Itemid` of a menu item a guest can open (for exactly the
   article, else for its category or the nearest parent, else the home item of its language), so the
@@ -124,14 +132,30 @@ longer needed.
   key file in the site root holds the key (`Support/IndexNow::decide()` plus the key file check).
   Otherwise the plugin writes the reason to its log and stops: `no_key`, `no_endpoint`, `no_host`,
   `not_https`, `not_site_root`, `other_host`, `request_other_origin`, `no_key_file`, `no_urls`.
-- The POST has a 5-second timeout. HTTP 200 and 202 count as success. A failure is logged and shown
-  as a warning in the administrator; it never stops the save.
-- Shop products: the plugin reads the enabled products whose `product_source` is `com_content` and
-  whose `product_source_id` is the submitted article, from `#__j2store_products` when `com_j2store`
-  is enabled and from `#__j2commerce_products` when `com_j2commerce` is enabled, and submits
+- The POST has a 5-second timeout. HTTP 200 and 202 count as success. A failure (another status or an
+  exception of the HTTP client) is logged and shown as a warning in the administrator; it never stops
+  the save, and the URLs are not posted a second time in the same request. The HTTP client can be
+  replaced (`setTransport()`), which the tests use so that no request leaves the test container.
+- Shop products: the plugin reads the products with `enabled = 1` and `visibility = 1` whose
+  `product_source` is `com_content` and whose `product_source_id` is the submitted article, from
+  `#__j2store_products` when `com_j2store` is enabled and from `#__j2commerce_products` when
+  `com_j2commerce` is enabled, and submits
   `index.php?option=com_j2store&view=products&task=view&id=<id>` or
   `index.php?option=com_j2commerce&view=product&id=<id>` through the site router. There is no hard
-  dependency: a missing or disabled shop is skipped.
+  dependency: a missing or disabled shop is skipped. A product with visibility 0 is refused by the
+  shop's own product page and is never submitted, neither with its article nor through a menu item.
+- Shop product routes: the shop routers choose the menu item of a product themselves, among the items
+  the user who saves may see, and replace an `Itemid` that does not fit. The plugin therefore submits a
+  product only when every menu item of the deciding group is public and may be indexed
+  (`Support/IndexNow::productMenuItem()`): the published menu items of exactly this product when there
+  are any, otherwise all published catalogue lists of the shop (`products`, for J2Commerce 6 also
+  `categories`), of every language. With a Registered or `noindex` item in that group, or without any
+  such item, the product is not submitted. This can leave out a product that a guest would reach; it
+  never submits one a guest cannot open.
+- Shop product robots: J2Commerce 6 renders a product page with the robots value of its menu item, so
+  for `com_j2commerce` the value inherits from the menu item and the global configuration, and the
+  article's own value does not decide (`Support/IndexNow::productRobots()`). For `com_j2store` the
+  article's value stays the most specific level. The article must be public in both cases.
 
 ## Data and privacy
 
@@ -144,11 +168,17 @@ server. The key is public by design (it is in the key file); it is never written
 
 - `tests/Unit/IndexNowTest.php` (PHPUnit, `composer test:unit`): the Joomla-free rules in
   `src/Support/IndexNow.php` (host and endpoint checks, URL filter, key and key file, public state,
-  payload, product links) and the places in the plugin source that must call them.
+  payload, product links, the menu items a product may be routed through, product robots, accepted
+  HTTP status) and the places in the plugin source that must call them.
 - `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation
   leaves the plugin disabled, presets the shared endpoint and ships no host or key; key creation, key change and key
-  file on saving the settings; the public filter on articles; no submission from a site that is not
-  the reported host; the shared help-page suite; uninstall and reinstall.
+  file on saving the settings; the public filter on articles, menu items and categories (including a
+  category with `noindex`); the listener priority against a later listener of normal priority; one read
+  of menu and categories per event; shop products against a synthetic shop (visibility, enabled state,
+  Registered and `noindex` shop menu items); no submission from a site that is not the reported host;
+  the submission itself through a replaced transport (payload, HTTP 200 and 202, a rejected response,
+  an exception, no second POST of the same URLs in one request, no POST under another host or without
+  the key file); the shared help-page suite; uninstall and reinstall.
 
 ## Multi-Language Support
 

@@ -1,13 +1,19 @@
 <?php
 /**
  * The installed plugin against the real Joomla events: key creation and key file on saving its own settings,
- * the public filter on articles, and that nothing is submitted from a site that is not the reported host
- * (the fixture runs under http://localhost, so every case ends before the POST).
+ * the public filter on articles, menu items, categories and the products of a synthetic shop, and that nothing
+ * is submitted from a site that is not the reported host (the fixture runs under http://localhost, so every one
+ * of these cases ends before the POST). The last part lets the fixture answer as the reported https host and
+ * replaces the transport, so the submission itself runs without a request leaving the container.
  */
 require __DIR__ . '/bootstrap.php';
 
 use Advans\Plugin\System\IndexNow\Extension\IndexNow;
+use Joomla\CMS\Component\ComponentHelper;
+use Joomla\CMS\Uri\Uri;
+use Joomla\Event\Dispatcher;
 use Joomla\Event\Event;
+use Joomla\Event\Priority;
 use Joomla\Registry\Registry;
 
 $make = static function (array $params) use ($app, $db): IndexNow {
@@ -30,6 +36,13 @@ $keyFiles = static fn (): array => array_values(preg_grep('~/[0-9a-f]{32}\.txt$~
 $articleId = 0;
 $created = [];
 $menuIds = [];
+$categoryMetadata = null;
+$shopExtension = 0;
+$shopTable = false;
+// ComponentHelper keeps the list of enabled components for the whole process.
+$forgetComponents = static function (): void {
+    (new ReflectionProperty(ComponentHelper::class, 'components'))->setValue(null, []);
+};
 
 try {
     // Key and key file.
@@ -168,7 +181,201 @@ try {
     $start = strlen($log());
     $menuSave($make($params + ['host' => 'www.example.com']), $menuItem('index.php?option=com_content&view=featured', 1, '{"robots":"noindex, follow"}'));
     indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A menu item with noindex yields no URL');
+
+    // A category menu item follows the robots value of the category itself, as core does.
+    $categoryItem = $menuItem('index.php?option=com_content&view=category&id=2', 1);
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $categoryItem);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'A public menu item for a public category yields its URL');
+
+    $categoryMetadata = (string) $db->setQuery('SELECT metadata FROM #__categories WHERE id = 2')->loadResult();
+    $db->setQuery('UPDATE #__categories SET metadata = ' . $db->quote('{"robots":"noindex, follow"}') . ' WHERE id = 2')->execute();
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $categoryItem);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A category menu item whose category sets noindex yields no URL');
+    $start = strlen($log());
+    $save($make($params + ['host' => 'www.example.com']));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'The noindex of a category does not hide its articles, as in core');
+    $db->setQuery('UPDATE #__categories SET metadata = ' . $db->quote($categoryMetadata) . ' WHERE id = 2')->execute();
+    $categoryMetadata = null;
+
+    // The listener for saved content runs after a listener of normal priority that was registered later, as
+    // the content plugin of a shop is: what that listener stores is visible when the URLs are collected.
+    $subscribed = IndexNow::getSubscribedEvents();
+    indexnowAssert($subscribed['onContentAfterSave'] === ['onContentAfterSave', Priority::MIN], 'Saved content is handled at the lowest priority');
+    $db->setQuery('UPDATE #__content SET state = 0 WHERE id = ' . $articleId)->execute();
+    $dispatcher = new Dispatcher();
+    $dispatcher->addSubscriber($make($params + ['host' => 'www.example.com']));
+    $dispatcher->addListener('onContentAfterSave', static function () use ($db, $articleId): void {
+        $db->setQuery('UPDATE #__content SET state = 1 WHERE id = ' . $articleId)->execute();
+    }, Priority::NORMAL);
+    $start = strlen($log());
+    $dispatcher->dispatch('onContentAfterSave', new Event('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) ['id' => $articleId], 'isNew' => false]));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'A listener of normal priority registered later still runs before the URLs are collected');
+
+    // Menu and categories are read once per event and again for the next event.
+    $reader   = $make($params + ['host' => 'www.example.com']);
+    $readMenu = new ReflectionMethod($reader, 'guestMenuItems');
+    $readCats = new ReflectionMethod($reader, 'categoryChain');
+    $menuOnce = $readMenu->invoke($reader, '*');
+    indexnowAssert($menuOnce !== [] && $readMenu->invoke($reader, '*')[0] === $menuOnce[0], 'The guest menu of a language is read once per event');
+    $queries = $db->getCount();
+    $chain   = $readCats->invoke($reader, 2, 'com_content');
+    $first   = $db->getCount() - $queries;
+    indexnowAssert($chain !== [] && $first === 1 && $readCats->invoke($reader, 2, 'com_content') === $chain && $db->getCount() - $queries === 1,
+        'A category chain is read once per event');
+    $reader->onContentChangeState(new Event('onContentChangeState', ['context' => 'com_content.article', 'subject' => [$articleId], 'value' => 1]));
+    indexnowAssert($readMenu->invoke($reader, '*')[0] !== $menuOnce[0], 'The next event reads the menu again');
+
+    // Shop products, with a synthetic shop: the component row and the products table of J2Store.
+    if (ComponentHelper::isEnabled('com_j2store')) {
+        throw new RuntimeException('The fixture must not carry a real shop.');
+    }
+
+    $db->setQuery('CREATE TABLE ' . $db->quoteName('#__j2store_products') . ' (j2store_product_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,'
+        . ' product_source VARCHAR(255) NOT NULL, product_source_id INT NOT NULL, enabled TINYINT NOT NULL, visibility TINYINT NOT NULL)')->execute();
+    $shopTable = true;
+    $shopRow   = (object) [
+        'package_id' => 0, 'name' => 'com_j2store', 'type' => 'component', 'element' => 'com_j2store', 'folder' => '', 'client_id' => 1,
+        'enabled' => 1, 'access' => 1, 'protected' => 0, 'locked' => 0, 'manifest_cache' => '{}', 'params' => '{}', 'custom_data' => '',
+        'ordering' => 0, 'state' => 0, 'note' => '',
+    ];
+    $db->insertObject('#__extensions', $shopRow, 'extension_id');
+    $shopExtension = (int) $shopRow->extension_id;
+    $forgetComponents();
+    indexnowAssert(ComponentHelper::isEnabled('com_j2store'), 'The synthetic shop component is enabled');
+
+    $product = (object) ['product_source' => 'com_content', 'product_source_id' => $articleId, 'enabled' => 1, 'visibility' => 1];
+    $db->insertObject('#__j2store_products', $product, 'j2store_product_id');
+    $productId = (int) $product->j2store_product_id;
+    $urlCount  = static function (array $extra = []) use ($save, $make, $params, $log): string {
+        $start = strlen($log());
+        $save($make($extra + $params + ['host' => 'www.example.com']));
+
+        return substr($log(), $start);
+    };
+
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'A product without a catalogue menu item of its shop is not reported');
+    $shopList = $menuItem('index.php?option=com_j2store&view=products', 1);
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 2 url(s)'), 'A visible product with a public catalogue menu item is reported with its article');
+    indexnowAssert(str_contains($urlCount(['send_products' => 0]), 'skipped: not_https, 1 url(s)'), 'Switching shop products off reports the article only');
+
+    $db->setQuery('UPDATE #__j2store_products SET visibility = 0 WHERE j2store_product_id = ' . $productId)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'A product with visibility 0 is not reported');
+    $productItem = $menuItem('index.php?option=com_j2store&view=products&task=view&id=' . $productId, 1);
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $productItem);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A menu item for a product with visibility 0 yields no URL');
+    $db->setQuery('UPDATE #__j2store_products SET visibility = 1, enabled = 0 WHERE j2store_product_id = ' . $productId)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'A disabled product is not reported');
+    $db->setQuery('UPDATE #__j2store_products SET enabled = 1 WHERE j2store_product_id = ' . $productId)->execute();
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $productItem);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'A public menu item for a visible product with a public article yields its URL');
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 2 url(s)'), 'The public menu item of exactly the product routes it');
+
+    $db->setQuery('UPDATE #__menu SET access = 2 WHERE id = ' . $productItem)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'A Registered menu item for exactly the product keeps the product out, whatever lists exist');
+    $db->setQuery('DELETE FROM #__menu WHERE id = ' . $productItem)->execute();
+
+    $registeredList = $menuItem('index.php?option=com_j2store&view=products&catid[0]=2', 2);
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'A Registered catalogue menu item the shop router could choose keeps the product out');
+    $db->setQuery('DELETE FROM #__menu WHERE id = ' . $registeredList)->execute();
+    $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{"robots":"noindex, follow"}') . ' WHERE id = ' . $shopList)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'A catalogue menu item with noindex keeps the product out');
+    $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{}') . ' WHERE id = ' . $shopList)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 2 url(s)'), 'With only public, indexable shop menu items the product is reported again');
+
+    // The submission itself, through a replaced transport: the site now answers as https://www.example.com.
+    $_SERVER['HTTPS']     = 'on';
+    $_SERVER['HTTP_HOST'] = 'www.example.com';
+    $app->getInput()->server->set('HTTP_HOST', 'www.example.com');
+    Uri::reset();
+    indexnowAssert(Uri::root() === 'https://www.example.com/', 'The fixture answers as the reported https host for the submission tests');
+
+    $calls     = [];
+    $answer    = 200;
+    $transport = static function (string $endpoint, string $json, array $headers, int $timeout) use (&$calls, &$answer): int {
+        $calls[] = ['endpoint' => $endpoint, 'body' => json_decode($json, true), 'headers' => $headers, 'timeout' => $timeout];
+
+        if ($answer instanceof Throwable) {
+            throw $answer;
+        }
+
+        return $answer;
+    };
+    $sender = static function (array $extra = []) use ($make, $params, $transport): IndexNow {
+        $plugin = $make($extra + $params + ['host' => 'www.example.com']);
+        $plugin->setTransport($transport);
+
+        return $plugin;
+    };
+    $messages = count($app->getMessageQueue());
+
+    $plugin = $sender();
+    $start  = strlen($log());
+    $save($plugin);
+    $entry = substr($log(), $start);
+    $body  = $calls[0]['body'] ?? [];
+    indexnowAssert(count($calls) === 1 && $calls[0]['endpoint'] === $params['endpoint'] && $calls[0]['timeout'] === 5
+        && ($calls[0]['headers']['Content-Type'] ?? '') === 'application/json; charset=utf-8', 'One POST goes to the configured endpoint as JSON with a 5-second timeout');
+    indexnowAssert(($body['host'] ?? '') === 'www.example.com' && ($body['key'] ?? '') === $newKey
+        && ($body['keyLocation'] ?? '') === 'https://www.example.com/' . $newKey . '.txt', 'The payload carries host, key and key location');
+    indexnowAssert(is_array($body['urlList'] ?? null) && count($body['urlList']) === 2 && $body['urlList'] === array_values(array_unique($body['urlList']))
+        && array_filter($body['urlList'], static fn ($url): bool => !is_string($url) || !str_starts_with($url, 'https://www.example.com/')) === [],
+        'The payload lists the article and its product once each, as https URLs of the host');
+    indexnowAssert(str_contains($entry, 'sent: HTTP 200, ' . implode(' ', $body['urlList'])) && !str_contains($entry, $newKey),
+        'HTTP 200 is logged as sent with the URLs and without the key');
+
+    $start = strlen($log());
+    $save($plugin);
+    indexnowAssert(count($calls) === 1 && str_contains(substr($log(), $start), 'skipped: no_urls, 0 url(s)'), 'The same URLs are not posted twice in one request');
+
+    $answer = 202;
+    $start  = strlen($log());
+    $save($sender(['send_products' => 0]));
+    indexnowAssert(count($calls) === 2 && count($calls[1]['body']['urlList']) === 1 && str_contains(substr($log(), $start), 'sent: HTTP 202, '), 'HTTP 202 counts as sent');
+
+    $answer = 403;
+    $plugin = $sender();
+    $start  = strlen($log());
+    $save($plugin);
+    $entry = substr($log(), $start);
+    indexnowAssert(count($calls) === 3 && str_contains($entry, 'failed: HTTP 403, ') && !str_contains($entry, $newKey), 'A rejected submission is logged as failed, without the key');
+    $start = strlen($log());
+    $save($plugin);
+    indexnowAssert(count($calls) === 3 && str_contains(substr($log(), $start), 'skipped: no_urls'), 'A rejected submission is not repeated in the same request');
+
+    $answer = new RuntimeException('synthetic transport failure');
+    $start  = strlen($log());
+    $save($sender());
+    indexnowAssert(count($calls) === 4 && str_contains(substr($log(), $start), 'failed: HTTP 0, '), 'An exception of the transport is logged as failed and never stops the save');
+    indexnowAssert(count($app->getMessageQueue()) === $messages, 'On the site nothing is shown to the visitor');
+
+    $answer = 200;
+    $start  = strlen($log());
+    $save($sender(['host' => 'other.example.com']));
+    indexnowAssert(count($calls) === 4 && str_contains(substr($log(), $start), 'skipped: other_host'), 'Under another host than the configured one nothing is posted');
+    unlink(JPATH_ROOT . '/' . $newKey . '.txt');
+    $start = strlen($log());
+    $save($sender());
+    indexnowAssert(count($calls) === 4 && str_contains(substr($log(), $start), 'skipped: no_key_file'), 'Without the key file nothing is posted');
 } finally {
+    $_SERVER['HTTP_HOST'] = 'localhost';
+    unset($_SERVER['HTTPS']);
+    $app->getInput()->server->set('HTTP_HOST', 'localhost');
+    Uri::reset();
+
+    if ($categoryMetadata !== null) {
+        $db->setQuery('UPDATE #__categories SET metadata = ' . $db->quote($categoryMetadata) . ' WHERE id = 2')->execute();
+    }
+    if ($shopExtension > 0) {
+        $db->setQuery('DELETE FROM #__extensions WHERE extension_id = ' . $shopExtension)->execute();
+    }
+    if ($shopTable) {
+        $db->setQuery('DROP TABLE IF EXISTS ' . $db->quoteName('#__j2store_products'))->execute();
+    }
+    $forgetComponents();
     if ($articleId > 0) {
         $db->setQuery('DELETE FROM #__content WHERE id = ' . $articleId)->execute();
     }

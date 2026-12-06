@@ -19,6 +19,7 @@ use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseAwareTrait;
 use Joomla\Database\ParameterType;
 use Joomla\Event\Event;
+use Joomla\Event\Priority;
 use Joomla\Event\SubscriberInterface;
 use Joomla\Registry\Registry;
 
@@ -32,6 +33,10 @@ use Joomla\Registry\Registry;
  * to the article. Only from the host it reports for (Rules::decide()). Creates the key when its own settings
  * are saved and the field is empty, and writes the key file into the site root. A failed submission never
  * stops the save.
+ *
+ * The listener for saved content runs at the lowest priority: system plugins are loaded before content
+ * plugins, and a shop stores the product of an article in its own onContentAfterSave listener. Only after
+ * that listener does the products table hold the product that was just created or changed.
  */
 final class IndexNow extends CMSPlugin implements SubscriberInterface
 {
@@ -46,8 +51,21 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         'com_j2commerce' => ['table' => '#__j2commerce_products', 'id' => 'j2commerce_product_id'],
     ];
 
+    /** Seconds the POST may take. */
+    private const TIMEOUT = 5;
+
     /** URLs already submitted in this request. */
     private array $sent = [];
+
+    /**
+     * What one event reads once and reuses for every record of its batch: guest menu items by language,
+     * category chains and the menu items of a shop. Emptied at the start of each event, so a later save in
+     * the same request never sees the menu or the categories of an earlier one.
+     */
+    private array $batch = [];
+
+    /** Posts the body and returns the HTTP status. Null: Joomla's HTTP client. The tests set their own. */
+    private ?\Closure $transport = null;
 
     private bool $logReady = false;
 
@@ -56,7 +74,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     public static function getSubscribedEvents(): array
     {
         return [
-            'onContentAfterSave'    => 'onContentAfterSave',
+            'onContentAfterSave'    => ['onContentAfterSave', Priority::MIN],
             'onContentChangeState'  => 'onContentChangeState',
             'onExtensionBeforeSave' => 'onExtensionBeforeSave',
             'onExtensionAfterSave'  => 'onExtensionAfterSave',
@@ -72,6 +90,8 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         if (!\is_object($item) || empty($item->id)) {
             return;
         }
+
+        $this->batch = [];
 
         try {
             if (\in_array($context, ['com_content.article', 'com_content.form'], true)) {
@@ -94,6 +114,8 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         if ($value !== 1 || $pks === []) {
             return;
         }
+
+        $this->batch = [];
 
         try {
             if ($context === 'com_content.article') {
@@ -161,6 +183,15 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         }
     }
 
+    /**
+     * Replaces the HTTP client for the submission: a callable (endpoint, JSON body, headers, timeout in
+     * seconds) that returns the HTTP status. For the tests, which must not post to a real endpoint.
+     */
+    public function setTransport(callable $transport): void
+    {
+        $this->transport = \Closure::fromCallable($transport);
+    }
+
     /** Event argument by name (Joomla 5 and 6) or by position (legacy form). */
     private function arg(Event $event, string $name, int $index)
     {
@@ -207,8 +238,8 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                 continue;
             }
 
-            $public[] = (int) $row->id;
-            $link     = 'index.php?option=com_content&view=article&id=' . (int) $row->id . '&catid=' . (int) $row->catid
+            $public[(int) $row->id] = $row;
+            $link                   = 'index.php?option=com_content&view=article&id=' . (int) $row->id . '&catid=' . (int) $row->catid
                 . ($row->language !== '*' && $row->language !== '' ? '&lang=' . rawurlencode((string) $row->language) : '')
                 . '&Itemid=' . (int) $item->id;
             $urls[] = $this->siteUrl($link);
@@ -224,29 +255,92 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * Site links of the enabled products of J2Store or J2Commerce whose source is one of the articles. A
-     * shop that is not installed or not enabled is skipped, so there is no hard dependency.
+     * Site links of the enabled, visible products of J2Store or J2Commerce whose source is one of the articles.
+     * A shop that is not installed or not enabled is skipped, so there is no hard dependency. A product is
+     * left out unless every menu item its shop router can choose for it is public and may be indexed
+     * (Rules::productMenuItem()): the shop router picks the menu item itself, by the view levels of the user
+     * who saves, so an explicit Itemid alone would not keep a restricted or noindex route out.
      *
-     * @param  int[]  $articleIds  ids of articles that are public now
+     * @param  object[]  $articles  rows of articles that are public now, by id (robots, language)
      *
      * @return string[]
      */
-    private function productLinks(array $articleIds): array
+    private function productLinks(array $articles): array
     {
         $links = [];
 
         foreach (array_keys(self::SHOPS) as $option) {
-            foreach ($this->enabledProducts($option, 'product_source_id', $articleIds) as $product) {
-                $links[] = Rules::productLink($option, (int) $product->id);
+            foreach ($this->enabledProducts($option, 'product_source_id', array_keys($articles)) as $product) {
+                $article = $articles[(int) $product->article] ?? null;
+                $link    = Rules::productLink($option, (int) $product->id);
+
+                if ($article === null || $link === '') {
+                    continue;
+                }
+
+                $itemId = Rules::productMenuItem($option, (int) $product->id, $this->shopMenuItems($option), (string) $article->robots, $this->globalRobots(), (string) $article->language);
+
+                if ($itemId === null) {
+                    continue;
+                }
+
+                $links[] = $link . '&Itemid=' . $itemId
+                    . ($article->language !== '*' && $article->language !== '' ? '&lang=' . rawurlencode((string) $article->language) : '');
             }
         }
 
-        return array_values(array_filter($links));
+        return $links;
     }
 
     /**
-     * Enabled products of one shop whose source is an article, by product id or by article id. A shop that is
-     * not installed or not enabled, or a missing products table, yields none.
+     * The published site menu items of one shop component that the site menu holds now (within their
+     * publishing dates), of every access level and language, in menu order. Read once per event.
+     *
+     * @return array<int, array{id: int, link: string, public: bool, robots: string, language: string}>
+     */
+    private function shopMenuItems(string $option): array
+    {
+        if (isset($this->batch['shop'][$option])) {
+            return $this->batch['shop'][$option];
+        }
+
+        $db    = $this->getDatabase();
+        $like  = 'index.php?option=' . $option . '&%';
+        $query = $this->query()
+            ->select($db->quoteName(['id', 'link', 'access', 'publish_up', 'publish_down', 'params', 'language']))
+            ->from($db->quoteName('#__menu'))
+            ->where($db->quoteName('client_id') . ' = 0')
+            ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
+            ->where($db->quoteName('published') . ' = 1')
+            ->where($db->quoteName('link') . ' LIKE :link')
+            ->order($db->quoteName('lft') . ' ASC')
+            ->bind(':link', $like);
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $out = [];
+
+        foreach ($db->setQuery($query)->loadObjectList() as $row) {
+            // Outside its publishing dates an item is not in the site menu: the shop router cannot choose it.
+            if (!Rules::isPublicNow(1, 1, $row->publish_up, $row->publish_down, '', $now)) {
+                continue;
+            }
+
+            $out[] = [
+                'id'       => (int) $row->id,
+                'link'     => (string) $row->link,
+                'public'   => (int) $row->access === 1,
+                'robots'   => trim((string) (new Registry((string) $row->params))->get('robots', '')),
+                'language' => (string) $row->language,
+            ];
+        }
+
+        return $this->batch['shop'][$option] = $out;
+    }
+
+    /**
+     * Enabled products of one shop that are visible in its catalogue and whose source is an article, by
+     * product id or by article id. A shop that is not installed or not enabled, or a missing products table,
+     * yields none. A product with visibility 0 is refused by the shop's own product page, so it is no public
+     * page.
      *
      * @param  string  $column  'id' (product ids) or 'product_source_id' (article ids)
      * @param  int[]   $ids
@@ -266,6 +360,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
             ->from($db->quoteName($shop['table']))
             ->where($db->quoteName('product_source') . ' = ' . $db->quote('com_content'))
             ->where($db->quoteName('enabled') . ' = 1')
+            ->where($db->quoteName('visibility') . ' = 1')
             ->whereIn($db->quoteName($column === 'id' ? $shop['id'] : 'product_source_id'), $ids, ParameterType::INTEGER);
 
         try {
@@ -313,20 +408,26 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * Ids of the category and all its parents, nearest first, when every one of them is published and has
-     * access «Public». Empty for a missing category or one that is not public.
+     * The category and all its parents, nearest first, when every one of them is published and has access
+     * «Public». Empty for a missing category or one that is not public. Read once per event and category.
      *
-     * @return int[]
+     * @return array<int, array{id: int, robots: string}>  robots: the category's own value, empty = inherit
      */
-    private function publicCategoryChain(int $catid, string $extension = 'com_content'): array
+    private function categoryChain(int $catid, string $extension = 'com_content'): array
     {
         if ($catid <= 0) {
             return [];
         }
 
+        $cacheKey = $extension . ':' . $catid;
+
+        if (isset($this->batch['chain'][$cacheKey])) {
+            return $this->batch['chain'][$cacheKey];
+        }
+
         $db    = $this->getDatabase();
         $query = $this->query()
-            ->select($db->quoteName(['c.id', 'c.published', 'c.access']))
+            ->select($db->quoteName(['c.id', 'c.published', 'c.access', 'c.metadata']))
             ->from($db->quoteName('#__categories', 'c'))
             ->join('INNER', $db->quoteName('#__categories', 't'), $db->quoteName('t.lft') . ' BETWEEN ' . $db->quoteName('c.lft') . ' AND ' . $db->quoteName('c.rgt'))
             ->where($db->quoteName('t.id') . ' = :catid')
@@ -335,34 +436,62 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
             ->order($db->quoteName('c.level') . ' DESC')
             ->bind(':catid', $catid, ParameterType::INTEGER)
             ->bind(':extension', $extension);
-        $rows = $db->setQuery($query)->loadObjectList();
-        $ids  = [];
+        $chain = [];
 
-        foreach ($rows as $row) {
+        foreach ($db->setQuery($query)->loadObjectList() as $row) {
             if ((int) $row->published !== 1 || (int) $row->access !== 1) {
-                return [];
+                $chain = [];
+
+                break;
             }
 
-            $ids[] = (int) $row->id;
+            $chain[] = ['id' => (int) $row->id, 'robots' => trim((string) (new Registry((string) $row->metadata))->get('robots', ''))];
         }
 
-        return $ids;
+        return $this->batch['chain'][$cacheKey] = $chain;
+    }
+
+    /**
+     * Ids of the category and all its parents, nearest first, when every one of them is public.
+     *
+     * @return int[]
+     */
+    private function publicCategoryChain(int $catid, string $extension = 'com_content'): array
+    {
+        return array_column($this->categoryChain($catid, $extension), 'id');
     }
 
     /** Category and all its parents published and with access «Public»? A missing category: no. */
     private function categoryPublic(int $catid, string $extension = 'com_content'): bool
     {
-        return $this->publicCategoryChain($catid, $extension) !== [];
+        return $this->categoryChain($catid, $extension) !== [];
+    }
+
+    /**
+     * The robots value a public category sets itself (empty = inherit), null when the category or one of its
+     * parents is not public. Core applies the metadata of the category after the robots value of the menu
+     * item, so a category with noindex is not indexable whatever the menu item says.
+     */
+    private function categoryRobots(int $catid, string $extension): ?string
+    {
+        $chain = $this->categoryChain($catid, $extension);
+
+        return $chain === [] ? null : $chain[0]['robots'];
     }
 
     /**
      * Site menu items a guest can open now: published, access «Public», within their publishing dates, of
-     * type component, in the given language or all languages.
+     * type component, in the given language or all languages, items of the language before items for all
+     * languages and otherwise in menu order. Read and sorted once per event and language.
      *
      * @return object[]  rows with id, link, home, language, robots
      */
     private function guestMenuItems(string $language): array
     {
+        if (isset($this->batch['menu'][$language])) {
+            return $this->batch['menu'][$language];
+        }
+
         $db        = $this->getDatabase();
         $languages = array_values(array_unique([$language === '' ? '*' : $language, '*']));
         $query     = $this->query()
@@ -384,7 +513,10 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
             }
         }
 
-        return $out;
+        $rank = static fn (object $item): int => $item->language === '*' ? 1 : 0;
+        usort($out, static fn (object $a, object $b): int => $rank($a) <=> $rank($b));
+
+        return $this->batch['menu'][$language] = $out;
     }
 
     /**
@@ -396,8 +528,6 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     private function guestMenuItem(object $article): ?object
     {
         $items = $this->guestMenuItems((string) $article->language);
-        $rank  = static fn (object $item): int => $item->language === '*' ? 1 : 0;
-        usort($items, static fn (object $a, object $b): int => $rank($a) <=> $rank($b));
 
         $find = static function (callable $match) use ($items): ?object {
             foreach ($items as $item) {
@@ -431,8 +561,9 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     /**
      * Is the target of a menu item public, and which robots value does it set itself? Null when it is not
      * public or its visibility cannot be established (Rules::menuTarget()). Supported: articles, contacts,
-     * categories of both, and J2Store or J2Commerce products together with their article. A view without a
-     * record of its own: the menu item decides.
+     * categories of both (with the robots value of the category itself), and J2Store or J2Commerce products
+     * together with their article (Rules::productRobots() says whether the article's robots value counts). A
+     * view without a record of its own: the menu item decides.
      */
     private function menuTargetRobots(string $link): ?string
     {
@@ -448,7 +579,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                 return $rows === [] ? null : (string) $rows[0]->robots;
 
             case 'category':
-                return $this->categoryPublic($target['id'], $target['option']) ? '' : null;
+                return $this->categoryRobots($target['id'], $target['option']);
 
             case 'contact':
                 return $this->publicContactRobots($target['id']);
@@ -457,7 +588,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                 $products = $this->enabledProducts($target['option'], 'id', [$target['id']]);
                 $rows     = $products === [] ? [] : $this->publicArticles([(int) $products[0]->article]);
 
-                return $rows === [] ? null : (string) $rows[0]->robots;
+                return $rows === [] ? null : Rules::productRobots($target['option'], (string) $rows[0]->robots);
 
             default:
                 return null;
@@ -590,13 +721,12 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $json       = json_encode(Rules::payload($host, $key, $urls), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         try {
-            $response = HttpFactory::getHttp()->post($endpoint, (string) $json, ['Content-Type' => 'application/json; charset=utf-8'], 5);
-            $code     = (int) $response->getStatusCode();
+            $code = $this->deliver($endpoint, (string) $json);
         } catch (\Throwable $e) {
             $code = 0;
         }
 
-        $ok   = \in_array($code, [200, 202], true);
+        $ok   = Rules::isAccepted($code);
         $lang = $this->getApplication()->getLanguage();
         $this->log(($ok ? 'sent' : 'failed') . ': HTTP ' . $code . ', ' . implode(' ', $urls), $ok ? Log::INFO : Log::WARNING);
 
@@ -606,6 +736,18 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                 $ok ? 'info' : 'warning'
             );
         }
+    }
+
+    /** Posts the body to the endpoint and returns the HTTP status. Called by ping() only, after every check. */
+    private function deliver(string $endpoint, string $json): int
+    {
+        $headers = ['Content-Type' => 'application/json; charset=utf-8'];
+
+        if ($this->transport !== null) {
+            return (int) ($this->transport)($endpoint, $json, $headers, self::TIMEOUT);
+        }
+
+        return (int) HttpFactory::getHttp()->post($endpoint, $json, $headers, self::TIMEOUT)->getStatusCode();
     }
 
     /** Entry in the plugin's own log, never with the key. */

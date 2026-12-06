@@ -411,4 +411,102 @@ final class IndexNow
             default          => '',
         };
     }
+
+    /** Did the endpoint accept the submission? HTTP 200 and 202 (IndexNow protocol), nothing else. */
+    public static function isAccepted(int $status): bool
+    {
+        return \in_array($status, [200, 202], true);
+    }
+
+    /**
+     * The robots value a shop product page takes from its article, as the most specific level before the menu
+     * item and the global configuration. J2Commerce 6 (com_j2commerce) renders a product page with the robots
+     * value of its menu item only, so the article's value must not decide there. For J2Store (com_j2store)
+     * the article's value stays the most specific level.
+     */
+    public static function productRobots(string $option, string $articleRobots): string
+    {
+        return $option === 'com_j2commerce' ? '' : trim($articleRobots);
+    }
+
+    /**
+     * What a menu item of a shop is for the route of one product:
+     *  - product: the menu item of exactly this product
+     *  - listing: a catalogue list the shop router routes products through (products; for J2Commerce 6 also
+     *    categories)
+     *  - other: anything else (cart, checkout, account, another product, another component)
+     */
+    public static function shopMenuKind(string $option, string $link, int $productId): string
+    {
+        parse_str((string) parse_url($link, PHP_URL_QUERY), $q);
+
+        if (!\in_array($option, ['com_j2store', 'com_j2commerce'], true) || ($q['option'] ?? '') !== $option) {
+            return 'other';
+        }
+
+        $target = self::menuTarget($link);
+
+        if ($target['kind'] === 'product') {
+            return $productId > 0 && $target['id'] === $productId ? 'product' : 'other';
+        }
+
+        $view = \is_string($q['view'] ?? null) ? $q['view'] : '';
+
+        if ($view === 'products' && !isset($q['task']) && !isset($q['id'])) {
+            return 'listing';
+        }
+
+        return $option === 'com_j2commerce' && $view === 'categories' ? 'listing' : 'other';
+    }
+
+    /**
+     * The menu item a shop product is reported through, or null when the product is not reported.
+     *
+     * The shop routers choose the menu item themselves, among the items the user who saves may see, and
+     * override an Itemid that does not fit: the item of exactly this product first, otherwise a catalogue
+     * list. So the product is reported only when every item of the deciding group is public and may be
+     * indexed, whichever of them the router takes: the items of exactly this product when there are any,
+     * otherwise all catalogue lists of the shop. Without any such item nothing is reported, because the route
+     * of the product cannot be established.
+     *
+     * @param  array<int, array{id: int, link: string, public: bool, robots: string, language: string}>  $items
+     *         the published menu items of the shop component, of every access level, in menu order
+     * @param  string  $articleRobots  robots value of the product's article (see productRobots())
+     * @param  string  $language       language of the article: an item of this language is preferred, then
+     *                                 one for all languages
+     */
+    public static function productMenuItem(string $option, int $productId, array $items, string $articleRobots, string $globalRobots, string $language): ?int
+    {
+        $groups = ['product' => [], 'listing' => []];
+
+        foreach ($items as $item) {
+            $kind = self::shopMenuKind($option, (string) ($item['link'] ?? ''), $productId);
+
+            if (isset($groups[$kind])) {
+                $groups[$kind][] = $item;
+            }
+        }
+
+        $deciding = $groups['product'] !== [] ? $groups['product'] : $groups['listing'];
+        $best     = null;
+        $bestRank = PHP_INT_MAX;
+
+        foreach ($deciding as $item) {
+            $robots = self::effectiveRobots(self::productRobots($option, $articleRobots), (string) ($item['robots'] ?? ''), $globalRobots);
+
+            if (empty($item['public']) || !self::mayIndex($robots)) {
+                return null;
+            }
+
+            $itemLanguage = (string) ($item['language'] ?? '*');
+            $rank         = $itemLanguage === $language ? 0 : (\in_array($itemLanguage, ['*', ''], true) ? 1 : 2);
+
+            if ($rank < $bestRank) {
+                $best     = (int) $item['id'];
+                $bestRank = $rank;
+            }
+        }
+
+        return $best;
+    }
 }

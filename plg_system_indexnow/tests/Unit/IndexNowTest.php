@@ -283,6 +283,102 @@ final class IndexNowTest extends TestCase
         $this->assertFalse(I::isPublicNow(1, 1, 'no date', null, '', $now));
     }
 
+    // D2. Shop products and the response of the endpoint -----------------------------------------------------------
+
+    public function testOnlyHttp200And202CountAsAccepted(): void
+    {
+        $this->assertTrue(I::isAccepted(200));
+        $this->assertTrue(I::isAccepted(202));
+
+        foreach ([0, 201, 204, 301, 400, 403, 422, 429, 500] as $status) {
+            $this->assertFalse(I::isAccepted($status), (string) $status);
+        }
+    }
+
+    public function testJ2CommerceProductRobotsComeFromTheMenuNotFromTheArticle(): void
+    {
+        $this->assertSame('', I::productRobots('com_j2commerce', 'index, follow'));
+        $this->assertSame('', I::productRobots('com_j2commerce', 'noindex, follow'));
+        $this->assertSame('noindex, follow', I::productRobots('com_j2store', ' noindex, follow '));
+
+        // An article that allows indexing does not lift the noindex of the J2Commerce product menu item.
+        $this->assertFalse(I::mayIndex(I::effectiveRobots(I::productRobots('com_j2commerce', 'index, follow'), 'noindex, follow', '')));
+        $this->assertTrue(I::mayIndex(I::effectiveRobots(I::productRobots('com_j2commerce', 'index, follow'), '', 'index, follow')));
+        $this->assertFalse(I::mayIndex(I::effectiveRobots(I::productRobots('com_j2commerce', 'index, follow'), '', 'noindex')));
+    }
+
+    public function testShopMenuItemsAreTheProductACatalogueListOrSomethingElse(): void
+    {
+        $this->assertSame('product', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=product&id=7', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=product&id=8', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=product', 7));
+        $this->assertSame('listing', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=products&catid=3', 7));
+        $this->assertSame('listing', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=categories&id=0', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=carts', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2commerce', 'index.php?option=com_j2commerce&view=producttags&id=4', 7));
+
+        $this->assertSame('product', I::shopMenuKind('com_j2store', 'index.php?option=com_j2store&view=products&task=view&id=7', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2store', 'index.php?option=com_j2store&view=products&task=view&id=8', 7));
+        $this->assertSame('listing', I::shopMenuKind('com_j2store', 'index.php?option=com_j2store&view=products', 7));
+        $this->assertSame('listing', I::shopMenuKind('com_j2store', 'index.php?option=com_j2store&view=products&catid[0]=3', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2store', 'index.php?option=com_j2store&view=categories', 7));
+        $this->assertSame('other', I::shopMenuKind('com_j2store', 'index.php?option=com_j2store&view=checkout', 7));
+
+        // An item of the other shop or of another component never counts.
+        $this->assertSame('other', I::shopMenuKind('com_j2store', 'index.php?option=com_j2commerce&view=products', 7));
+        $this->assertSame('other', I::shopMenuKind('com_content', 'index.php?option=com_content&view=products', 7));
+    }
+
+    public function testAProductIsReportedOnlyThroughPublicIndexableShopMenuItems(): void
+    {
+        $item = static fn (int $id, string $link, bool $public = true, string $robots = '', string $language = '*'): array
+            => ['id' => $id, 'link' => $link, 'public' => $public, 'robots' => $robots, 'language' => $language];
+        $pick = static fn (array $items, string $option = 'com_j2commerce', string $article = '', string $global = '', string $language = '*'): ?int
+            => I::productMenuItem($option, 7, $items, $article, $global, $language);
+
+        $list    = 'index.php?option=com_j2commerce&view=products&catid=3';
+        $cats    = 'index.php?option=com_j2commerce&view=categories';
+        $product = 'index.php?option=com_j2commerce&view=product&id=7';
+        $cart    = 'index.php?option=com_j2commerce&view=carts';
+
+        // Without a menu item of the shop the route cannot be established.
+        $this->assertNull($pick([]));
+        $this->assertNull($pick([$item(1, $cart)]));
+
+        // A public catalogue list; a Registered cart or account item does not matter.
+        $this->assertSame(2, $pick([$item(1, $cart, false), $item(2, $list)]));
+
+        // One Registered or noindex catalogue list the router could choose: not reported.
+        $this->assertNull($pick([$item(2, $list), $item(3, $cats, false)]));
+        $this->assertNull($pick([$item(2, $list), $item(3, $cats, true, 'noindex, follow')]));
+
+        // The item of exactly the product decides before any list.
+        $this->assertSame(4, $pick([$item(3, $cats, false), $item(4, $product)]));
+        $this->assertNull($pick([$item(2, $list), $item(4, $product, false)]));
+        $this->assertNull($pick([$item(2, $list), $item(4, $product, true, 'noindex')]));
+        $this->assertSame(2, $pick([$item(2, $list), $item(5, 'index.php?option=com_j2commerce&view=product&id=8', false)]));
+
+        // Robots inherit: menu item, then the global configuration. The article does not decide for J2Commerce.
+        $this->assertNull($pick([$item(2, $list)], 'com_j2commerce', '', 'noindex, nofollow'));
+        $this->assertSame(2, $pick([$item(2, $list, true, 'index, follow')], 'com_j2commerce', '', 'noindex, nofollow'));
+        $this->assertSame(2, $pick([$item(2, $list)], 'com_j2commerce', 'noindex', ''));
+        $this->assertNull($pick([$item(2, $list, true, 'noindex')], 'com_j2commerce', 'index, follow', ''));
+
+        // J2Store: the article's value is the most specific level.
+        $store = 'index.php?option=com_j2store&view=products';
+        $this->assertSame(6, $pick([$item(6, $store)], 'com_j2store'));
+        $this->assertNull($pick([$item(6, $store)], 'com_j2store', 'noindex, follow'));
+        $this->assertSame(6, $pick([$item(6, $store, true, 'noindex')], 'com_j2store', 'index, follow'));
+        $this->assertNull($pick([$item(6, $store, false)], 'com_j2store'));
+        $this->assertNull($pick([$item(2, $list)], 'com_j2store'), 'Items of the other shop do not route the product');
+
+        // The item of the article's language first, then one for all languages, then any other.
+        $this->assertSame(8, $pick([$item(7, $list, true, '', '*'), $item(8, $list, true, '', 'de-DE'), $item(9, $list, true, '', 'fr-FR')], 'com_j2commerce', '', '', 'de-DE'));
+        $this->assertSame(7, $pick([$item(9, $list, true, '', 'fr-FR'), $item(7, $list, true, '', '*')], 'com_j2commerce', '', '', 'de-DE'));
+        $this->assertSame(9, $pick([$item(9, $list, true, '', 'fr-FR')], 'com_j2commerce', '', '', 'de-DE'));
+        $this->assertNull($pick([$item(8, $list, true, '', 'de-DE'), $item(9, $list, false, '', 'fr-FR')], 'com_j2commerce', '', '', 'de-DE'));
+    }
+
     // E. Plugin source --------------------------------------------------------------------------------------------
 
     public function testSubscribesToContentMenuAndOwnSettingsEvents(): void
@@ -301,6 +397,50 @@ final class IndexNowTest extends TestCase
         $this->assertLessThan(strpos($ext, '->post($endpoint'), strpos($ext, 'Rules::decide(Uri::root()'));
         $this->assertStringContainsString('Rules::keyFileMatches(JPATH_ROOT, $key)', $ext);
         $this->assertSame(1, substr_count($ext, '->post('));
+
+        // The POST lives in deliver(), which only ping() calls, after the checks and the request-local filter.
+        $ping = substr($ext, strpos($ext, 'private function ping('), strpos($ext, 'private function deliver(') - strpos($ext, 'private function ping('));
+
+        $this->assertSame(1, substr_count($ext, '$this->deliver('));
+        $this->assertLessThan(strpos($ping, '$this->deliver('), strpos($ping, 'if ($reason !== Rules::OK) {'));
+        $this->assertLessThan(strpos($ping, '$this->deliver('), strpos($ping, '$this->sent = array_merge($this->sent, $urls);'));
+        $this->assertStringContainsString('array_diff(Rules::filterUrls($urls, $host), $this->sent)', $ping);
+        $this->assertStringContainsString('if ($this->transport !== null) {', $ext);
+        $this->assertStringContainsString('$ok   = Rules::isAccepted($code);', $ping);
+    }
+
+    public function testSavedContentIsHandledAfterTheShopStoredItsProduct(): void
+    {
+        $ext = self::plugin('src/Extension/IndexNow.php');
+
+        $this->assertStringContainsString("'onContentAfterSave'    => ['onContentAfterSave', Priority::MIN],", $ext);
+        $this->assertStringContainsString('use Joomla\\Event\\Priority;', $ext);
+    }
+
+    public function testHiddenProductsAndRestrictedShopRoutesAreNeverReported(): void
+    {
+        $ext = self::plugin('src/Extension/IndexNow.php');
+
+        $this->assertStringContainsString("->where(\$db->quoteName('visibility') . ' = 1')", $ext);
+        $this->assertStringContainsString('Rules::productMenuItem($option, (int) $product->id, $this->shopMenuItems($option)', $ext);
+        $this->assertStringContainsString("'public'   => (int) \$row->access === 1,", $ext);
+        $this->assertStringContainsString('Rules::productRobots($target[\'option\'], (string) $rows[0]->robots)', $ext);
+        $this->assertStringContainsString(". '&Itemid=' . \$itemId", $ext);
+    }
+
+    public function testCategoryRobotsCountAndMenuAndCategoriesAreReadOncePerEvent(): void
+    {
+        $ext = self::plugin('src/Extension/IndexNow.php');
+
+        $this->assertStringContainsString("return \$this->categoryRobots(\$target['id'], \$target['option']);", $ext);
+        $this->assertStringContainsString("'c.metadata'", $ext);
+
+        // One read per event and language, category or shop; every event starts with an empty batch.
+        $this->assertSame(2, preg_match_all('~\$this->batch = \[\];\R\R\s+try \{~', $ext));
+
+        foreach (["\$this->batch['menu'][\$language] = \$out;", "\$this->batch['chain'][\$cacheKey] = \$chain;", "\$this->batch['shop'][\$option] = \$out;"] as $needle) {
+            $this->assertStringContainsString($needle, $ext);
+        }
     }
 
     public function testNoKeyAndNoHostShippedAndTheSharedEndpointPreset(): void
