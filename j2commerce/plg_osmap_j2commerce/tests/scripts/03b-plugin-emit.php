@@ -109,21 +109,72 @@ class PluginEmitTest
      * to feed aliases that a real article cannot have (e.g. a leading slash)
      * without reaching into private members.
      *
+     * The language a '*' product is served under is pinned to "no prefix",
+     * because these tests are about the path and the site's language filter
+     * state differs between stacks; testWildcardLanguage() covers the real
+     * lookup.
+     *
      * @param object[] $products
      */
     private function makePluginWithProducts(array $products): object
     {
+        return $this->makeRoutingPlugin($products, false, null, '');
+    }
+
+    /**
+     * Like makePluginWithProducts(), but with the category-path routing of the
+     * J2Commerce 6 stack switched on or off, optionally with the category paths
+     * (#__categories.path by id) taken from a fixture map instead of the
+     * database, and with the '*' language either pinned ($wildcardLanguage) or
+     * read from the site (null). getTree() and printProductNode() run
+     * unchanged.
+     *
+     * @param object[]                   $products
+     * @param array<int, string>|null    $categoryPaths
+     */
+    private function makeRoutingPlugin(
+        array $products,
+        bool $categoryPathInUrl,
+        ?array $categoryPaths = null,
+        ?string $wildcardLanguage = ''
+    ): object {
         $plugin = new class (['params' => new Registry([])]) extends \Advans\Plugin\Osmap\J2Commerce\Extension\J2Commerce {
             /** @var object[] */
             public array $fixtureProducts = [];
+            /** @var array<int, string>|null */
+            public ?array $fixtureCategoryPaths = null;
+            public bool $fixtureCategoryPathInUrl = false;
+            public ?string $fixtureWildcardLanguage = null;
+
+            protected function routerAddsCategoryPath(): bool
+            {
+                return $this->fixtureCategoryPathInUrl;
+            }
+
+            protected function wildcardLanguage(): string
+            {
+                return $this->fixtureWildcardLanguage ?? parent::wildcardLanguage();
+            }
 
             protected function loadProducts(?int $catid): array
             {
                 return $this->fixtureProducts;
             }
+
+            protected function categoryPath(int $catid): string
+            {
+                if ($this->fixtureCategoryPaths === null) {
+                    return parent::categoryPath($catid);
+                }
+
+                return $this->fixtureCategoryPaths[$catid] ?? '';
+            }
         };
         $plugin->setDatabase($this->db);
-        $plugin->fixtureProducts = $products;
+        $plugin->fixtureProducts          = $products;
+        $plugin->fixtureCategoryPaths     = $categoryPaths;
+        $plugin->fixtureCategoryPathInUrl = $categoryPathInUrl;
+        $plugin->fixtureWildcardLanguage  = $wildcardLanguage;
 
         return $plugin;
     }
@@ -142,6 +193,25 @@ class PluginEmitTest
             'language'   => '*',
             'browserNav' => 0,
         ]);
+    }
+
+    /**
+     * Compares emitted links with the expected ones and prints both on a
+     * mismatch, so a failing run shows what the plugin produced.
+     *
+     * @param string[] $actual
+     * @param string[] $expected
+     */
+    private function expectLinks(array $actual, array $expected): bool
+    {
+        if ($actual === $expected) {
+            return true;
+        }
+
+        echo '  expected: ' . implode(', ', $expected) . "\n";
+        echo '  actual:   ' . implode(', ', $actual) . "\n";
+
+        return false;
     }
 
     private function collect(object $plugin, object $parent): RecordingCollector
@@ -283,22 +353,22 @@ class PluginEmitTest
 
         // Case 1: normal alias, parent path "shop"
         $this->test('Normal alias: shop/my-product', function () use ($linkFor, $root) {
-            return $linkFor('shop', 'my-product', 1) === [$root . '/shop/my-product'];
+            return $this->expectLinks($linkFor('shop', 'my-product', 1), [$root . '/shop/my-product']);
         });
 
         // Case 2: alias with leading slash (must be stripped)
         $this->test('Alias with leading slash stripped', function () use ($linkFor, $root) {
-            return $linkFor('shop', '/my-product', 2) === [$root . '/shop/my-product'];
+            return $this->expectLinks($linkFor('shop', '/my-product', 2), [$root . '/shop/my-product']);
         });
 
         // Case 3: empty parent path (root-level shop)
         $this->test('Empty parent path: /my-product', function () use ($linkFor, $root) {
-            return $linkFor('', 'my-product', 3) === [$root . '/my-product'];
+            return $this->expectLinks($linkFor('', 'my-product', 3), [$root . '/my-product']);
         });
 
         // Case 4: parent path with trailing slash (must not double-slash)
         $this->test('Parent path with trailing slash: no double slash', function () use ($linkFor, $root) {
-            return $linkFor('shop/', 'my-product', 4) === [$root . '/shop/my-product'];
+            return $this->expectLinks($linkFor('shop/', 'my-product', 4), [$root . '/shop/my-product']);
         });
 
         // Case 5: alias must NOT be percent-encoded (rawurlencode removed)
@@ -315,6 +385,194 @@ class PluginEmitTest
             $plugin    = $this->makePluginWithProducts([$product, clone $product]);
             $collector = $this->collect($plugin, $this->makeParent($plugin, 'view=products', 'shop'));
             return count($collector->nodes) === 1;
+        });
+    }
+
+    private function testCategoryPath(): void
+    {
+        echo "\n--- Category path between menu path and alias (J2Commerce 6 router) ---\n";
+
+        $root = rtrim(Uri::root(), '/');
+
+        // Fixture tree: 8 = shop, 14 = shop/membership, 15 = shop/membership/family,
+        // 30 = other (outside the shop subtree).
+        $paths = [8 => 'shop', 14 => 'shop/membership', 15 => 'shop/membership/family', 30 => 'other'];
+
+        $linkFor = function (string $menuQuery, int $catid, bool $categoryPathInUrl, ?array $categoryPaths) {
+            $plugin = $this->makeRoutingPlugin(
+                [(object) ['id' => 70, 'title' => 'Member', 'alias' => 'member', 'modified' => null, 'catid' => $catid, 'language' => '*']],
+                $categoryPathInUrl,
+                $categoryPaths
+            );
+            $nodes = $this->collect($plugin, $this->makeParent($plugin, $menuQuery, 'shop'))->nodes;
+
+            return array_map(static fn (object $node): string => (string) $node->link, $nodes);
+        };
+
+        $this->test('com_j2commerce inserts the category path, com_j2store does not', function () {
+            $method = new \ReflectionMethod(self::MAIN_CLASS, 'routerAddsCategoryPath');
+            return $method->invoke($this->makePlugin(self::NEW_CLASS)) === true
+                && $method->invoke($this->makePlugin(self::MAIN_CLASS)) === false;
+        });
+
+        $this->test('Product directly in the menu category: URL unchanged (shop/member)', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=products&catid=8', 8, true, $paths), [$root . '/shop/member']);
+        });
+
+        $this->test('Product in a subcategory: shop/membership/member', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=products&catid=8', 14, true, $paths), [$root . '/shop/membership/member']);
+        });
+
+        $this->test('Product two levels down: shop/membership/family/member', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=products&catid=8', 15, true, $paths), [$root . '/shop/membership/family/member']);
+        });
+
+        $this->test('Categories menu rooted at a category: path below that category', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=categories&id=14', 15, true, $paths), [$root . '/shop/family/member']);
+        });
+
+        $this->test('Categories menu without a category: full category path', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=categories', 14, true, $paths), [$root . '/shop/shop/membership/member']);
+        });
+
+        $this->test('Category outside the menu subtree: no category path', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=products&catid=8', 30, true, $paths), [$root . '/shop/member']);
+        });
+
+        $this->test('Products menu without catid: no category path', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=products', 14, true, $paths), [$root . '/shop/member']);
+        });
+
+        $this->test('J2Store router: subcategory product keeps shop/member', function () use ($linkFor, $root, $paths) {
+            return $this->expectLinks($linkFor('view=products&catid=8', 14, false, $paths), [$root . '/shop/member']);
+        });
+
+        // The real #__categories lookup: the fixture products' category under a
+        // root categories menu yields that category's stored path.
+        $db  = $this->db;
+        $row = $db->setQuery(
+            (method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true))
+                ->select([$db->quoteName('id'), $db->quoteName('path')])
+                ->from($db->quoteName('#__categories'))
+                ->where($db->quoteName('extension') . ' = ' . $db->quote('com_content'))
+                ->where($db->quoteName('id') . ' > 1')
+                ->where($db->quoteName('path') . ' <> ' . $db->quote(''))
+                ->order($db->quoteName('id') . ' ASC')
+                ->setLimit(1)
+        )->loadObject();
+
+        $this->test('Category path read from #__categories', function () use ($linkFor, $root, $row) {
+            if (!$row) {
+                echo "  No com_content category found\n";
+                return false;
+            }
+
+            return $this->expectLinks($linkFor('view=categories', (int) $row->id, true, null), [$root . '/shop/' . $row->path . '/member']);
+        });
+    }
+
+    /**
+     * Runs $fn with plg_system_languagefilter switched on or off, the site
+     * default language set to a throwaway language (zz-ZZ, sef 'zz') and the
+     * filter's "Remove URL Language Code" option as given, then restores
+     * every row it touched.
+     */
+    private function withLanguageSetup(bool $filterOn, bool $removeDefaultPrefix, callable $fn): bool
+    {
+        $db = $this->db;
+        $q  = fn () => method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+
+        $filter = $db->setQuery(
+            $q()->select([$db->quoteName('extension_id'), $db->quoteName('enabled'), $db->quoteName('params')])
+                ->from($db->quoteName('#__extensions'))
+                ->where($db->quoteName('type') . ' = ' . $db->quote('plugin'))
+                ->where($db->quoteName('folder') . ' = ' . $db->quote('system'))
+                ->where($db->quoteName('element') . ' = ' . $db->quote('languagefilter'))
+        )->loadObject();
+        $languages = $db->setQuery(
+            $q()->select([$db->quoteName('extension_id'), $db->quoteName('params')])
+                ->from($db->quoteName('#__extensions'))
+                ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
+                ->where($db->quoteName('element') . ' = ' . $db->quote('com_languages'))
+        )->loadObject();
+
+        if (!$filter || !$languages) {
+            echo "  languagefilter or com_languages row missing\n";
+            return false;
+        }
+
+        $setExtension = function (int $id, array $fields) use ($db, $q): void {
+            $query = $q()->update($db->quoteName('#__extensions'))->where($db->quoteName('extension_id') . ' = ' . $id);
+            foreach ($fields as $column => $value) {
+                $query->set($db->quoteName($column) . ' = ' . $db->quote((string) $value));
+            }
+            $db->setQuery($query)->execute();
+        };
+        $deleteLanguage = function () use ($db, $q): void {
+            $db->setQuery($q()->delete($db->quoteName('#__languages'))->where($db->quoteName('lang_code') . ' = ' . $db->quote('zz-ZZ')))->execute();
+        };
+
+        try {
+            $deleteLanguage();
+            $row = (object) [
+                'lang_code' => 'zz-ZZ', 'title' => 'ZZ Test', 'title_native' => 'ZZ Test', 'sef' => 'zz',
+                'image' => '', 'description' => '', 'metakey' => '', 'metadesc' => '', 'sitename' => '',
+                'published' => 1, 'access' => 1, 'ordering' => 99,
+            ];
+            $db->insertObject('#__languages', $row);
+
+            $filterParams = new Registry($filter->params ?? '');
+            $filterParams->set('remove_default_prefix', $removeDefaultPrefix ? 1 : 0);
+            $setExtension((int) $filter->extension_id, ['enabled' => $filterOn ? 1 : 0, 'params' => $filterParams->toString()]);
+
+            $languageParams = new Registry($languages->params ?? '');
+            $languageParams->set('site', 'zz-ZZ');
+            $setExtension((int) $languages->extension_id, ['params' => $languageParams->toString()]);
+
+            return (bool) $fn();
+        } finally {
+            $setExtension((int) $filter->extension_id, ['enabled' => (int) $filter->enabled, 'params' => (string) $filter->params]);
+            $setExtension((int) $languages->extension_id, ['params' => (string) $languages->params]);
+            $deleteLanguage();
+        }
+    }
+
+    private function testWildcardLanguage(): void
+    {
+        echo "\n--- Language prefix for '*' products and menu items ---\n";
+
+        $root = rtrim(Uri::root(), '/');
+
+        $linkFor = function (string $productLanguage) {
+            $plugin = $this->makeRoutingPlugin(
+                [(object) ['id' => 80, 'title' => 'Item', 'alias' => 'item', 'modified' => null, 'catid' => 8, 'language' => $productLanguage]],
+                true,
+                [8 => 'shop'],
+                null
+            );
+
+            return array_map(
+                static fn (object $node): string => (string) $node->link,
+                $this->collect($plugin, $this->makeParent($plugin, 'view=products&catid=8', 'shop'))->nodes
+            );
+        };
+
+        $this->test("'*' with the language filter on: default language prefix (/zz/shop/item)", function () use ($linkFor, $root) {
+            return $this->withLanguageSetup(true, false, fn () => $this->expectLinks($linkFor('*'), [$root . '/zz/shop/item']));
+        });
+
+        $this->test("'*' with the language filter off: no prefix (/shop/item)", function () use ($linkFor, $root) {
+            return $this->withLanguageSetup(false, false, fn () => $this->expectLinks($linkFor('*'), [$root . '/shop/item']));
+        });
+
+        $this->test("'*' with \"Remove URL Language Code\": no prefix (/shop/item)", function () use ($linkFor, $root) {
+            return $this->withLanguageSetup(true, true, fn () => $this->expectLinks($linkFor('*'), [$root . '/shop/item']));
+        });
+
+        $this->test('Concrete product language wins over the default language', function () use ($linkFor, $root) {
+            // The product's own language (zz-ZZ here) is used as before; the
+            // default-language fallback only applies to '*'.
+            return $this->withLanguageSetup(true, false, fn () => $this->expectLinks($linkFor('zz-ZZ'), [$root . '/zz/shop/item']));
         });
     }
 
@@ -368,6 +626,8 @@ class PluginEmitTest
         $this->testCategoryList();
         $this->testFullList();
         $this->testProductUrlEdgeCases();
+        $this->testCategoryPath();
+        $this->testWildcardLanguage();
         $this->testJ2CommerceNewFullList();
 
         echo "\n=== Plugin Emit Test Summary ===\n";

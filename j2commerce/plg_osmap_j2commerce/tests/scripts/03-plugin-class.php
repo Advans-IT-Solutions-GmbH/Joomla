@@ -94,7 +94,11 @@ class PluginClassTest
 
     private function expectedLink(string $alias): string
     {
-        return rtrim(\Joomla\CMS\Uri\Uri::root(), '/') . '/shop/' . $alias;
+        // The fixture menu item and articles are '*': with the language filter on
+        // (production-like lane) they are served under the default language prefix.
+        $db = \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
+
+        return rtrim(\Joomla\CMS\Uri\Uri::root(), '/') . osmap_wildcard_url_prefix($db) . '/shop/' . $alias;
     }
 
     public function run(): bool

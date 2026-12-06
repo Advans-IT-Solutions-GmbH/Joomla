@@ -56,7 +56,10 @@ For list views the plugin combines two mechanisms:
    is used as the sitemap URL.
 2. **Direct product query:** products are loaded from `#__content` joined with
    the products table. The URL is built from the parent menu item's SEF path
-   plus the article alias.
+   plus the article alias. On J2Commerce 6 the category path the shop router
+   inserts comes in between: a product in a subcategory of the menu item's
+   category gets `shop/<subcategory>/<alias>`, a product directly in that
+   category keeps `shop/<alias>`.
 
 Results are de-duplicated by article id.
 
@@ -228,7 +231,10 @@ site every URL carries a language SEF prefix (e.g. `/de/shop/product-alias`) so
 it resolves directly without a 301 redirect. For hidden children the child menu
 item's language is used. For the direct product query the list menu item's
 language is used; if the list menu item is set to *All* (`*`), the article's
-language is used.
+language is used. If that is *All* as well, the URL gets the prefix of the site
+default language while the language filter plugin is enabled (none when its
+*Remove URL Language Code* option is on), and no prefix without the language
+filter. A hidden child set to *All* is handled the same way.
 
 For list views (`products`, `categories`, `categoryalias`) **both** mechanisms
 run: the published=-2 hidden children and the direct product
