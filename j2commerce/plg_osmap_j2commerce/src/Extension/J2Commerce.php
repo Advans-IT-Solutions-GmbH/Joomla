@@ -110,6 +110,35 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      */
     private array $languageSefCache = [];
 
+    /**
+     * Category the current list menu item roots its URLs at, set per getTree()
+     * call: the catid of a view=products menu item, the id of a view=categories
+     * menu item (1 = the category root when it has none). Null when the router
+     * adds no category path for the menu item (single product, products list
+     * without a category, category alias).
+     */
+    private ?int $urlRootCategory = null;
+
+    /**
+     * Memoised #__categories.path values, keyed by category id.
+     *
+     * @var array<int, string>
+     */
+    private array $categoryPathCache = [];
+
+    /**
+     * Memoised #__menu.language values, keyed by menu item id.
+     *
+     * @var array<int, string>
+     */
+    private array $menuLanguageCache = [];
+
+    /**
+     * Memoised language a language-neutral ('*') URL is served under, see
+     * wildcardLanguage(). Null until resolved.
+     */
+    private ?string $wildcardLanguageCache = null;
+
     public static function getSubscribedEvents(): array
     {
         return [];
@@ -137,10 +166,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * Resolves the language SEF prefix (e.g. 'de/') for a menu item language.
      *
      * Returns '' for the "all languages" wildcard ('*'), an empty/absent
-     * language, or when no published #__languages row matches — so single
-     * language sites (menu items carry language '*') get no prefix, while a
-     * multilingual site (menu items carry 'de-DE' etc.) gets the '/de/' prefix
-     * its SEF URLs actually resolve under.
+     * language, or when no published #__languages row matches. Callers resolve
+     * a wildcard to a concrete language first (resolveUrlLanguage()), because
+     * with the language filter on a '*' item is served under the default
+     * language's prefix.
      */
     private function getLanguageSef(?string $language): string
     {
@@ -172,6 +201,185 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
 
         return $this->languageSefCache[$language] = ($sef ? $sef . '/' : '');
+    }
+
+    /**
+     * The language a language-neutral ('*') URL is served under.
+     *
+     * With plg_system_languagefilter enabled Joomla serves a '*' item under the
+     * site default language, so its SEF URL carries that language's prefix
+     * (e.g. '/de/'), unless the filter's "Remove URL Language Code" option drops
+     * the prefix of the default language. Without the filter there is no
+     * prefix at all. Returns the default language code, or '' for "no prefix".
+     */
+    protected function wildcardLanguage(): string
+    {
+        if ($this->wildcardLanguageCache !== null) {
+            return $this->wildcardLanguageCache;
+        }
+
+        $db = $this->getDb();
+
+        try {
+            $filter = $db->setQuery(
+                $this->createDbQuery()
+                    ->select([$db->quoteName('enabled'), $db->quoteName('params')])
+                    ->from($db->quoteName('#__extensions'))
+                    ->where($db->quoteName('type') . ' = ' . $db->quote('plugin'))
+                    ->where($db->quoteName('folder') . ' = ' . $db->quote('system'))
+                    ->where($db->quoteName('element') . ' = ' . $db->quote('languagefilter'))
+                    ->setLimit(1)
+            )->loadObject();
+
+            if (!$filter || (int) $filter->enabled !== 1
+                || (int) (new Registry($filter->params ?? ''))->get('remove_default_prefix', 0) === 1
+            ) {
+                return $this->wildcardLanguageCache = '';
+            }
+
+            $languages = $db->setQuery(
+                $this->createDbQuery()
+                    ->select($db->quoteName('params'))
+                    ->from($db->quoteName('#__extensions'))
+                    ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
+                    ->where($db->quoteName('element') . ' = ' . $db->quote('com_languages'))
+                    ->setLimit(1)
+            )->loadResult();
+        } catch (\Throwable $e) {
+            $this->logQueryError($e);
+
+            return $this->wildcardLanguageCache = '';
+        }
+
+        return $this->wildcardLanguageCache = (string) (new Registry($languages ?? ''))->get('site', 'en-GB');
+    }
+
+    /**
+     * Picks the language whose SEF prefix a sitemap URL carries: the first
+     * concrete one of the given candidates (e.g. menu item, then product
+     * article), else the language a '*' item is served under.
+     */
+    private function resolveUrlLanguage(?string ...$candidates): string
+    {
+        foreach ($candidates as $language) {
+            if ($language !== null && $language !== '' && $language !== '*') {
+                return $language;
+            }
+        }
+
+        return $this->wildcardLanguage();
+    }
+
+    /**
+     * The language of a menu item as stored in #__menu. OSMap's collector does
+     * not copy the column onto the Item it passes to getTree(), so the parent's
+     * language has to be read here. Returns '' when unknown.
+     */
+    private function menuLanguage(int $menuId): string
+    {
+        if ($menuId <= 0) {
+            return '';
+        }
+
+        if (isset($this->menuLanguageCache[$menuId])) {
+            return $this->menuLanguageCache[$menuId];
+        }
+
+        $db    = $this->getDb();
+        $query = $this->createDbQuery()
+            ->select($db->quoteName('language'))
+            ->from($db->quoteName('#__menu'))
+            ->where($db->quoteName('id') . ' = :id')
+            ->bind(':id', $menuId, ParameterType::INTEGER)
+            ->setLimit(1);
+
+        try {
+            $language = (string) $db->setQuery($query)->loadResult();
+        } catch (\Throwable $e) {
+            $this->logQueryError($e);
+            $language = '';
+        }
+
+        return $this->menuLanguageCache[$menuId] = $language;
+    }
+
+    /**
+     * The alias path of a com_content category (#__categories.path, e.g.
+     * 'shop/membership'), or '' when the category does not exist.
+     */
+    protected function categoryPath(int $catid): string
+    {
+        if (isset($this->categoryPathCache[$catid])) {
+            return $this->categoryPathCache[$catid];
+        }
+
+        $db    = $this->getDb();
+        $query = $this->createDbQuery()
+            ->select($db->quoteName('path'))
+            ->from($db->quoteName('#__categories'))
+            ->where($db->quoteName('id') . ' = :id')
+            ->where($db->quoteName('extension') . ' = ' . $db->quote('com_content'))
+            ->bind(':id', $catid, ParameterType::INTEGER)
+            ->setLimit(1);
+
+        try {
+            $path = trim((string) $db->setQuery($query)->loadResult(), '/');
+        } catch (\Throwable $e) {
+            $this->logQueryError($e);
+            $path = '';
+        }
+
+        return $this->categoryPathCache[$catid] = $path;
+    }
+
+    /**
+     * Whether the shop router puts the category path between the menu path and
+     * the product alias. The J2Commerce 6 router (com_j2commerce) does: a
+     * product in a subcategory of the menu's category resolves under
+     * `<menu>/<subcategory>/<alias>`. The J2Store router (com_j2store) does
+     * not, its product URL is always `<menu>/<alias>`. Decided by the component
+     * the current menu item belongs to, which the runtime class switches per
+     * getTree() call.
+     */
+    protected function routerAddsCategoryPath(): bool
+    {
+        return $this->component === 'com_j2commerce';
+    }
+
+    /**
+     * The category segments the shop router puts between the menu path and the
+     * product alias: the path from the menu item's category down to the
+     * product's category, mirroring the J2Commerce 6 router (products menu with
+     * catid: subcategory segments; categories menu: path below its category, or
+     * from the root when it has none). '' for a product directly in the menu's
+     * category, for a stack whose router adds no category path, and whenever
+     * the product's category does not lie below the menu's category.
+     */
+    private function relativeCategoryPath(object $product): string
+    {
+        if (!$this->routerAddsCategoryPath() || $this->urlRootCategory === null) {
+            return '';
+        }
+
+        $catid = (int) ($product->catid ?? 0);
+
+        if ($catid <= 1 || $catid === $this->urlRootCategory) {
+            return '';
+        }
+
+        $path = $this->categoryPath($catid);
+
+        if ($path === '' || $this->urlRootCategory <= 1) {
+            return $path;
+        }
+
+        $rootPath = $this->categoryPath($this->urlRootCategory);
+
+        if ($rootPath === '' || !str_starts_with($path, $rootPath . '/')) {
+            return '';
+        }
+
+        return substr($path, strlen($rootPath) + 1);
     }
 
     /**
@@ -304,6 +512,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $catid    = isset($query['catid']) ? (int) $query['catid'] : null;
         $id       = isset($query['id'])    ? (int) $query['id']    : null;
         $parentId = (int) ($parent->id ?? 0);
+
+        // The category the router roots this menu item's product URLs at (see
+        // relativeCategoryPath()). Set before any node is emitted.
+        if ($view === 'products' && $catid !== null && $catid > 0) {
+            $this->urlRootCategory = $catid;
+        } elseif ($view === 'categories') {
+            $this->urlRootCategory = ($id !== null && $id > 1) ? $id : 1;
+        } else {
+            $this->urlRootCategory = null;
+        }
 
         switch ($view) {
             case 'product':
@@ -648,8 +866,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
         // Build absolute URL from the menu item's SEF path, bypassing OSMap's
         // router (which skips published=-2 items). The prefix is taken from the
-        // hidden child's own language (its SEF path carries no language segment).
-        $prefix = $this->getLanguageSef($item->language ?? '');
+        // hidden child's own language (its SEF path carries no language segment);
+        // a '*' child is served under the default language when the language
+        // filter is on.
+        $prefix = $this->getLanguageSef($this->resolveUrlLanguage($item->language ?? ''));
         $link   = rtrim(Uri::root(), '/') . '/' . $prefix . ltrim($item->path, '/');
 
         $node = (object) [
@@ -687,25 +907,28 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $this->emittedProductIds[$articleId] = true;
         }
 
-        // Derive the product URL from the parent menu item's SEF path + alias.
-        // e.g. parent path "shop" + alias "my-product" → "https://example.com/de/shop/my-product"
-        // The language SEF prefix normally comes from the parent menu item, but a
-        // wildcard list menu ('*') carries no language: in that case fall back to
-        // the product article's own concrete language so a menu-less product on a
-        // multilingual site still gets the right '/de/' prefix (matching the
-        // hidden-child path) instead of an unprefixed URL that only 301-redirects.
-        // A language-neutral article ('*') legitimately resolves without a prefix.
+        // Derive the product URL from the parent menu item's SEF path, the
+        // category path the shop router inserts, and the alias, e.g. parent path
+        // "shop" + subcategory "membership" + alias "my-product" →
+        // "https://example.com/de/shop/membership/my-product". A product directly
+        // in the menu's category has no category segment.
+        //
+        // The language SEF prefix comes from the parent menu item (read from
+        // #__menu when OSMap's Item carries none), else from the product
+        // article's own concrete language. When both are '*' the URL is served
+        // under the site default language if the language filter is on, and
+        // without a prefix if it is off.
         // Joomla aliases are guaranteed URL-safe by JFilterOutput::stringURLSafe() — no
         // percent-encoding needed. rawurlencode() would produce %XX sequences that Joomla's
         // SEF router does not expect and cannot resolve.
-        $language = $parent->language ?? '';
-        if ($language === '' || $language === '*') {
-            $language = $product->language ?? '';
+        $parentLanguage = (string) ($parent->language ?? '');
+        if ($parentLanguage === '') {
+            $parentLanguage = $this->menuLanguage((int) ($parent->id ?? 0));
         }
-        $prefix   = $this->getLanguageSef($language);
-        $basePath = rtrim($parent->path ?? '', '/');
+        $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $product->language ?? ''));
+        $basePath = trim(rtrim($parent->path ?? '', '/') . '/' . $this->relativeCategoryPath($product), '/');
         $link     = rtrim(Uri::root(), '/') . '/' . $prefix
-                  . ($basePath ? $basePath . '/' : '') . ltrim($product->alias, '/');
+                  . ($basePath !== '' ? $basePath . '/' : '') . ltrim($product->alias, '/');
 
         $node = (object) [
             'id'         => $product->id,
