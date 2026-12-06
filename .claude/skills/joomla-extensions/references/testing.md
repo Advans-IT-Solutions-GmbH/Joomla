@@ -190,6 +190,7 @@ because `test.env` names the Joomla 5 container. Variables exactly as in the wor
 | DMARC Reports Task | `CONTAINER_NAME=plg_task_dmarcreports_j6_test ./run-tests.sh all` |
 | DMARC Reports MTA-STS | `CONTAINER_NAME=plg_system_dmarcmtasts_j6_test ./run-tests.sh all` |
 | DMARC Reports Package | `CONTAINER_NAME=pkg_dmarcreports_j6_test ./run-tests.sh all` |
+| IndexNow (one compose file, image from `JOOMLA_TEST_IMAGE`) | `CONTAINER_NAME=plg_system_indexnow_test ./run-tests.sh all` |
 | Appointments | `CONTAINER_NAME=com_appointments_j6_test ./run-tests.sh all` |
 | Appointments MariaDB (`docker-compose.mariadb.yml`, schema-sensitive suites only) | `CONTAINER_NAME=com_appointments_mariadb_test ./run-tests.sh structure` |
 | AJAX Forms | `CONTAINER_NAME=plg_ajax_joomlaajaxforms_j6_test ./run-tests.sh all` |

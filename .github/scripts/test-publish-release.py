@@ -349,7 +349,7 @@ class PublishTests(unittest.TestCase):
     def test_all_publish_workflows_use_the_guarded_helper(self):
         workflows = Path(__file__).resolve().parent.parent / "workflows"
         paths = list(workflows.glob("publish-*.yml"))
-        self.assertEqual(len(paths), 13)
+        self.assertEqual(len(paths), 14)
         self.assertIn(workflows / "publish-system-privacyrequests.yml", paths)
         for path in paths:
             text = path.read_text(encoding="utf-8")
