@@ -32,6 +32,12 @@ final class OptionSecretCipher
     /** Longest new secret accepted from the form. A clear value from before sealing is sealed whatever its length. */
     public const MAX_LENGTH = 1024;
 
+    /**
+     * The component parameters are stored as JSON in a TEXT column (#__extensions.params): the most
+     * bytes it holds. A longer value is refused in strict SQL mode and cut off without it.
+     */
+    public const PARAMETER_BYTES = 65535;
+
     private const PREFIX = 'sealed:v1:';
 
     private string $key;
@@ -158,6 +164,23 @@ final class OptionSecretCipher
         }
 
         return $this->migrate($option, $stored);
+    }
+
+    /**
+     * Whether a set of component parameters still fits its column once it is stored as JSON, the way
+     * Joomla serializes it. A sealed value is longer than its secret (nonce, tag and Base64, about
+     * four thirds), so sealing a long clear value from before sealing can push the parameters past
+     * PARAMETER_BYTES; whoever stores a sealed value asks this first and keeps the previous value
+     * otherwise. Parameters that cannot be serialized do not fit. $reserve is the number of bytes
+     * kept free for what the caller cannot measure yet.
+     *
+     * @param   array<string, mixed>  $parameters
+     */
+    public static function fits(array $parameters, int $reserve = 0): bool
+    {
+        $json = json_encode($parameters);
+
+        return is_string($json) && strlen($json) + max(0, $reserve) <= self::PARAMETER_BYTES;
     }
 
     private function subkey(string $option): string

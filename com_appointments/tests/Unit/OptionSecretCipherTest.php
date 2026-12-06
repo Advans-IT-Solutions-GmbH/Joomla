@@ -81,6 +81,36 @@ final class OptionSecretCipherTest extends TestCase
         $this->cipher()->store(self::OPTION, $long, false, $kept);
     }
 
+    public function testSealingAVeryLongClearValueCanOutgrowTheParameterColumn(): void
+    {
+        // Low-entropy filler, not a credential: only its length matters.
+        $others = ['conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com', 'max_guests' => 5];
+        $long = str_repeat('legacy-clear-filler-', 2450);
+        $this->assertSame(49000, strlen($long));
+        $this->assertTrue(OptionSecretCipher::fits($others + [self::OPTION => $long]), 'The clear value was storable');
+
+        $sealed = $this->cipher()->migrate(self::OPTION, $long);
+        $this->assertSame($long, $this->cipher()->open(self::OPTION, $sealed));
+        $this->assertGreaterThan(OptionSecretCipher::PARAMETER_BYTES - 500, strlen($sealed));
+        $this->assertFalse(OptionSecretCipher::fits($others + [self::OPTION => $sealed]), 'Its sealed form is not');
+
+        // The bound is the column's: exactly 65535 bytes of JSON fit, one more does not.
+        $exact = static fn (int $bytes): array => ['x' => str_repeat('a', $bytes - strlen('{"x":""}'))];
+        $this->assertSame(OptionSecretCipher::PARAMETER_BYTES, strlen((string) json_encode($exact(OptionSecretCipher::PARAMETER_BYTES))));
+        $this->assertTrue(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES)));
+        $this->assertFalse(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES + 1)));
+        $this->assertFalse(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES), 1), 'A reserve is kept free');
+        $this->assertTrue(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES - 1024), 1024));
+        $this->assertTrue(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES), -5), 'A negative reserve is none');
+        // Multibyte text counts in bytes as stored (escaped by JSON), and what cannot be serialized does not fit.
+        $this->assertFalse(OptionSecretCipher::fits(['x' => str_repeat("\u{00E4}", 11000)]));
+        $this->assertFalse(OptionSecretCipher::fits(['x' => "\xFF"]));
+        $this->assertTrue(OptionSecretCipher::fits([]));
+
+        // An ordinary secret stays far below the bound once sealed.
+        $this->assertTrue(OptionSecretCipher::fits($others + [self::OPTION => $this->cipher()->seal(self::OPTION, str_repeat('d', OptionSecretCipher::MAX_LENGTH))]));
+    }
+
     public function testTheWriteOnlyFieldKeepsReplacesAndDeletes(): void
     {
         $cipher = $this->cipher();
