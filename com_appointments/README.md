@@ -2579,8 +2579,10 @@ How it works (`media/com_appointments/js/booking.js`):
   or another event type does not see them. A new prefill link replaces them. When the browser
   blocks the session storage or refuses the write (a full or disabled storage), the values last as
   long as the page and are not read from the storage again: an older entry never replaces them. A
-  page the browser restores from its back/forward cache reads the storage again, and drops such a
-  copy of its own once its booking was sent, so the details of a completed booking do not come back.
+  page the browser restores from its back/forward cache reads the storage again. Values still
+  marked as sent are deleted then, from the storage or, for such a copy of its own, from the page:
+  the details of a completed booking do not come back, also when the confirmation could not delete
+  them. Newer values that were not sent stay.
 - In step 2 they fill only fields that are still empty: a value the visitor typed or the server
   shows again after a refused booking is never replaced. Values are set as text (`.value`), never
   as markup, without control characters and invisible format or direction marks, at most 8000 characters and cut at the length of

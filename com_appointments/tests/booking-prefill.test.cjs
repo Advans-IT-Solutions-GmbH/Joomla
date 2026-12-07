@@ -395,6 +395,74 @@ test('a page restored after the confirmation fills nothing', () => {
     assert.equal(blocked.prefill.read(), null);
 });
 
+test('a page restored after a confirmation that could not delete the values fills nothing', () => {
+    // The booking page writes to the storage; the confirmation reads it, but its removal is refused.
+    const storage = new Map();
+    const booking = load({ hash: '#first_name=Anna', storage });
+    booking.prefill.capture();
+    booking.prefill.init([root('3', null)]);
+    booking.prefill.submitted();
+    const confirmed = load({ storage, removeItemThrows: true });
+    confirmed.prefill.capture();
+    confirmed.prefill.init([]);
+    assert.equal(JSON.parse(storage.get('com_appointments.prefill')).submitted, true, 'The storage still holds the sent booking');
+
+    booking.prefill.restored();
+    assert.equal(booking.prefill.read(), null);
+    assert.equal(storage.has('com_appointments.prefill'), false, 'The restored page deletes the entry of the sent booking');
+    const name = element('input', { id: 'booking-first_name', type: 'text' });
+    booking.prefill.apply(root('3', form([name])));
+    assert.equal(name.value, '', 'The details of the completed booking do not come back');
+
+    // The restored page cannot remove the entry either: it stays deleted for this page.
+    const stuck = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Anna' }, submitted: true })]]);
+    const refusing = load({ storage: stuck, removeItemThrows: true });
+    assert.equal(refusing.prefill.read().submitted, true);
+    refusing.prefill.restored();
+    assert.equal(refusing.prefill.read(), null);
+    assert.equal(stuck.has('com_appointments.prefill'), true);
+    const other = element('input', { id: 'booking-first_name', type: 'text' });
+    refusing.prefill.apply(root('3', form([other])));
+    assert.equal(other.value, '', 'A deleted entry fills nothing, although the storage still holds it');
+
+    // A newer entry that was not sent stays, in the storage and for the restored page.
+    const newer = new Map();
+    const earlier = load({ hash: '#first_name=Anna', storage: newer });
+    earlier.prefill.capture();
+    earlier.prefill.init([root('3', null)]);
+    earlier.prefill.submitted();
+    const later = load({ hash: '#first_name=Berta', storage: newer });
+    later.prefill.capture();
+    later.prefill.init([root('3', null)]);
+    earlier.prefill.restored();
+    assert.equal(earlier.prefill.read().values.first_name, 'Berta');
+    assert.equal(JSON.parse(newer.get('com_appointments.prefill')).values.first_name, 'Berta');
+
+    // A refused booking took the mark off: the restored earlier page keeps the values.
+    const kept = new Map();
+    const sent = load({ hash: '#first_name=Anna', storage: kept });
+    sent.prefill.capture();
+    sent.prefill.init([root('3', null)]);
+    sent.prefill.submitted();
+    const refused = load({ storage: kept });
+    refused.prefill.capture();
+    refused.prefill.init([root('3', null)]);
+    sent.prefill.restored();
+    assert.equal(sent.prefill.read().values.first_name, 'Anna');
+    assert.equal(kept.has('com_appointments.prefill'), true);
+
+    // The page's own copy is dropped alone: an entry another page stored since is not removed.
+    const shared = new Map();
+    const alone = load({ hash: '#first_name=Anna', storage: shared, setItemThrows: true });
+    alone.prefill.capture();
+    alone.prefill.init([root('3', null)]);
+    alone.prefill.submitted();
+    shared.set('com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Berta' } }));
+    alone.prefill.restored();
+    assert.equal(alone.prefill.read(), null);
+    assert.equal(JSON.parse(shared.get('com_appointments.prefill')).values.first_name, 'Berta');
+});
+
 test('reads the stored entry until the page writes', () => {
     const storage = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Anna' } })]]);
     const { prefill } = load({ storage });

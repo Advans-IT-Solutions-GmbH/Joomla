@@ -375,12 +375,24 @@
 
         /*
          * The page comes back from the back/forward cache with the state it was left in. Values the
-         * storage holds are read again (read()). The page's own copy cannot learn what happened since,
-         * so after a sent booking it is dropped: the confirmation would have deleted the values.
+         * storage holds are read again (read()). An entry still marked as sent is deleted: the page
+         * was left with that booking, and its booking page shown again after a refusal would have
+         * taken the mark off. So the confirmation was reached, or nothing settled the booking, and a
+         * confirmation whose deletion the storage refused leaves the entry behind. A newer entry
+         * without the mark stays. The page's own copy cannot learn what happened since and is dropped
+         * alone: the storage may hold a newer entry of another page by now.
          */
         const restored = () => {
-            if (own && memory && memory.submitted) {
+            const entry = read();
+
+            if (!entry || !entry.submitted) {
+                return;
+            }
+
+            if (own) {
                 memory = null;
+            } else {
+                write(null);
             }
         };
 
