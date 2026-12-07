@@ -298,7 +298,9 @@ A category gets a node when all of this holds:
   list menu item of the nearest parent category that has one, again followed by
   the category path below it (Joomla's own menu rules: the nearer category wins
   whatever the language, and without the language filter only menu items for
-  all languages count). Usually that is the shop menu item itself. If another menu item takes precedence, the category is
+  all languages count). That menu item also takes precedence over the two
+  before when it is closer to the language of the page than they are. Usually
+  that is the shop menu item itself. If another menu item takes precedence, the category is
   listed once under that menu item, and the list options and the language of
   that menu item decide whether its page is empty (a category list menu item of
   exactly the category shows its category list, so it counts as empty only when

@@ -954,11 +954,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             // The page is the one of the menu item that addresses the category:
             // its list options and its language decide what the page lists.
             // The list menu item addresses it when the router picks it or
-            // nothing else. A product list menu item also keeps a category
-            // below its own when it is closer to the page language than the
-            // router's pick (Router::preprocess(), "Restore our Itemid").
+            // nothing else.
             $destination = $this->categoryDestination($id, $pageLanguage, $shopMenus);
-            $parentRank  = ($pageLanguage === null || $parentLanguage === $pageLanguage) ? 0 : 1;
             $menuItem    = null;
             $suffix      = '';
             $pageParams  = $parentParams;
@@ -966,7 +963,6 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             if (
                 $destination !== null
                 && (int) $destination['menu']->id !== $parentId
-                && (isset($destination['fallback']) || !($parentIsProductList && $parentRank < $destination['rank']))
             ) {
                 $menuItem = $destination['menu'];
                 $suffix   = $destination['suffix'];
@@ -1173,7 +1169,9 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * menu items of one category MenuRules::buildLookup() keeps the first one
      * for all languages unless one in the page language follows, and without
      * the language filter it only sees menu items for all languages.
-     * Null when no step finds a menu item.
+     * The pick of steps 1 and 2 stands unless the menu item of step 3 is
+     * closer to the page language (Router::preprocess(), "Restore our
+     * Itemid"). Null when no step finds a menu item.
      *
      * @param array{products: array<int, object[]>, categories: object[]} $menus as returned by shopMenuItems()
      *
@@ -1228,10 +1226,15 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $bestRank = $rank;
         }
 
-        if ($best !== null || $path === '') {
+        // The router keeps its own pick from steps 1 and 2 unless the menu
+        // item the menu rules pick is closer to the page language
+        // (Router::preprocess(), "Restore our Itemid").
+        if ($path === '' || ($best !== null && $bestRank === 0)) {
             return $best;
         }
 
+        $own     = $best;
+        $best    = null;
         $nearest = '';
 
         foreach ($menus['products'] as $root => $items) {
@@ -1262,6 +1265,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                     'fallback' => true,
                 ];
             }
+        }
+
+        if ($own !== null && ($best === null || $best['rank'] >= $own['rank'])) {
+            return $own;
         }
 
         return $best;

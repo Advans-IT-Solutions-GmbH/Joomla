@@ -1313,6 +1313,37 @@ class PluginEmitTest
                     ]);
                 });
 
+                // The router keeps a menu item of the category itself unless
+                // the menu rules find one closer to the page language.
+                $this->test('Menu item of the category for all languages, product list menu item of its parent category in the page language: the one in the page language is the address', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root): bool {
+                        $own   = ['link' => $option . '&view=products&catid=' . $ids['child'], 'path' => 'osmapcat-own-child', 'lft' => -1];
+                        $run   = function (string $branchLanguage) use ($withMenus, $linksOf, $branchMenu, $own, $on, $ids): array {
+                            $links = [];
+                            $withMenus([array_merge($branchMenu, ['language' => $branchLanguage]), $own], function () use (&$links, $linksOf, $on, $ids): bool {
+                                // Products and the walked menu item in yy-YY, so yy-YY is the page language.
+                                $products = $this->categoryTreeProducts($ids, ['grandchild' => ['language' => 'yy-YY']]);
+                                $routed   = $this->makeRoutingPlugin($products, true, null, null);
+                                $item     = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
+                                $item->language = 'yy-YY';
+
+                                foreach ($this->collect($routed, $item, $on)->nodes as $node) {
+                                    if ($node->uid === 'j2commerce.category.' . $ids['child']) {
+                                        $links[] = (string) $node->link;
+                                    }
+                                }
+
+                                return true;
+                            });
+
+                            return $links;
+                        };
+
+                        return $this->expectLinks($run('yy-YY'), [$root . '/yy/osmapcat-branch/osmapcat-child'])
+                            && $this->expectLinks($run('*'), [$root . '/yy/osmapcat-own-child']);
+                    }));
+                });
+
                 $this->test('Below that menu item too, a product in the category above with the alias of a category takes the address', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $root) {
                     $links = [];
                     $withMenus([$branchMenu], function () use (&$links, $linksOf, $on, $ids): bool {
