@@ -1313,11 +1313,63 @@ class PluginEmitTest
                     ]);
                 });
 
-                // The router keeps a menu item of the category itself unless
-                // the menu rules find one closer to the page language.
-                $this->test('Menu item of the category for all languages, product list menu item of its parent category in the page language: the one in the page language is the address', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root) {
+                // A product list menu item of exactly the category always
+                // stands, whatever the language of the others.
+                $this->test('Product list menu item of the category for all languages, one of its parent category in the page language: the menu item of the category itself stays the address', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root) {
                     return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root): bool {
+                        $links = [];
                         $own   = ['link' => $option . '&view=products&catid=' . $ids['child'], 'path' => 'osmapcat-own-child', 'lft' => -1];
+                        $withMenus([array_merge($branchMenu, ['language' => 'yy-YY']), $own], function () use (&$links, $on, $ids): bool {
+                            $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, null);
+                            $item   = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
+                            $item->language = 'yy-YY';
+
+                            foreach ($this->collect($routed, $item, $on)->nodes as $node) {
+                                if ($node->uid === 'j2commerce.category.' . $ids['child']) {
+                                    $links[] = (string) $node->link;
+                                }
+                            }
+
+                            return true;
+                        });
+
+                        return $this->expectLinks($links, [$root . '/yy/osmapcat-own-child']);
+                    }));
+                });
+
+                // While a category list menu item walks the tree, the router
+                // can still address a category below a product list menu item,
+                // where a product alias in the category above comes first.
+                $this->test('Category list menu item walked, category addressed below a product list menu item of its parent category: a product there with its alias takes the address', function () use ($withMenus, $branchMenu, $categoryNodes, $on, $ids, $root) {
+                    $run = function (array $unlisted) use ($withMenus, $branchMenu, $categoryNodes, $on, $ids): array {
+                        $links = [];
+                        $withMenus([$branchMenu], function () use (&$links, $unlisted, $categoryNodes, $on, $ids): bool {
+                            $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, '');
+                            $routed->fixtureUnlistedProducts = $unlisted;
+                            $item   = $this->makeParent($routed, 'view=categories&id=' . $ids['root'], 'shop');
+
+                            foreach ($categoryNodes($this->collect($routed, $item, $on)->nodes) as $node) {
+                                if (in_array($node->uid, ['j2commerce.category.' . $ids['child'], 'j2commerce.category.' . $ids['grandchild']], true)) {
+                                    $links[] = (string) $node->link;
+                                }
+                            }
+
+                            return true;
+                        });
+
+                        return $links;
+                    };
+                    $deep = $root . '/osmapcat-branch/osmapcat-child/osmapcat-grandchild';
+
+                    return $this->expectLinks($run([]), [$root . '/osmapcat-branch/osmapcat-child', $deep])
+                        && $this->expectLinks($run([(object) ['catid' => $ids['parent'], 'alias' => 'osmapcat-child']]), [$deep]);
+                });
+
+                // The router keeps a category list menu item unless the menu
+                // rules find a menu item closer to the page language.
+                $this->test('Category list menu item of the category for all languages, product list menu item of its parent category in the page language: the one in the page language is the address', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $option, $root): bool {
+                        $own   = ['link' => $option . '&view=categories&id=' . $ids['child'], 'path' => 'osmapcat-own-child', 'lft' => -1];
                         $run   = function (string $branchLanguage) use ($withMenus, $linksOf, $branchMenu, $own, $on, $ids): array {
                             $links = [];
                             $withMenus([array_merge($branchMenu, ['language' => $branchLanguage]), $own], function () use (&$links, $linksOf, $on, $ids): bool {

@@ -923,7 +923,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         // Which categories have a subcategory, and the product aliases per
         // category: both decide below what a category address leads to.
         $hasChild       = [];
-        $productAliases = [];
+        $productAliases = null;
 
         foreach ($categories as $category) {
             $childLanguage = (string) ($category->language ?? '');
@@ -932,10 +932,20 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
         // The router looks the alias up among every product of the category,
         // published or not, so the same rows are read here and not the
-        // published products of the sitemap.
-        foreach ($parentIsProductList ? $this->loadRoutedProductAliases($rootCat) : [] as $product) {
-            $productAliases[(int) ($product->catid ?? 0)][(string) ($product->alias ?? '')] = true;
-        }
+        // published products of the sitemap. Read once, and only when an
+        // address below a product list menu item comes up: that can be the
+        // menu item being walked or the one the router picks instead.
+        $aliasTaken = function (int $categoryId, string $alias) use (&$productAliases, $rootCat): bool {
+            if ($productAliases === null) {
+                $productAliases = [];
+
+                foreach ($this->loadRoutedProductAliases($rootCat) as $product) {
+                    $productAliases[(int) ($product->catid ?? 0)][(string) ($product->alias ?? '')] = true;
+                }
+            }
+
+            return isset($productAliases[$categoryId][$alias]);
+        };
 
         foreach ($categories as $id => $category) {
             $language   = (string) ($category->language ?? '');
@@ -1046,7 +1056,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 // read as a product of the category above first, as below.
                 if (
                     $suffix !== '' && !isset($menuItem->rootCategory)
-                    && isset($productAliases[(int) $category->parent_id][basename($suffix)])
+                    && $aliasTaken((int) $category->parent_id, basename($suffix))
                 ) {
                     continue;
                 }
@@ -1065,7 +1075,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 // (Router::parse(), "Products menu with catid"). A product
                 // there with the alias of this category takes the address, so
                 // it does not lead to the category.
-                if ($parentIsProductList && isset($productAliases[(int) $category->parent_id][basename($path)])) {
+                if ($parentIsProductList && $aliasTaken((int) $category->parent_id, basename($path))) {
                     continue;
                 }
 
@@ -1169,9 +1179,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * menu items of one category MenuRules::buildLookup() keeps the first one
      * for all languages unless one in the page language follows, and without
      * the language filter it only sees menu items for all languages.
-     * The pick of steps 1 and 2 stands unless the menu item of step 3 is
-     * closer to the page language (Router::preprocess(), "Restore our
-     * Itemid"). Null when no step finds a menu item.
+     * The pick of step 1 always stands. The pick of step 2 stands unless the
+     * menu item of step 3 is closer to the page language
+     * (Router::preprocess(), "Restore our Itemid"). Null when no step finds a
+     * menu item.
      *
      * @param array{products: array<int, object[]>, categories: object[]} $menus as returned by shopMenuItems()
      *
@@ -1191,10 +1202,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             }
         }
 
+        // A menu item of exactly the category stands whatever the language:
+        // Router::build() returns its address before anything else, and the
+        // menu rules leave it alone on its own page.
+        if ($best !== null) {
+            return $best;
+        }
+
         $path = $this->categoryPath($catid);
 
-        // Step 2 only when step 1 found nothing.
-        foreach ($best === null ? $menus['categories'] : [] as $menu) {
+        foreach ($menus['categories'] as $menu) {
             $rank = $this->menuItemLanguageRank($menu, $pageLanguage);
 
             if ($rank >= $bestRank) {
@@ -1223,7 +1240,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $bestRank = $rank;
         }
 
-        // The router keeps its own pick from steps 1 and 2 unless the menu
+        // The router keeps its own pick from step 2 unless the menu
         // item the menu rules pick is closer to the page language
         // (Router::preprocess(), "Restore our Itemid").
         if ($path === '' || ($best !== null && $bestRank === 0)) {
