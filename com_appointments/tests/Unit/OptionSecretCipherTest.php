@@ -81,6 +81,60 @@ final class OptionSecretCipherTest extends TestCase
         $this->cipher()->store(self::OPTION, $long, false, $kept);
     }
 
+    public function testSealingAVeryLongClearValueCanOutgrowTheParameterColumn(): void
+    {
+        // Low-entropy filler, not a credential: only its length matters.
+        $others = ['conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com', 'max_guests' => 5];
+        $long = str_repeat('legacy-clear-filler-', 2450);
+        $this->assertSame(49000, strlen($long));
+        $this->assertTrue(OptionSecretCipher::fits($others + [self::OPTION => $long]), 'The clear value was storable');
+
+        $sealed = $this->cipher()->migrate(self::OPTION, $long);
+        $this->assertSame($long, $this->cipher()->open(self::OPTION, $sealed));
+        $this->assertGreaterThan(OptionSecretCipher::PARAMETER_BYTES - 500, strlen($sealed));
+        $this->assertFalse(OptionSecretCipher::fits($others + [self::OPTION => $sealed]), 'Its sealed form is not');
+
+        // The bound is the column's: exactly 65535 bytes of JSON fit, one more does not.
+        $exact = static fn (int $bytes): array => ['x' => str_repeat('a', $bytes - strlen('{"x":""}'))];
+        $this->assertSame(OptionSecretCipher::PARAMETER_BYTES, strlen((string) json_encode($exact(OptionSecretCipher::PARAMETER_BYTES))));
+        $this->assertTrue(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES)));
+        $this->assertFalse(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES + 1)));
+        $this->assertFalse(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES), 1), 'A reserve is kept free');
+        $this->assertTrue(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES - 1024), 1024));
+        $this->assertTrue(OptionSecretCipher::fits($exact(OptionSecretCipher::PARAMETER_BYTES), -5), 'A negative reserve is none');
+        // Multibyte text counts in bytes as stored (escaped by JSON), and what cannot be serialized does not fit.
+        $this->assertFalse(OptionSecretCipher::fits(['x' => str_repeat("\u{00E4}", 11000)]));
+        $this->assertFalse(OptionSecretCipher::fits(['x' => "\xFF"]));
+        $this->assertTrue(OptionSecretCipher::fits([]));
+
+        // An ordinary secret stays far below the bound once sealed.
+        $this->assertTrue(OptionSecretCipher::fits($others + [self::OPTION => $this->cipher()->seal(self::OPTION, str_repeat('d', OptionSecretCipher::MAX_LENGTH))]));
+    }
+
+    public function testTheValueThatLetsTheParametersFitIsChosen(): void
+    {
+        // Low-entropy filler, not a credential: only the lengths matter.
+        $others = static fn (int $bytes): array => ['notes' => str_repeat('n', $bytes)];
+        $legacy = str_repeat('legacy-clear-filler-', 2450);
+        $new = 'sealed:v1:' . str_repeat('s', 1400);
+        $choose = static fn (array $parameters, string $sealed, string $stored): string
+            => OptionSecretCipher::choose($parameters, self::OPTION, $sealed, $stored, 1024);
+
+        $this->assertSame($new, $choose($others(100), $new, $legacy), 'The new value fits with the reserve');
+        $this->assertSame($legacy, $choose($others(100), 'sealed:v1:' . str_repeat('s', 65400), $legacy), 'The previous value fits, the new one does not');
+        // The other options are large: with the new value the parameters fit the column but not the
+        // reserve, with the previous value they would be far too large. The new value is kept.
+        $this->assertFalse(OptionSecretCipher::fits($others(63500) + [self::OPTION => $new], 1024));
+        $this->assertTrue(OptionSecretCipher::fits($others(63500) + [self::OPTION => $new]));
+        $this->assertFalse(OptionSecretCipher::fits($others(63500) + [self::OPTION => $legacy]));
+        $this->assertSame($new, $choose($others(63500), $new, $legacy), 'The previous value must not replace a new one that fits');
+        // Nothing fits: the previous value is returned and the save is refused by the caller.
+        $this->assertSame($legacy, $choose($others(66000), $new, $legacy));
+        $this->assertFalse(OptionSecretCipher::fits($others(66000) + [self::OPTION => $legacy]));
+        // The option's own entry among the parameters is replaced, not counted twice.
+        $this->assertSame($new, $choose($others(100) + [self::OPTION => str_repeat('x', 70000)], $new, $legacy));
+    }
+
     public function testTheWriteOnlyFieldKeepsReplacesAndDeletes(): void
     {
         $cipher = $this->cipher();

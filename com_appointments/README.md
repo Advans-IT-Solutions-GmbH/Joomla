@@ -209,6 +209,11 @@ booking carries its own origin to Close:
   origin leaves the website: no `utm_id`, click ID, full URL, query, IP address, browser language,
   device or User-Agent. Each value is cut to 255 characters, and a value that looks like an e-mail
   address or a telephone number is sent as `(redacted)`, the same rule as the campaign statistics.
+  The rule also holds for an encoded address or number (`%40` for `@`, percent-encoded digits,
+  encoded twice, character references): the value is decoded for the check, and one that is still
+  encoded after five layers is redacted too. A campaign value, landing page or referrer too long to
+  be stored whole (2048 characters) is checked whole before it is cut and stored as `(redacted)`
+  when it carries one, so the cut never keeps the start of an address or number.
 - **Origin channel:** `email` (a campaign whose source or medium names e-mail or newsletter, a
   Mailchimp ID, or a webmail referrer), `google` (a Google referrer, a Google click ID or source),
   `bing`, `linkedin` (also `lnkd.in` and the LinkedIn click ID), `other_website` (any other referring
@@ -835,7 +840,9 @@ options page never shows the saved secret (it says only whether one is saved), a
 it, a new value replaces it and a checkbox deletes it. It is stored as a sodium secretbox with a key
 derived from the site secret for this purpose ("sealed:v1:" in the component parameters); an update
 of the package seals a secret that an earlier version stored in clear, and a clear value keeps
-working until then. Restrict component options and database backups; never log JWT-bearing join URLs. Room names use an HMAC of the booking identity,
+working until then. A clear secret so long that the options would no longer fit their database
+column (65535 bytes) once it is sealed stays as it is, and the update and every save of the options
+say so: enter a new secret of at most 1024 bytes. Restrict component options and database backups; never log JWT-bearing join URLs. Room names use an HMAC of the booking identity,
 not the public calendar UID. Only the host's message/calendar receives the moderator URL; guests
 and subscription feeds receive guest links. Calendar attachments and a mandatory joining footer
 are retained even with customised email templates.
@@ -1996,7 +2003,8 @@ an earlier visit are removed at the next page view.
 `#__appointments_campaign_stats`: booking ID, day of booking
 (UTC), event type and its title at that
 time, `utm_source`, `utm_medium`, `utm_campaign` and the referrer host of the last touch (else the
-first), each cut at 100 characters, a value that looks like an e-mail address or a telephone number (nine or more digits)
+first), each cut at 100 characters, a value that looks like an e-mail address or a telephone number (nine or more digits),
+also percent-encoded,
 replaced by `(redacted)`, compared exactly (`Launch` and `launch` are two campaigns), and the current state. No name, address, URL, click ID, IP
 address or device. The row is written in the booking's own transaction and follows its state.
 The erasure of the booking (also in the delete mode) moves it, in the same transaction, into
@@ -2532,6 +2540,8 @@ email, URL, single choice, multiple choice, checkbox and date. Enter choices one
 for the two choice types. Editing or deleting a field inherits its event type's permissions.
 A text or multiline text field can take a value of the prefill link: «Prefill link» is «Company»
 (`company`) or «Job title» (`title`), one field per value and event type. See «Prefill link» below.
+A field in the trash leaves its value to another field. It cannot be published or unpublished from
+the list again while another field of the event type holds that value: the list names that field.
 
 ### Prefill link
 

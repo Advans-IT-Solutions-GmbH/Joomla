@@ -71,7 +71,9 @@ With JWT authentication the component signs a token per participant: a guest tok
 from fifteen minutes before the start until the end plus a grace period, and a moderator token for
 the host. The secret lives in the component settings, sealed with a key derived from the site secret
 (`OptionSecretCipher`, field `JwtsecretField`: write-only, empty keeps, checkbox deletes), and is
-never rendered or written into a URL that is logged.
+never rendered or written into a URL that is logged. Whoever stores a sealed value checks first that
+the parameters still fit their TEXT column (`OptionSecretCipher::fits()`, in `script.php` the same
+bound) and keeps the previous value with a warning otherwise.
 
 `requiresOutboundAccess()` returns `false`: the component only builds a URL.
 `destroyMeeting()` is a no-op, since Jitsi rooms disappear when empty.

@@ -49,8 +49,44 @@ final class Attribution
     /** What the statistics keep instead of a value that looks like an e-mail address or a telephone number. */
     public const REDACTED = '(redacted)';
 
-    /** An e-mail address or a telephone number (nine or more digits, also with separators) in a campaign value. */
-    private const PERSONAL = '/@|\d(?:[ ().\/-]{0,2}\d){8,}/u';
+    /**
+     * An e-mail address (also the full-width and the small form of the «@») or a telephone number in
+     * the checking copy of a campaign value ({@see self::personalText()}): nine digits or other
+     * numerals of any script, with at most two characters that are neither letters nor numerals
+     * between two of them (hyphens, dots, slashes, brackets, a plus sign, any dash). Spaces are no
+     * longer in the checking copy. Nine are enough to find a longer number too, and the pattern
+     * then never has to follow a run of thousands of digits to its end.
+     */
+    private const PERSONAL = '/[@\x{FE6B}\x{FF20}]|\p{N}(?:[^\p{L}\p{N}]{0,2}\p{N}){8}/u';
+
+    /** One character of valid UTF-8, as bytes: everything else is dropped before a value is checked ({@see self::bare()}). */
+    private const UTF8_CHARACTER = '/[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}'
+        . '|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}/';
+
+    /**
+     * The notations {@see self::decodeStep()} opens. In a layer that is still encoded they stand for
+     * one character each and are no digits of the value: «%32%30%32%36» is the year 2026, not eight
+     * digits. {@see self::personal()} reads each of them as one letter there and sees what they
+     * stand for in the next layer.
+     */
+    private const ESCAPES = '/(?:%u|\\\\u)[0-9a-f]{4}|\\\\u\{0*[0-9a-f]{1,6}\}|\\\\x[0-9a-f]{2}|%[0-9a-f]{2}|&#(?:x[0-9a-f]+|[0-9]+);?/i';
+
+    /**
+     * A character that shows nothing and can therefore stand between the characters of an address,
+     * a number or a notation: control and format characters, unassigned and private code points,
+     * every combining mark (among them the variation selectors and the combining grapheme joiner)
+     * and the fillers that count as letters.
+     */
+    private const INVISIBLE = '[\p{C}\p{M}\x{115F}\x{1160}\x{3164}\x{FFA0}]';
+
+    /** How many layers of encoding {@see self::personal()} opens before it gives up and reports personal data. */
+    private const DECODE_ROUNDS = 5;
+
+    /** The kinds of notation {@see self::decodeStep()} opens. */
+    private const DECODE_STEPS = 4;
+
+    /** How many texts {@see self::personalLayers()} reaches from one value before it gives up and reports personal data. */
+    private const DECODE_TEXTS = 64;
 
     /** The longest campaign value of the non-personal aggregate, in characters. */
     public const AGGREGATE_LENGTH = 100;
@@ -89,7 +125,7 @@ final class Attribution
     private const TOUCH_FIELDS =['time_utc', 'landing_url', 'referrer', 'referrer_host'];
 
     /**
-     * Text without control or format characters (also bidirectional overrides), valid UTF-8,
+     * Text without control or format characters (also bidirectional overrides; a tab or line break is a space), valid UTF-8,
      * trimmed and cut to $max characters; anything that is no text is ''.
      */
     public static function clean(mixed $value, int $max = self::MAX_LENGTH): string
@@ -104,14 +140,20 @@ final class Attribution
             return '';
         }
 
-        $value = trim((string) preg_replace('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', '', $value));
+        // A tab or a line break separates like a space, also the digits after a character reference
+        // from the reference: it becomes a space and is not closed up.
+        $value = (string) preg_replace('/[\t\n\x0B\f\r\x{85}\p{Zl}\p{Zp}]+/u', ' ', $value);
+        $value = trim((string) preg_replace('/[\p{Cc}\p{Cf}]+/u', '', $value));
 
         return mb_substr($value, 0, $max);
     }
 
     /**
      * The campaign parameters of a query, by their names in lower case, in the order of
-     * {@see self::PARAMETERS}. Empty values and values that are no text are left out.
+     * {@see self::PARAMETERS}. Empty values and values that are no text are left out. A value longer
+     * than {@see self::MAX_LENGTH} is checked whole before it is cut: with an e-mail address or a
+     * telephone number in it ({@see self::personal()}) it is stored as {@see self::REDACTED}, so the
+     * cut never keeps the start of one.
      *
      * @param   array<mixed>  $query
      *
@@ -125,7 +167,7 @@ final class Attribution
             $name = strtolower((string) $name);
 
             if (\in_array($name, self::PARAMETERS, true) && !isset($found[$name])) {
-                $value = self::clean($value);
+                $value = self::cut(self::clean($value, PHP_INT_MAX), self::MAX_LENGTH);
 
                 if ($value !== '') {
                     $found[$name] = $value;
@@ -148,11 +190,16 @@ final class Attribution
      * A URL as stored: without fragment, without user name and password before the host, and
      * without any query parameter that may carry a credential (by its name, or by a value that
      * looks like a token), otherwise as it was sent. `$pathOnly` keeps path and query only (a URL
-     * of the site itself).
+     * of the site itself). A URL too long to be kept whole is checked whole before it is cut, like a
+     * campaign value ({@see self::cut()}).
      */
     public static function url(mixed $url, bool $pathOnly = false): string
     {
-        $url = self::clean($url, 8192);
+        $url = self::cut(self::clean($url, PHP_INT_MAX), 8192);
+
+        if ($url === self::REDACTED) {
+            return $url;
+        }
 
         if ($url === '') {
             return '';
@@ -187,7 +234,22 @@ final class Attribution
             $kept[] = $pair;
         }
 
-        return self::clean($base . ($kept === [] ? '' : '?' . implode('&', $kept)));
+        return self::cut(self::clean($base . ($kept === [] ? '' : '?' . implode('&', $kept)), PHP_INT_MAX), self::MAX_LENGTH);
+    }
+
+    /**
+     * A cleaned text cut to $max characters. A longer text is checked whole first: one that carries
+     * an e-mail address or a telephone number, also encoded ({@see self::personal()}), becomes
+     * {@see self::REDACTED}, because the cut could keep the start of the address or number, which
+     * the later check of the cut text no longer recognises.
+     */
+    private static function cut(string $value, int $max): string
+    {
+        if (mb_strlen($value) <= $max) {
+            return $value;
+        }
+
+        return self::personal($value) ? self::REDACTED : mb_substr($value, 0, $max);
     }
 
     /**
@@ -218,12 +280,15 @@ final class Attribution
         return false;
     }
 
-    /** The host of a URL in lower case, '' for none. */
+    /**
+     * The host of a URL in lower case, '' for none. The URL is read whole, and a host longer than
+     * 255 characters is checked whole before it is cut ({@see self::cut()}).
+     */
     public static function host(mixed $url): string
     {
-        $host = parse_url(self::clean($url), PHP_URL_HOST);
+        $host = parse_url(self::clean($url, PHP_INT_MAX), PHP_URL_HOST);
 
-        return \is_string($host) ? self::clean(strtolower($host), 255) : '';
+        return \is_string($host) ? self::cut(self::clean(strtolower($host), PHP_INT_MAX), 255) : '';
     }
 
     /** Whether $referrer is on another host than the site ($siteHost); «www.» is the same site. */
@@ -319,7 +384,8 @@ final class Attribution
     /**
      * The record within {@see self::MAX_RECORD_BYTES} of JSON: an ordinary record is unchanged;
      * a larger one (only crafted values reach that) keeps the first {@see self::FIT_LENGTH}
-     * characters of each text, so it always fits. Readers of many bookings then never hold
+     * characters of each text, or {@see self::REDACTED} for a longer text with an e-mail address or
+     * a telephone number in it, so it always fits. Readers of many bookings then never hold
      * more than this per row.
      *
      * @param   array<string, mixed>  $record
@@ -332,19 +398,12 @@ final class Attribution
             return $record;
         }
 
-        // A campaign parameter is checked whole before it is cut: cutting must not leave the start of an
-        // e-mail address or a telephone number that the full value would have redacted (campaignValue()).
-        foreach (['first_touch', 'last_touch'] as $touch) {
-            foreach (\is_array($record[$touch]['parameters'] ?? null) ? $record[$touch]['parameters'] : [] as $name => $value) {
-                if (\is_string($value) && mb_strlen($value) > self::FIT_LENGTH && preg_match(self::PERSONAL, $value) === 1) {
-                    $record[$touch]['parameters'][$name] = self::REDACTED;
-                }
-            }
-        }
-
+        // Every text is checked whole before it is cut: cutting must not leave the start of an e-mail
+        // address or a telephone number that the full value would have redacted (cut()). That holds
+        // for the campaign parameters and for the landing page and the referrer alike.
         array_walk_recursive($record, static function (mixed &$value): void {
             if (\is_string($value)) {
-                $value = self::clean($value, self::FIT_LENGTH);
+                $value = self::cut(self::clean($value, PHP_INT_MAX), self::FIT_LENGTH);
             }
         });
 
@@ -539,16 +598,248 @@ final class Attribution
      * One campaign parameter value as it may leave the encrypted record: cleaned, at most $max
      * characters, and {@see self::REDACTED} when it looks like an e-mail address or a telephone
      * number. A visitor can put anything into a link: an e-mail address or a telephone number (nine
-     * or more digits, also with spaces, hyphens, dots, slashes or brackets between them) never
+     * or more digits, also with spaces or up to two other signs such as hyphens, dots, slashes or brackets between them) never
      * reaches the statistics, which are kept after the booking is anonymised, nor a CRM. A date such
      * as 2026-11-16 has eight digits and stays. The whole stored value is checked before it is cut to
-     * $max, so cutting can never hide an address or number at the end.
+     * $max, so cutting can never hide an address or number at the end. An encoded address or number
+     * («%40» for «@», percent-encoded digits, also encoded twice) is redacted as well
+     * ({@see self::personal()}); a value without one is returned as it was stored, still encoded.
      */
     public static function campaignValue(mixed $value, int $max): string
     {
         $value = self::clean($value);
 
-        return preg_match(self::PERSONAL, $value) === 1 ? self::REDACTED : self::clean($value, $max);
+        return self::personal($value) ? self::REDACTED : self::clean($value, $max);
+    }
+
+    /**
+     * Whether a value carries an e-mail address or a telephone number, as it stands or behind an
+     * encoding. A link can carry both encoded, and the receiving system or its reader decodes them:
+     * «%40» for «@», «%30» to «%39» for digits, «%20» or «+» between them, in upper or lower case,
+     * mixed with plain characters, and encoded again («%2540»). The value is therefore checked as it
+     * stands and after each step of decoding ({@see self::decodeStep()}), until decoding changes
+     * nothing. A value still encoded after {@see self::DECODE_ROUNDS} layers is no campaign name or
+     * path anyone wrote by hand: it counts as personal, so in doubt more is redacted, never less.
+     * The same holds for half a surrogate pair and for a check that cannot be carried out.
+     *
+     * Each layer is read without what a notation can be split by ({@see self::bare()}), so «%4»,
+     * an invisible character and «0» are «%40» in the next layer. In a layer that is still encoded,
+     * the notations of the encoding are not read as digits ({@see self::ESCAPES}): an encoded date
+     * stays, an encoded number is found one layer further.
+     *
+     * A space can split a notation («%4 0») and it can end one («&#10 123»), and the two readings
+     * decode differently. The value is therefore read twice, with its spaces and without them, and
+     * a find in either reading counts.
+     */
+    private static function personal(string $value): bool
+    {
+        return self::personalLayers($value, true) || self::personalLayers($value, false);
+    }
+
+    /**
+     * {@see self::personal()} for one reading of the value: with its spaces or without them.
+     *
+     * The notations are opened one kind at a time ({@see self::decodeStep()}) and in every order,
+     * because the order decides what a mixed value becomes: in «&#49%32;» the reference «&#49» is a
+     * «1» when it is opened first and part of «&#4932;» when the percent-encoding is. Every text
+     * that can be reached is checked. A value that needs more than {@see self::DECODE_ROUNDS} steps
+     * or yields more than {@see self::DECODE_TEXTS} texts counts as personal.
+     */
+    private static function personalLayers(string $value, bool $spaces): bool
+    {
+        $first = self::bare($value, $spaces);
+
+        if ($first === null) {
+            return true;
+        }
+
+        $depth = [$first => 0];
+        $queue = [$first];
+
+        while ($queue !== []) {
+            $value = (string) array_shift($queue);
+            $settled = true;
+
+            if (self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
+                return true;
+            }
+
+            for ($step = 0; $step < self::DECODE_STEPS; $step++) {
+                $half = false;
+                $opened = self::bare(self::decodeStep($value, $step, $half), $spaces);
+
+                // The opened text is checked before the references no decoder knows are dropped from
+                // it: «&0991234567;» is such a reference and a telephone number.
+                if ($half || $opened === null || self::personalText(preg_replace(self::ESCAPES, 'x', $opened) ?? $opened)) {
+                    return true;
+                }
+
+                $decoded = self::withoutUnknownReferences($opened);
+
+                if ($decoded === $value) {
+                    continue;
+                }
+
+                $settled = false;
+
+                if (isset($depth[$decoded])) {
+                    continue;
+                }
+
+                if ($depth[$value] === self::DECODE_ROUNDS || \count($depth) === self::DECODE_TEXTS) {
+                    return true;
+                }
+
+                $depth[$decoded] = $depth[$value] + 1;
+                $queue[] = $decoded;
+            }
+
+            // Nothing is encoded any more: what looked like a notation is none and is read as it stands.
+            if ($settled && self::personalText($value)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    /**
+     * A text without what an address, a number or a notation of an encoding can be split by: bytes
+     * that are no valid UTF-8 (decoding can produce them, the valid characters around them stay),
+     * control, format and other invisible characters ({@see self::INVISIBLE}) and, without $spaces, every kind of space:
+     * «%4 0» is then read as «%40». Null when the text cannot be read.
+     */
+    private static function bare(string $text, bool $spaces): ?string
+    {
+        if (preg_match('//u', $text) !== 1) {
+            $text = preg_match_all(self::UTF8_CHARACTER, $text, $characters) > 0 ? implode('', $characters[0]) : '';
+        }
+
+        if ($spaces) {
+            // A tab or a line break ends a notation like a space does: it is read as one.
+            $text = preg_replace('/[\t\n\x0B\f\r\x{85}]/u', ' ', $text);
+
+            return $text === null ? null : preg_replace('/' . self::INVISIBLE . '+/u', '', $text);
+        }
+
+        return preg_replace('/(?:' . self::INVISIBLE . '|\p{Z})+/u', '', $text);
+    }
+
+    /**
+     * One kind of notation opened, by its number below {@see self::DECODE_STEPS}:
+     *
+     * 0. the escapes «%uXXXX», «\uXXXX», «\u{X}» and «\xXX». Two escapes that are a pair of UTF-16
+     *    surrogates are one character (the digits beyond the basic plane are written that way).
+     * 1. percent-encoding.
+     * 2. numeric character references, with or without their semicolon and for every code point:
+     *    PHP's own decoder leaves those of control characters as they are, which would keep
+     *    «099&#10;123» apart.
+     * 3. named character references.
+     *
+     * A code point that does not exist yields nothing. Half a surrogate pair is no character:
+     * $half reports it, because its other half may still be behind another encoding.
+     */
+    private static function decodeStep(string $value, int $step, bool &$half): string
+    {
+        $character = static function (string $digits, int $base) use (&$half): string {
+            $digits = ltrim($digits, '0');
+            $code = \strlen($digits) > 7 ? 0 : (int) base_convert($digits === '' ? '0' : $digits, $base, 10);
+            $half = $half || ($code >= 0xD800 && $code <= 0xDFFF);
+            $character = $code > 0 && $code <= 0x10FFFF ? mb_chr($code, 'UTF-8') : false;
+
+            return $character === false ? '' : $character;
+        };
+
+        if ($step === 0) {
+            return preg_replace_callback(
+                '/(?:%u|\\\\u)(d[89ab][0-9a-f]{2})(?:%u|\\\\u)(d[c-f][0-9a-f]{2})|\\\\u\{0*([0-9a-f]{1,6})\}|(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
+                static function (array $match) use ($character): string {
+                    if ($match[1] !== '') {
+                        return $character(dechex(0x10000 + ((hexdec($match[1]) - 0xD800) << 10) + hexdec($match[2]) - 0xDC00), 16);
+                    }
+
+                    return $character(($match[3] ?? '') . ($match[4] ?? '') . ($match[5] ?? ''), 16);
+                },
+                $value
+            ) ?? $value;
+        }
+
+        if ($step === 1) {
+            return rawurldecode($value);
+        }
+
+        if ($step === 2) {
+            return preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
+                static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
+        }
+
+        // Browsers read the references of HTML 4 without their semicolon too, also at the start of a
+        // longer word («&nbsp123», «&ampamp;»): these are opened first, the longest name that fits.
+        static $legacy = null;
+
+        if ($legacy === null) {
+            $names = ['AMP', 'COPY', 'GT', 'LT', 'QUOT', 'REG'];
+
+            foreach (get_html_translation_table(HTML_ENTITIES, ENT_QUOTES | ENT_HTML401, 'UTF-8') as $entity) {
+                if (preg_match('/\A&([a-z][a-z0-9]*);\z/i', $entity, $name) === 1
+                    && html_entity_decode('&' . $name[1] . ';', ENT_QUOTES | ENT_HTML401, 'ISO-8859-1') !== '&' . $name[1] . ';') {
+                    $names[] = $name[1];
+                }
+            }
+
+            usort($names, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
+            $legacy = '/&(' . implode('|', $names) . ')(?!;)([a-z0-9]*;)?/i';
+        }
+
+        $known = static fn (string $reference): bool => html_entity_decode($reference, ENT_QUOTES | ENT_HTML5, 'UTF-8') !== $reference;
+        $value = preg_replace_callback($legacy, static function (array $match) use ($known): string {
+            // The start of a complete reference of its own («&notin;» begins with «&not») is left to it.
+            if (($match[2] ?? '') !== '' && $known($match[0])) {
+                return $match[0];
+            }
+
+            foreach ([$match[1], strtolower($match[1])] as $name) {
+                if ($known('&' . $name . ';')) {
+                    return html_entity_decode('&' . $name . ';', ENT_QUOTES | ENT_HTML5, 'UTF-8') . ($match[2] ?? '');
+                }
+            }
+
+            return $match[0];
+        }, $value) ?? $value;
+
+        // The numeric references are kept from PHP's decoder: step 2 opens them, completely.
+        return str_replace("\u{E000}", '&#', html_entity_decode(str_replace('&#', "\u{E000}", $value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    }
+    /**
+     * A decoded layer without the named references no decoder knows: such a reference can split a
+     * notation («%4&zzz;0»). A reference the decoding has laid open («&amp;commat;» is now
+     * «&commat;») stays for the next layer.
+     */
+    private static function withoutUnknownReferences(string $value): string
+    {
+        return preg_replace_callback('/&[a-z0-9]+;/i',
+            static fn (array $match): string => html_entity_decode($match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8') === $match[0] ? '' : $match[0], $value) ?? $value;
+    }
+
+    /**
+     * Whether a text that {@see self::bare()} has prepared shows an e-mail address or a telephone
+     * number: {@see self::PERSONAL} in a copy without any kind of space. A check that fails counts
+     * as a find.
+     */
+    private static function personalText(string $text): bool
+    {
+        $text = preg_replace('/\p{Z}+/u', '', $text);
+
+        return $text === null || preg_match(self::PERSONAL, $text) !== 0;
+    }
+    /**
+     * Whether any of the values is filled. «0» is a value like any other (a campaign may be called
+     * that), so PHP's own notion of empty must not decide it.
+     *
+     * @param   array<string, string>  $values
+     */
+    private static function filled(array $values): bool
+    {
+        return array_filter($values, static fn (string $value): bool => $value !== '') !== [];
     }
 
     /**
@@ -575,7 +866,7 @@ final class Attribution
                 $values[$name] = self::campaignValue($parameters[$name] ?? '', 255);
             }
 
-            if (array_filter($values, static fn (string $value): bool => $value !== '') !== []) {
+            if (self::filled($values)) {
                 return $values;
             }
         }
@@ -593,7 +884,7 @@ final class Attribution
      * referring visit the channel is `direct` and the landing page is the first page of the visit;
      * without an origin record, or for a campaign link (any campaign parameter or click ID) that no rule
      * recognises and that came without a referring site, it is `unknown`. Domain and path pass {@see self::campaignValue()} with
-     * at most 255 characters, so an e-mail address or telephone number in them is never sent.
+     * at most 255 characters, so an e-mail address or telephone number in them is never sent, encoded or not.
      *
      * @param   array<string, mixed>|null  $record
      *
@@ -611,7 +902,8 @@ final class Attribution
         foreach ($order as $name) {
             $parameters = \is_array($record[$name]['parameters'] ?? null) ? $record[$name]['parameters'] : [];
 
-            if (array_filter(self::utm([$name => ['parameters' => $parameters]], false)) !== []) {
+            // The same test as utm(), so both always name the same visit: «0» is a campaign value too.
+            if (self::filled(self::utm([$name => ['parameters' => $parameters]], false))) {
                 $touch = $record[$name];
                 break;
             }

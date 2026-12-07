@@ -36,6 +36,9 @@ class JwtsecretField extends FormField
     /** Request key of the delete checkbox, next to the field in the same form control. */
     public const DELETE = 'conference_jitsi_jwt_secret_delete';
 
+    /** Bytes kept free in the parameter column for what the filters of the other options may add. */
+    private const RESERVE = 1024;
+
     protected function getInput()
     {
         $stored = self::stored();
@@ -68,6 +71,11 @@ class JwtsecretField extends FormField
      * The value to store for the submitted form (OptionSecretCipher::store()): the checkbox deletes, a
      * new value replaces, an empty submit keeps. A new value that cannot be sealed (too long, or a site
      * without site secret, never on a working Joomla site) keeps the stored value and tells the operator.
+     * So does a sealed value with which the submitted options would no longer fit their database
+     * column (OptionSecretCipher::choose()): a long clear secret from before sealing grows when the
+     * empty submit seals it, and the database would refuse the save or cut the parameters off. When
+     * the options would not fit with the stored value either, the new one is kept if they fit with
+     * it; a save that fits in no way is refused by validate().
      */
     public function filter($value, $group = null, ?Registry $input = null)
     {
@@ -85,12 +93,55 @@ class JwtsecretField extends FormField
                 throw new \InvalidArgumentException('No site secret to seal the option with.');
             }
 
-            return $cipher->store(self::OPTION, is_string($value) ? $value : '', false, $stored);
+            $sealed = $cipher->store(self::OPTION, is_string($value) ? $value : '', false, $stored);
         } catch (\Throwable $e) {
             Factory::getApplication()->enqueueMessage(Text::_('COM_APPOINTMENTS_CONFERENCE_JWT_SECRET_NOT_SAVED'), 'warning');
 
             return $stored;
         }
+
+        $kept = $sealed === $stored ? $sealed
+            : OptionSecretCipher::choose(self::parameters($input, ''), self::OPTION, $sealed, $stored, self::RESERVE);
+
+        if ($kept !== $sealed) {
+            Factory::getApplication()->enqueueMessage(Text::_('COM_APPOINTMENTS_CONFERENCE_JWT_SECRET_TOO_LARGE'), 'warning');
+        }
+
+        return $kept;
+    }
+
+    /**
+     * Refuses a save whose options would not fit their database column, whichever value filter()
+     * kept for the secret: the form is shown again with a message and nothing is written, instead
+     * of a save the database refuses or cuts off. $value and $input are the filtered values, as
+     * they would be stored.
+     */
+    public function validate($value, $group = null, ?Registry $input = null)
+    {
+        $valid = parent::validate($value, $group, $input);
+
+        if ($valid === true && !OptionSecretCipher::fits(self::parameters($input, is_string($value) ? $value : ''))) {
+            return new \UnexpectedValueException(Text::_('COM_APPOINTMENTS_CONFERENCE_OPTIONS_TOO_LARGE'));
+        }
+
+        return $valid;
+    }
+
+    /**
+     * The parameters this submit stores, with $value for the secret: every submitted option. The
+     * permissions and the delete checkbox are submitted with the options but are not stored with
+     * them. The other values are taken as submitted, before their own filters: what a filter may
+     * add to a value (a scheme before an address) is covered by RESERVE.
+     *
+     * @return  array<string, mixed>
+     */
+    private static function parameters(?Registry $input, string $value): array
+    {
+        $parameters = $input?->toArray() ?? [];
+        unset($parameters['rules'], $parameters[self::DELETE]);
+        $parameters[self::OPTION] = $value;
+
+        return $parameters;
     }
 
     private static function stored(): string
