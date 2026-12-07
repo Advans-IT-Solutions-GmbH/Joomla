@@ -1265,7 +1265,7 @@ class PluginEmitTest
                 // With the language filter on, Joomla's category tree leaves
                 // out a subcategory in another language and what lies below
                 // it, so its products do not make a card on the page.
-                $this->test('Language filter on, category list page whose only subcategory is in another language: no card, no node, also with empty categories shown', function () use ($withMenus, $linksOf, $parentMenu, $on, $ids) {
+                $this->test('Language filter on, category list page whose only subcategory is in another language: no card and no popular product, no node, also with empty categories shown', function () use ($withMenus, $linksOf, $parentMenu, $on, $ids) {
                     return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($withMenus, $linksOf, $parentMenu, $on, $ids): bool {
                         $db          = $this->db;
                         $setLanguage = function (string $language) use ($db, $ids): void {
@@ -1295,6 +1295,9 @@ class PluginEmitTest
                             $setLanguage('yy-YY');
                             $hidden    = $linksWith($cardsOnly);
                             $showEmpty = $linksWith($cardsOnly + ['show_empty_categories' => 1]);
+                            // The popular products come from the same
+                            // category tree, so they are left out as well.
+                            $popular   = $linksWith(['subcategory_display_mode' => 'categories_popular']);
                         } finally {
                             $setLanguage('*');
                         }
@@ -1305,7 +1308,7 @@ class PluginEmitTest
                             return false;
                         }
 
-                        return $this->expectLinks($hidden, []) && $this->expectLinks($showEmpty, []);
+                        return $this->expectLinks($hidden, []) && $this->expectLinks($showEmpty, []) && $this->expectLinks($popular, []);
                     }));
                 });
 

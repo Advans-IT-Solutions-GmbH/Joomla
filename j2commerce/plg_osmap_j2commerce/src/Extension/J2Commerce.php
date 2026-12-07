@@ -1012,7 +1012,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             // everything below it. Below them it lists the category's own products
             // (display mode "products") or the popular products of the
             // category and everything below it ("categories_popular",
-            // CategoriesModel::getPopularProducts()), and no product in the
+            // CategoriesModel::getPopularProducts(), which takes the
+            // subcategories from the same category tree), and no product in the
             // mode "categories only"; the product list options do not apply
             // (Categories\HtmlView, tmpl/categories/default.php).
             $categoryOptions = new Registry((string) ($category->params ?? ''));
@@ -1031,7 +1032,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $showEmpty = (int) ($showEmpty !== '' && $showEmpty !== null ? $showEmpty : $pageParams->get('show_empty_categories', 0)) === 1;
                 $listed    = $listedFor(PHP_INT_MAX, false, 1, $filterOn)
                     + ($mode === 'products' ? $listedFor(0, false) : [])
-                    + ($mode === 'categories_popular' ? $listedFor(PHP_INT_MAX, false) : []);
+                    + ($mode === 'categories_popular' ? $listedFor(PHP_INT_MAX, false, 0, $filterOn) : []);
 
                 if ($showEmpty) {
                     $listed += $hasChild[$id] ?? [];
