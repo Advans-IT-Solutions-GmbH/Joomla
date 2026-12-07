@@ -606,10 +606,20 @@ final class Attribution
      * an invisible character and «0» are «%40» in the next layer. In a layer that is still encoded,
      * the notations of the encoding are not read as digits ({@see self::ESCAPES}): an encoded date
      * stays, an encoded number is found one layer further.
+     *
+     * A space can split a notation («%4 0») and it can end one («&#10 123»), and the two readings
+     * decode differently. The value is therefore read twice, with its spaces and without them, and
+     * a find in either reading counts.
      */
     private static function personal(string $value): bool
     {
-        $value = self::bare($value);
+        return self::personalLayers($value, true) || self::personalLayers($value, false);
+    }
+
+    /** {@see self::personal()} for one reading of the value: with its spaces or without them. */
+    private static function personalLayers(string $value, bool $spaces): bool
+    {
+        $value = self::bare($value, $spaces);
 
         for ($round = 0; ; $round++) {
             if ($value === null || self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
@@ -617,7 +627,7 @@ final class Attribution
             }
 
             $half = false;
-            $decoded = self::bare(self::decodeLayer($value, $half));
+            $decoded = self::bare(self::decodeLayer($value, $half), $spaces);
 
             if ($half || $decoded === null) {
                 return true;
@@ -637,16 +647,17 @@ final class Attribution
 
     /**
      * A text without what an address, a number or a notation of an encoding can be split by: bytes
-     * that are no valid UTF-8 (decoding can produce them, the valid characters around them stay) and
-     * control, format and other invisible characters. Null when the text cannot be read.
+     * that are no valid UTF-8 (decoding can produce them, the valid characters around them stay),
+     * control, format and other invisible characters and, without $spaces, every kind of space:
+     * «%4 0» is then read as «%40». Null when the text cannot be read.
      */
-    private static function bare(string $text): ?string
+    private static function bare(string $text, bool $spaces): ?string
     {
         if (preg_match('//u', $text) !== 1) {
             $text = preg_match_all(self::UTF8_CHARACTER, $text, $characters) > 0 ? implode('', $characters[0]) : '';
         }
 
-        return preg_replace('/\p{C}+/u', '', $text);
+        return preg_replace($spaces ? '/\p{C}+/u' : '/[\p{C}\p{Z}]+/u', '', $text);
     }
 
     /**
@@ -685,16 +696,17 @@ final class Attribution
             static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
         $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-        return preg_replace('/&[a-z][a-z0-9]{1,31};/i', '', $value) ?? $value;
+        return preg_replace('/&[a-z0-9]+;/i', '', $value) ?? $value;
     }
 
     /**
-     * Whether a text shows an e-mail address or a telephone number: {@see self::PERSONAL} in a copy
-     * without any kind of space. A check that fails counts as a find.
+     * Whether a text that {@see self::bare()} has prepared shows an e-mail address or a telephone
+     * number: {@see self::PERSONAL} in a copy without any kind of space. A check that fails counts
+     * as a find.
      */
     private static function personalText(string $text): bool
     {
-        $text = preg_replace('/[\p{C}\p{Z}]+/u', '', $text);
+        $text = preg_replace('/\p{Z}+/u', '', $text);
 
         return $text === null || preg_match(self::PERSONAL, $text) !== 0;
     }
