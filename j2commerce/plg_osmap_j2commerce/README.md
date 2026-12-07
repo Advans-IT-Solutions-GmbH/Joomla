@@ -232,9 +232,12 @@ it resolves directly without a 301 redirect. For hidden children the child menu
 item's language is used. For the direct product query the list menu item's
 language is used; if the list menu item is set to *All* (`*`), the article's
 language is used. If that is *All* as well, the URL gets the prefix of the site
-default language while the language filter plugin is enabled (none when its
-*Remove URL Language Code* option is on), and no prefix without the language
-filter. A hidden child set to *All* is handled the same way.
+default language while the language filter plugin is enabled, and no prefix
+without the language filter. A hidden child set to *All* is handled the same
+way. While the *Remove URL Language Code* option of the language filter is on,
+a URL in the site default language carries no prefix, whether that language
+comes from the menu item, from the article or from the *All* fallback; every
+other language keeps its prefix.
 
 For list views (`products`, `categories`, `categoryalias`) **both** mechanisms
 run: the published=-2 hidden children and the direct product
