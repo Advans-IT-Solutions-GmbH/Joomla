@@ -1191,13 +1191,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             }
         }
 
-        if ($best !== null) {
-            return $best;
-        }
-
         $path = $this->categoryPath($catid);
 
-        foreach ($menus['categories'] as $menu) {
+        // Step 2 only when step 1 found nothing.
+        foreach ($best === null ? $menus['categories'] : [] as $menu) {
             $rank = $this->menuItemLanguageRank($menu, $pageLanguage);
 
             if ($rank >= $bestRank) {
