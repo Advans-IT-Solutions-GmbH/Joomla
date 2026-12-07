@@ -42,6 +42,8 @@ $liveSite = null;
 $activeItem = new ReflectionProperty(\Joomla\CMS\Menu\AbstractMenu::class, 'active');
 $shopExtension = 0;
 $shopTable = false;
+$shop6Extension = 0;
+$shop6Table = false;
 // ComponentHelper keeps the list of enabled components for the whole process.
 $forgetComponents = static function (): void {
     (new ReflectionProperty(ComponentHelper::class, 'components'))->setValue(null, []);
@@ -316,6 +318,66 @@ try {
     $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{}') . ' WHERE id = ' . $shopList)->execute();
     indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 2 url(s)'), 'With only public, indexable shop menu items the product is reported again');
 
+    // A product page has its own route and its own robots value. The noindex of the menu item the article is
+    // routed through keeps the URL of the article out, not the product of that article.
+    $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{"robots":"noindex, follow"}') . ' WHERE id = ' . $publicItem)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'An article kept out by the noindex of its menu item still reports its product');
+    indexnowAssert(str_contains($urlCount(['send_products' => 0]), 'skipped: not_https, 0 url(s)'), 'Without shop products that article yields no URL');
+    $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{}') . ' WHERE id = ' . $publicItem)->execute();
+
+    // The article's own noindex is the most specific level for a J2Store product and keeps it out. J2Commerce 6
+    // renders a product page with the robots value of its menu item only, so its product is still reported.
+    $db->setQuery('UPDATE #__content SET metadata = ' . $db->quote('{"robots":"noindex, follow"}') . ' WHERE id = ' . $articleId)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 0 url(s)'), 'An article with noindex reports neither itself nor its J2Store product');
+
+    if (ComponentHelper::isEnabled('com_j2commerce')) {
+        throw new RuntimeException('The fixture must not carry a real shop.');
+    }
+
+    $db->setQuery('CREATE TABLE ' . $db->quoteName('#__j2commerce_products') . ' (j2commerce_product_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,'
+        . ' product_source VARCHAR(255) NOT NULL, product_source_id INT NOT NULL, enabled TINYINT NOT NULL, visibility TINYINT NOT NULL)')->execute();
+    $shop6Table = true;
+    $shop6Row   = (object) (['name' => 'com_j2commerce', 'element' => 'com_j2commerce'] + (array) $shopRow);
+    unset($shop6Row->extension_id);
+    $db->insertObject('#__extensions', $shop6Row, 'extension_id');
+    $shop6Extension = (int) $shop6Row->extension_id;
+    $forgetComponents();
+    indexnowAssert(ComponentHelper::isEnabled('com_j2commerce'), 'The synthetic J2Commerce 6 component is enabled');
+    $product6 = (object) ['product_source' => 'com_content', 'product_source_id' => $articleId, 'enabled' => 1, 'visibility' => 1];
+    $db->insertObject('#__j2commerce_products', $product6, 'j2commerce_product_id');
+    $shop6List = $menuItem('index.php?option=com_j2commerce&view=products', 1);
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 1 url(s)'), 'An article with noindex still reports its J2Commerce 6 product');
+    $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{"robots":"noindex, follow"}') . ' WHERE id = ' . $shop6List)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 0 url(s)'), 'The noindex of the J2Commerce 6 catalogue menu item keeps that product out');
+    $db->setQuery('UPDATE #__menu SET params = ' . $db->quote('{}') . ' WHERE id = ' . $shop6List)->execute();
+    $db->setQuery('UPDATE #__content SET metadata = ' . $db->quote('{}') . ' WHERE id = ' . $articleId)->execute();
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 3 url(s)'), 'A public, indexable article reports itself and its product in each shop');
+
+    // A menu item outlives its component: once the shop is disabled Joomla serves no page for its menu items.
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $shop6List);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 1 url(s)'), 'A public catalogue menu item of an enabled shop yields its URL');
+    $db->setQuery('UPDATE #__extensions SET enabled = 0 WHERE extension_id = ' . $shop6Extension)->execute();
+    $forgetComponents();
+    indexnowAssert(!ComponentHelper::isEnabled('com_j2commerce'), 'The synthetic J2Commerce 6 component is disabled');
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $shop6List);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A catalogue menu item of a disabled shop yields no URL');
+    $start = strlen($log());
+    $make($params + ['host' => 'www.example.com'])->onContentChangeState(new Event('onContentChangeState',
+        ['context' => 'com_menus.item', 'subject' => [$shop6List], 'value' => 1]));
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'Publishing a catalogue menu item of a disabled shop in the list yields no URL');
+    indexnowAssert(str_contains($urlCount(), 'skipped: not_https, 2 url(s)'), 'The products of a disabled shop are not reported, those of the enabled shop are');
+    $db->setQuery('DELETE FROM #__extensions WHERE extension_id = ' . $shop6Extension)->execute();
+    $forgetComponents();
+    $shop6Extension = 0;
+    $start = strlen($log());
+    $menuSave($make($params + ['host' => 'www.example.com']), $shop6List);
+    indexnowAssert(str_contains(substr($log(), $start), 'skipped: not_https, 0 url(s)'), 'A catalogue menu item of a shop that is no longer installed yields no URL');
+    $db->setQuery('DELETE FROM #__menu WHERE id = ' . $shop6List)->execute();
+    $db->setQuery('DROP TABLE IF EXISTS ' . $db->quoteName('#__j2commerce_products'))->execute();
+    $shop6Table = false;
+
     // The submission itself, through a replaced transport: the site now answers as https://www.example.com.
     // The configured site address decides the root, whatever script path the fixture runs under.
     $liveSite = (string) $app->get('live_site', '');
@@ -413,6 +475,12 @@ try {
     }
     if ($shopTable) {
         $db->setQuery('DROP TABLE IF EXISTS ' . $db->quoteName('#__j2store_products'))->execute();
+    }
+    if ($shop6Extension > 0) {
+        $db->setQuery('DELETE FROM #__extensions WHERE extension_id = ' . $shop6Extension)->execute();
+    }
+    if ($shop6Table) {
+        $db->setQuery('DROP TABLE IF EXISTS ' . $db->quoteName('#__j2commerce_products'))->execute();
     }
     $forgetComponents();
     if ($articleId > 0) {
