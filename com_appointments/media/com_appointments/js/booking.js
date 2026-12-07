@@ -71,10 +71,12 @@
         const valueLimit = 8000;
         const fragmentLimit = 32768;
         const blocked = ['website', 'consent', 'consent_version', 'booking[guests]', 'booking[start]', 'booking[timezone]', 'booking[clock]'];
-        // What this page wrote last (write()), and whether it wrote at all. From its first write on the
-        // page reads its own copy: session storage may refuse a write while it still answers reads.
+        // What this page wrote last (write()), and whether that write did not reach the session storage
+        // (blocked, full, refused). Only then the page reads its own copy: the storage may refuse a write
+        // while it still answers reads. A write that reached the storage is read from there, so what
+        // another page of the tab did since (the confirmation deleting the values) applies here too.
         let memory = null;
-        let written = false;
+        let own = false;
 
         const clean = (value) => {
             // Control characters become spaces; invisible format and direction marks (zero-width
@@ -185,7 +187,7 @@
             }
         };
         const read = () => {
-            if (written) {
+            if (own) {
                 // Also after a deletion: an entry that could not be removed from the storage is not read again.
                 return memory;
             }
@@ -202,7 +204,7 @@
         };
         const write = (entry) => {
             memory = entry;
-            written = true;
+            own = true;
 
             let store = null;
 
@@ -215,6 +217,8 @@
                     } else {
                         store.removeItem(storageKey);
                     }
+
+                    own = false;
                 }
             } catch (error) {
                 // Without session storage the values last as long as this page. An older entry that
@@ -369,11 +373,27 @@
             }
         };
 
-        return { parse, splitPhone, capture, init, apply, submitted, read };
+        /*
+         * The page comes back from the back/forward cache with the state it was left in. Values the
+         * storage holds are read again (read()). The page's own copy cannot learn what happened since,
+         * so after a sent booking it is dropped: the confirmation would have deleted the values.
+         */
+        const restored = () => {
+            if (own && memory && memory.submitted) {
+                memory = null;
+            }
+        };
+
+        return { parse, splitPhone, capture, init, apply, submitted, read, restored };
     };
     const prefill = makePrefill(window, document);
 
     prefill.capture();
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) {
+            prefill.restored();
+        }
+    });
 
     // Every booking sent that no check stopped (the listeners of the page run first).
     document.addEventListener('submit', (event) => {

@@ -1626,10 +1626,16 @@ namespace {
         'text' => str_replace($uid87, $fullBooking(86, 'd@muster-new87.test', [])['uid'], (string) $task87['text'])] + $task87;
     $fullClose->objects['task_fullplain87'] = ['id' => 'task_fullplain87', 'text' => 'Call back'] + $task87;
     $fullClose->objects['task_fulllonger87'] = ['id' => 'task_fulllonger87', 'text' => 'UID: a' . $uid87] + $task87;
+    $fullClose->objects['task_fullupper87'] = ['id' => 'task_fullupper87', 'text' => 'UID: A' . $uid87] + $task87;
+    $fullClose->objects['task_fullword87'] = ['id' => 'task_fullword87', 'text' => 'UID: x' . $uid87 . 'x'] + $task87;
+    $fullClose->objects['task_fullunder87'] = ['id' => 'task_fullunder87', 'text' => 'UID: ' . $uid87 . '_2'] + $task87;
     $fullClose->objects['task_fulllead87'] = ['id' => 'task_fulllead87', 'lead_id' => 'lead_fullknown'] + $task87;
     foreach (['task_fullother87' => 'the review task of another booking on the same lead and contact',
         'task_fullplain87' => 'a task without a booking UID on the same lead and contact',
         'task_fulllonger87' => 'a task whose text only contains the UID inside a longer value',
+        'task_fullupper87' => 'a task whose UID follows an upper-case letter',
+        'task_fullword87' => 'a task whose UID is enclosed in other letters',
+        'task_fullunder87' => 'a task whose UID is followed by an underscore',
         'task_fulllead87' => 'a task with the UID on another lead'] as $foreign => $label) {
         try { $queue->reconcile(87, $foreign); $check(false, 'reconciliation rejects ' . $label); }
         catch (\RuntimeException $e) {
@@ -1640,7 +1646,8 @@ namespace {
     $longTask = $client->task(['event_title' => str_repeat('Long title ', 600)], 'lead_a', 'cont_a', $uid87, $taskText);
     $check(mb_strlen($longTask['text']) <= 5000 && mb_strlen($longTask['text']) > 4980 && str_ends_with($longTask['text'], "\nCOM_APPOINTMENTS_CLOSE_NOTE_UID: " . $uid87)
         && Client::taskMatches(['id' => 'task_a'] + $longTask, 'task_a', 'lead_a', 'cont_a', $uid87)
-        && !Client::taskMatches(['id' => 'task_a'] + $longTask, 'task_a', 'lead_a', 'cont_a', ''),
+        && !Client::taskMatches(['id' => 'task_a'] + $longTask, 'task_a', 'lead_a', 'cont_a', '')
+        && Client::taskMatches(['id' => 'task_a', 'text' => '(' . $uid87 . ').'] + $longTask, 'task_a', 'lead_a', 'cont_a', $uid87),
         'a long task text is cut before the booking UID, never through it');
     try { $client->task([], 'lead_a', 'cont_a', 'not-a-uid', static fn (string $key): string => $key); $check(false, 'a task needs a booking UID'); }
     catch (DeliveryException $e) { $check($e->state === 'blocked' && $e->reason === 'booking_data', 'a task without a valid booking UID is never built'); }

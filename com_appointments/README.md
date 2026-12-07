@@ -118,7 +118,7 @@ option, using only API features that every Close plan offers:
   Note, never the task. The last line of the task is the booking UID, as in the Note: it tells the
   task of this booking from every other task on the same Lead and Contact. A task whose creation is
   uncertain is reconciled like a contact (`task_…`), and only a task on the booking's Lead and
-  Contact whose text contains that UID is linked; the Note follows only after the task.
+  Contact whose text contains that UID as a value of its own is linked; the Note follows only after the task.
 - **The booking itself:** one **Note** on that Lead and Contact per booking, with status, start and end
   in the site time zone, event type, name, e-mail, phone, the configured answers with their field
   labels (with "All answers in the note" every answer of the form), campaign, source, the origin of
@@ -2578,7 +2578,9 @@ How it works (`media/com_appointments/js/booking.js`):
   the page changes in the background or by a normal link or form, and over a reload. Another tab
   or another event type does not see them. A new prefill link replaces them. When the browser
   blocks the session storage or refuses the write (a full or disabled storage), the values last as
-  long as the page and are not read from the storage again: an older entry never replaces them.
+  long as the page and are not read from the storage again: an older entry never replaces them. A
+  page the browser restores from its back/forward cache reads the storage again, and drops such a
+  copy of its own once its booking was sent, so the details of a completed booking do not come back.
 - In step 2 they fill only fields that are still empty: a value the visitor typed or the server
   shows again after a refused booking is never replaced. Values are set as text (`.value`), never
   as markup, without control characters and invisible format or direction marks, at most 8000 characters and cut at the length of

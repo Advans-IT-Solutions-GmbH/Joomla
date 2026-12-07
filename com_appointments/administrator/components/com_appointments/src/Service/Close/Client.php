@@ -1103,15 +1103,16 @@ final class Client
 
     /**
      * Is this task read from Close the review task of exactly this booking? Its own ID, the booking's
-     * lead and contact, and the booking UID in its text (task()). Lead and contact alone would also
-     * accept the review task of another booking of the same person.
+     * lead and contact, and the booking UID in its text (task()) as a value of its own, not as part of
+     * a longer one: no letter, digit or underscore next to it. Lead and contact alone would also accept
+     * the review task of another booking of the same person.
      */
     public static function taskMatches(array $remote, string $id, string $lead, string $contact, string $uid): bool
     {
         return preg_match('/^[a-f0-9]{64}$/D', $uid) === 1 && ($remote['id'] ?? '') === $id
             && ($remote['lead_id'] ?? '') === $lead && ($remote['contact_id'] ?? '') === $contact
             && is_string($remote['text'] ?? null)
-            && preg_match('/(?<![a-f0-9])' . $uid . '(?![a-f0-9])/', $remote['text']) === 1;
+            && preg_match('/(?<![A-Za-z0-9_])' . $uid . '(?![A-Za-z0-9_])/', $remote['text']) === 1;
     }
 
     /**

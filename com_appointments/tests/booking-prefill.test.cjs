@@ -360,6 +360,41 @@ test('a deleted entry stays deleted for the page when the storage refuses the re
     assert.equal(dropped.prefill.read(), null);
 });
 
+test('a page restored after the confirmation fills nothing', () => {
+    // The storage works: the confirmation deletes the values, and the restored booking page sees that.
+    const storage = new Map();
+    const booking = load({ hash: '#first_name=Anna', storage });
+    booking.prefill.capture();
+    booking.prefill.init([root('3', null)]);
+    booking.prefill.submitted();
+    const confirmed = load({ storage });
+    confirmed.prefill.capture();
+    confirmed.prefill.init([]);
+    booking.prefill.restored();
+    assert.equal(booking.prefill.read(), null);
+    const name = element('input', { id: 'booking-first_name', type: 'text' });
+    booking.prefill.apply(root('3', form([name])));
+    assert.equal(name.value, '', 'The details of the completed booking do not come back');
+
+    // The storage refuses writes: the page's own copy of a sent booking is dropped on restoration.
+    const refusing = load({ hash: '#first_name=Anna', setItemThrows: true });
+    refusing.prefill.capture();
+    refusing.prefill.init([root('3', null)]);
+    refusing.prefill.restored();
+    assert.equal(refusing.prefill.read().values.first_name, 'Anna', 'Before a booking is sent the values stay');
+    refusing.prefill.submitted();
+    refusing.prefill.restored();
+    assert.equal(refusing.prefill.read(), null);
+
+    // The same without any session storage.
+    const blocked = load({ hash: '#first_name=Anna', storageThrows: true });
+    blocked.prefill.capture();
+    blocked.prefill.init([root('3', null)]);
+    blocked.prefill.submitted();
+    blocked.prefill.restored();
+    assert.equal(blocked.prefill.read(), null);
+});
+
 test('reads the stored entry until the page writes', () => {
     const storage = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Anna' } })]]);
     const { prefill } = load({ storage });
@@ -368,4 +403,5 @@ test('reads the stored entry until the page writes', () => {
     assert.equal(prefill.read().values.first_name, 'Anna');
     storage.set('com_appointments.prefill', 'not json');
     assert.equal(prefill.read(), null, 'An unreadable stored entry gives no values');
+    assert.match(source, /window\.addEventListener\('pageshow', \(event\) => \{\s+if \(event\.persisted\) \{\s+prefill\.restored\(\);/);
 });
