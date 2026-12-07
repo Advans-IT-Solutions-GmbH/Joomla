@@ -968,6 +968,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             $levels       = max(0, (int) $pageParams->get('show_subcategory_content', 3));
             $featuredOnly = (int) $pageParams->get('show_feature_only', 0) === 1;
+
+            // A category list menu item rooted at exactly this category shows
+            // its category list, not a product list: the product list options
+            // do not apply. It counts as empty when nothing below it holds a
+            // product.
+            if ($menuItem !== null && $suffix === '' && isset($menuItem->rootCategory)) {
+                $levels       = PHP_INT_MAX;
+                $featuredOnly = false;
+            }
+
             $listedBy[$levels . '|' . (int) $featuredOnly] ??= $this->listedLanguages($categories, $levels, $featuredOnly);
             $listed = $listedBy[$levels . '|' . (int) $featuredOnly][$id] ?? [];
 
@@ -1141,7 +1151,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * The published, guest-readable menu items of the shop that address
      * category pages, in menu order: product lists of one category, by
      * category id, and category lists, each with the category it is rooted at
-     * as rootCategory (1 when it has none).
+     * as rootCategory (1 when it has none). Their stored options fill the
+     * cache of menuParams().
      *
      * @return array{products: array<int, object[]>, categories: object[]}
      */
@@ -1156,6 +1167,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $db->quoteName('language'),
                 $db->quoteName('home'),
                 $db->quoteName('menutype'),
+                $db->quoteName('params'),
             ])
             ->from($db->quoteName('#__menu'))
             ->where($db->quoteName('client_id') . ' = 0')
@@ -1171,6 +1183,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             parse_str((string) parse_url((string) $row->link, PHP_URL_QUERY), $link);
 
             $view = (string) ($link['view'] ?? '');
+
+            // The options come with the batch, so no menu item costs a query
+            // of its own when its page is judged.
+            if ($view === 'products' || $view === 'categories') {
+                $this->menuParamsCache[(int) $row->id] = new Registry((string) $row->params);
+            }
 
             if ($view === 'products' && (int) ($link['catid'] ?? 0) > 1) {
                 $menus['products'][(int) $link['catid']][] = $row;

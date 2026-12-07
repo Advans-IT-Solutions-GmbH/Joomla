@@ -291,7 +291,9 @@ A category gets a node when all of this holds:
   by the category path below that menu item's category. Usually that is the
   shop menu item itself. If another menu item takes precedence, the category is
   listed once under that menu item, and the list options and the language of
-  that menu item decide whether its page is empty. That menu may not be part of
+  that menu item decide whether its page is empty (a category list menu item of
+  exactly the category shows its category list, so it counts as empty only when
+  nothing below it holds a product). That menu may not be part of
   the sitemap; when it is, OSMap keeps one entry per address. A category that a
   menu item in the same menu as the shop menu item points at exactly gets no
   node, because OSMap lists that menu item already.

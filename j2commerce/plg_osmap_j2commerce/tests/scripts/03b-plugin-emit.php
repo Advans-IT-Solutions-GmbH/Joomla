@@ -1170,13 +1170,26 @@ class PluginEmitTest
                         return true;
                     });
 
-                    // Depth 0 on that menu item: the pages of "parent" and
-                    // "child" list nothing, the list menu item's depth of 3
-                    // does not count for them.
+                    // Depth 0 on that menu item: the product list of "child"
+                    // shows nothing, the list menu item's depth of 3 does not
+                    // count for it. "parent" is that menu item's own category
+                    // list and stays.
                     return $this->expectLinks($links, [
                         $root . '/shop/osmapcat-a',
+                        $root . '/osmapcat-anc',
                         $root . '/osmapcat-anc/osmapcat-child/osmapcat-grandchild',
                     ]);
+                });
+
+                $this->test('Category list menu item of exactly the category in another menu: its page is a category list, product list options do not empty it', function () use ($withMenus, $linksOf, $parentMenu, $plugin, $on, $root) {
+                    $links = [];
+                    $withMenus([array_merge($parentMenu, ['params' => json_encode(['show_subcategory_content' => 0, 'show_feature_only' => 1])])], function () use (&$links, $linksOf, $plugin, $on): bool {
+                        $links = $linksOf($plugin, ['parent'], $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [$root . '/osmapcat-anc']);
                 });
 
                 $this->test('Category list menu item without a category, earlier in menu order than the one of a parent category: it is the address', function () use ($withMenus, $linksOf, $parentMenu, $rootMenu, $plugin, $on, $root) {
