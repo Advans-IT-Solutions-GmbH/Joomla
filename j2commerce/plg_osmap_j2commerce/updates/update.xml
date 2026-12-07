@@ -7,13 +7,13 @@
         <type>plugin</type>
         <folder>osmap</folder>
         <client>site</client>
-        <version>1.5.3</version>
+        <version>1.6.0</version>
         <infourl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/tree/main/j2commerce/plg_osmap_j2commerce</infourl>
-        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/osmap-j2commerce-v1.5.3/changelog.xml</changelogurl>
+        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/osmap-j2commerce-v1.6.0/changelog.xml</changelogurl>
         <downloads>
-            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/osmap-j2commerce-v1.5.3/plg_osmap_j2commerce_1.5.3.zip</downloadurl>
+            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/osmap-j2commerce-v1.6.0/plg_osmap_j2commerce_1.6.0.zip</downloadurl>
         </downloads>
-        <sha256>a53c701aa478cc15e53e80ffdc77b3fefbb62fc491c0eb05913940c0815d4792</sha256>
+        <sha256>2c276eb59d5ef827ef802c6dc683bb5d27d22c98bdcebd862acb6114a3c7ba10</sha256>
         <tags>
             <tag>stable</tag>
         </tags>
