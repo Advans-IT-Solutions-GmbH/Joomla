@@ -1061,6 +1061,60 @@ class PluginEmitTest
                         $allKeys
                     )));
                 });
+                // A category with a menu item of its own in another menu: its
+                // page is the one of that menu item, so that menu item's list
+                // options decide whether the page is empty, not those of the
+                // list menu item the plugin was called for.
+                $otherMenu = fn (array $overrides) => array_merge([
+                    'link' => $option . '&view=products&catid=' . $ids['menu'], 'published' => 1,
+                    'menutype' => 'osmapcat-other', 'path' => 'osmapcat-own-page',
+                ], $overrides);
+
+                $this->test('Own menu item lists featured products only, list menu item does not: its empty page gets no node', function () use ($keysFor, $otherMenu) {
+                    $keys = [];
+                    $this->withMenuItem('*', function () use (&$keys, $keysFor): bool {
+                        $keys = $keysFor([], [], '');
+
+                        return true;
+                    }, $otherMenu(['params' => json_encode(['show_feature_only' => 1])]));
+
+                    return $this->expectLinks($keys, ['a', 'foreign', 'parent', 'child', 'grandchild']);
+                });
+
+                $this->test('List menu item lists featured products only, own menu item does not: its page gets a node', function () use ($keysFor, $otherMenu) {
+                    $keys = [];
+                    $this->withMenuItem('*', function () use (&$keys, $keysFor): bool {
+                        $keys = $keysFor([], ['show_feature_only' => 1], '');
+
+                        return true;
+                    }, $otherMenu([]));
+
+                    return $this->expectLinks($keys, ['menu']);
+                });
+
+                // The router takes a product list menu item of the category
+                // before any category list menu item, whatever their languages.
+                $this->test('Product list menu item for all languages and category list menu item in the page language: the product list is the address', function () use ($ids, $on, $categoryNodes, $uid, $otherMenu, $option, $root) {
+                    return $this->withLanguageSetup(true, true, function () use ($ids, $on, $categoryNodes, $uid, $otherMenu, $option, $root): bool {
+                        $links = [];
+                        $this->withMenuItem('zz-ZZ', fn () => $this->withMenuItem('*', function () use (&$links, $ids, $on, $categoryNodes, $uid): bool {
+                            $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, null);
+                            $item   = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
+
+                            foreach ($categoryNodes($this->collect($routed, $item, $on)->nodes) as $node) {
+                                if ($node->uid === $uid('menu')) {
+                                    $links[] = (string) $node->link;
+                                }
+                            }
+
+                            return true;
+                        }, $otherMenu(['path' => 'osmapcat-products-page'])), $otherMenu([
+                            'link' => $option . '&view=categories&id=' . $ids['menu'], 'path' => 'osmapcat-categories-page',
+                        ]));
+
+                        return $this->expectLinks($links, [$root . '/osmapcat-products-page']);
+                    });
+                });
 
                 $this->test('Language filter off: the language of a product does not matter', function () use ($keysFor, $allKeys) {
                     return $this->withLanguageSetup(false, false, fn () => $this->withLanguage('yy-YY', 'yy', fn () => $this->expectLinks(

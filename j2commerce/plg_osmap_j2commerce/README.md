@@ -289,7 +289,9 @@ A category gets a node when all of this holds:
   item, OSMap lists it already and the category gets no second node. If it lies
   in another menu, which may not be part of the sitemap, the category is listed
   once with the address of that menu item; OSMap keeps one entry per address
-  when that menu is part of the sitemap too.
+  when that menu is part of the sitemap too. The list options and the language
+  of that menu item then decide whether its page is empty. A product list menu
+  item counts before a category list menu item, as in the shop router.
 - With the language filter enabled, the category's language is *All* or the
   language of the menu item.
 
