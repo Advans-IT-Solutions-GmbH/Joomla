@@ -280,12 +280,15 @@ final class Attribution
         return false;
     }
 
-    /** The host of a URL in lower case, '' for none. */
+    /**
+     * The host of a URL in lower case, '' for none. The URL is read whole, and a host longer than
+     * 255 characters is checked whole before it is cut ({@see self::cut()}).
+     */
     public static function host(mixed $url): string
     {
-        $host = parse_url(self::clean($url), PHP_URL_HOST);
+        $host = parse_url(self::clean($url, PHP_INT_MAX), PHP_URL_HOST);
 
-        return \is_string($host) ? self::clean(strtolower($host), 255) : '';
+        return \is_string($host) ? self::cut(self::clean(strtolower($host), PHP_INT_MAX), 255) : '';
     }
 
     /** Whether $referrer is on another host than the site ($siteHost); «www.» is the same site. */
@@ -784,11 +787,24 @@ final class Attribution
             }
 
             usort($names, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
-            $legacy = '/&(' . implode('|', $names) . ')(?!;)/';
+            $legacy = '/&(' . implode('|', $names) . ')(?!;)([a-z0-9]*;)?/i';
         }
 
-        $value = preg_replace_callback($legacy,
-            static fn (array $match): string => html_entity_decode('&' . $match[1] . ';', ENT_QUOTES | ENT_HTML5, 'UTF-8'), $value) ?? $value;
+        $known = static fn (string $reference): bool => html_entity_decode($reference, ENT_QUOTES | ENT_HTML5, 'UTF-8') !== $reference;
+        $value = preg_replace_callback($legacy, static function (array $match) use ($known): string {
+            // The start of a complete reference of its own («&notin;» begins with «&not») is left to it.
+            if (($match[2] ?? '') !== '' && $known($match[0])) {
+                return $match[0];
+            }
+
+            foreach ([$match[1], strtolower($match[1])] as $name) {
+                if ($known('&' . $name . ';')) {
+                    return html_entity_decode('&' . $name . ';', ENT_QUOTES | ENT_HTML5, 'UTF-8') . ($match[2] ?? '');
+                }
+            }
+
+            return $match[0];
+        }, $value) ?? $value;
 
         // The numeric references are kept from PHP's decoder: step 2 opens them, completely.
         return str_replace("\u{E000}", '&#', html_entity_decode(str_replace('&#', "\u{E000}", $value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));

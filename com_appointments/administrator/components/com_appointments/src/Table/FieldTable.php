@@ -149,7 +149,8 @@ class FieldTable extends Table
      * operator is told which field holds the value. The rows of the event types of the selected
      * fields are locked for the test and the write, in the order of their IDs like everywhere else,
      * so a save at the same moment cannot slip in between and bookings and fields of other event
-     * types are not held up. The fields themselves are read without a lock (see store()). The selected fields are read again under these locks: when one of them
+     * types are not held up. Ranges of fields are not locked (see store()), only the rows of the
+     * selected fields by their IDs. These are read again under the locks: when one of them
      * moved to another event type meanwhile, the locks are taken anew for the event types found, and
      * after two such rounds for all of them. A move into the trash needs no test.
      *
@@ -171,13 +172,22 @@ class FieldTable extends Table
 
         $db = $this->getDatabase();
         // Read before the transaction: inside it, the first plain read must come after the locks.
-        $eventtypes = $this->eventTypesOf($ids);
+        // $ids are from here on the fields that exist.
+        $eventtypes = $this->eventTypesOf($ids, false);
+
+        if ($ids === []) {
+            return parent::publish($pks, $state, $userId);
+        }
+
         $db->transactionStart();
 
         try {
             for ($round = 0; ; $round++) {
                 $this->lockEventTypes($round < 2 ? $eventtypes : null);
-                $current = $this->eventTypesOf($ids);
+                // The rows of the selected fields are locked by their IDs until the write: a save that
+                // moves one of them to another event type waits, so the event types found here are
+                // the ones the fields are restored in.
+                $current = $this->eventTypesOf($ids, true);
 
                 if ($round === 2 || array_diff($current, $eventtypes) === []) {
                     break;
@@ -189,6 +199,12 @@ class FieldTable extends Table
             }
 
             $rows = [];
+
+            if ($ids === []) {
+                $db->transactionRollback();
+
+                return parent::publish($pks, $state, $userId);
+            }
 
             if ($current !== []) {
                 $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
@@ -277,20 +293,23 @@ class FieldTable extends Table
     }
 
     /**
-     * The IDs of the event types the given fields belong to, in ascending order.
+     * The IDs of the event types the given fields belong to, in ascending order. $ids is narrowed
+     * to the fields that exist. $lock locks their rows by their IDs until the transaction ends.
      *
      * @param   int[]  $ids  IDs of fields, at least one.
      *
      * @return  int[]
      */
-    private function eventTypesOf(array $ids): array
+    private function eventTypesOf(array &$ids, bool $lock): array
     {
         $db = $this->getDatabase();
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
-        $query->select($db->quoteName('eventtype_id'))->from($db->quoteName('#__appointments_fields'))
+        $query->select($db->quoteName(['id', 'eventtype_id']))->from($db->quoteName('#__appointments_fields'))
             ->where($db->quoteName('id') . ' IN (' . implode(',', array_map('intval', $ids)) . ')')
             ->order($db->quoteName('id'));
-        $eventtypes = array_values(array_unique(array_map('intval', $db->setQuery($query)->loadColumn() ?: [])));
+        $rows = $db->setQuery($lock ? (string) $query . ' FOR UPDATE' : $query)->loadAssocList() ?: [];
+        $ids = array_map(static fn (array $row): int => (int) $row['id'], $rows);
+        $eventtypes = array_values(array_unique(array_map(static fn (array $row): int => (int) $row['eventtype_id'], $rows)));
         sort($eventtypes);
 
         return $eventtypes;

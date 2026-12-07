@@ -573,6 +573,10 @@ final class AttributionTest extends TestCase
             'address, ampersand reference as the start of a longer word' => ['anna&ampamp;commat;example.org'],
             'address, ampersand reference in capitals without semicolon' => ['anna&AMPcommat;example.org'],
             'address, ampersand references without semicolon three deep' => ['anna&ampampamp#64;example.org'],
+            'number, complete references that begin like one without semicolon' => ['099&notin;123&notin;45&notin;67'],
+            'number, complete references that begin like the multiplication sign' => ['099&timesbar;123&timesbar;45&timesbar;67'],
+            'number, complete references that begin like the division sign' => ['099&divideontimes;123&divideontimes;45&divideontimes;67'],
+            'number, such a reference behind another reference' => ['099&amp;notin;123&amp;notin;45&amp;notin;67'],
             'address, escape split by an encoded space' => ['anna%4%200example.org'],
             'address, escape split by a space' => ['anna%4 0example.org'],
             'address, escape split by an encoded no-break space' => ['anna%4%C2%A00example.org'],
@@ -680,6 +684,20 @@ final class AttributionTest extends TestCase
             self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url'], $personal);
             self::assertSame(Attribution::REDACTED, Attribution::origin($record)['landing'], $personal);
         }
+
+        // The host of a referrer is read whole and checked whole before it is cut to 255 characters.
+        foreach (['anna%40example.org', 'anna%2540example', '0991234567', '%30%39%39%31%32%33%34%35%36%37'] as $personal) {
+            $referrer = 'https://' . str_repeat('h', 251) . $personal . '.example.org/' . str_repeat('p', 3000);
+            self::assertSame(Attribution::REDACTED, Attribution::host($referrer), $personal);
+            $state = Attribution::visit(null, $this->request('/lp', $referrer), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+            self::assertStringNotContainsString('anna', (string) json_encode($record), $personal);
+            self::assertStringNotContainsString('099', (string) json_encode($record), $personal);
+            self::assertStringNotContainsString('anna', (string) json_encode(Attribution::origin($record)), $personal);
+            self::assertStringNotContainsString('099', (string) json_encode(Attribution::origin($record)), $personal);
+        }
+        self::assertSame(str_repeat('h', 255), Attribution::host('https://' . str_repeat('h', 300) . '/'), 'A long host without one is cut as before');
+        self::assertSame('news.example.org', Attribution::host('https://News.Example.org/' . str_repeat('p', 5000)), 'The host of a long URL is still read');
 
         // A run of thousands of digits is found like any other number: the check does not give up on it.
         foreach ([str_repeat('7', 10000), str_repeat('7-', 10000), str_repeat('%37', 10000)] as $digits) {
