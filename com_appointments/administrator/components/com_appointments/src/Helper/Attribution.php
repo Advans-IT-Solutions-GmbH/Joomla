@@ -132,7 +132,10 @@ final class Attribution
 
     /**
      * The campaign parameters of a query, by their names in lower case, in the order of
-     * {@see self::PARAMETERS}. Empty values and values that are no text are left out.
+     * {@see self::PARAMETERS}. Empty values and values that are no text are left out. A value longer
+     * than {@see self::MAX_LENGTH} is checked whole before it is cut: with an e-mail address or a
+     * telephone number in it ({@see self::personal()}) it is stored as {@see self::REDACTED}, so the
+     * cut never keeps the start of one.
      *
      * @param   array<mixed>  $query
      *
@@ -146,7 +149,7 @@ final class Attribution
             $name = strtolower((string) $name);
 
             if (\in_array($name, self::PARAMETERS, true) && !isset($found[$name])) {
-                $value = self::clean($value);
+                $value = self::cut(self::clean($value, PHP_INT_MAX), self::MAX_LENGTH);
 
                 if ($value !== '') {
                     $found[$name] = $value;
@@ -169,11 +172,16 @@ final class Attribution
      * A URL as stored: without fragment, without user name and password before the host, and
      * without any query parameter that may carry a credential (by its name, or by a value that
      * looks like a token), otherwise as it was sent. `$pathOnly` keeps path and query only (a URL
-     * of the site itself).
+     * of the site itself). A URL too long to be kept whole is checked whole before it is cut, like a
+     * campaign value ({@see self::cut()}).
      */
     public static function url(mixed $url, bool $pathOnly = false): string
     {
-        $url = self::clean($url, 8192);
+        $url = self::cut(self::clean($url, PHP_INT_MAX), 8192);
+
+        if ($url === self::REDACTED) {
+            return $url;
+        }
 
         if ($url === '') {
             return '';
@@ -208,7 +216,22 @@ final class Attribution
             $kept[] = $pair;
         }
 
-        return self::clean($base . ($kept === [] ? '' : '?' . implode('&', $kept)));
+        return self::cut(self::clean($base . ($kept === [] ? '' : '?' . implode('&', $kept)), PHP_INT_MAX), self::MAX_LENGTH);
+    }
+
+    /**
+     * A cleaned text cut to $max characters. A longer text is checked whole first: one that carries
+     * an e-mail address or a telephone number, also encoded ({@see self::personal()}), becomes
+     * {@see self::REDACTED}, because the cut could keep the start of the address or number, which
+     * the later check of the cut text no longer recognises.
+     */
+    private static function cut(string $value, int $max): string
+    {
+        if (mb_strlen($value) <= $max) {
+            return $value;
+        }
+
+        return self::personal($value) ? self::REDACTED : mb_substr($value, 0, $max);
     }
 
     /**
@@ -340,7 +363,8 @@ final class Attribution
     /**
      * The record within {@see self::MAX_RECORD_BYTES} of JSON: an ordinary record is unchanged;
      * a larger one (only crafted values reach that) keeps the first {@see self::FIT_LENGTH}
-     * characters of each text, so it always fits. Readers of many bookings then never hold
+     * characters of each text, or {@see self::REDACTED} for a longer text with an e-mail address or
+     * a telephone number in it, so it always fits. Readers of many bookings then never hold
      * more than this per row.
      *
      * @param   array<string, mixed>  $record
@@ -353,19 +377,12 @@ final class Attribution
             return $record;
         }
 
-        // A campaign parameter is checked whole before it is cut: cutting must not leave the start of an
-        // e-mail address or a telephone number that the full value would have redacted (campaignValue()).
-        foreach (['first_touch', 'last_touch'] as $touch) {
-            foreach (\is_array($record[$touch]['parameters'] ?? null) ? $record[$touch]['parameters'] : [] as $name => $value) {
-                if (\is_string($value) && mb_strlen($value) > self::FIT_LENGTH && self::personal($value)) {
-                    $record[$touch]['parameters'][$name] = self::REDACTED;
-                }
-            }
-        }
-
+        // Every text is checked whole before it is cut: cutting must not leave the start of an e-mail
+        // address or a telephone number that the full value would have redacted (cut()). That holds
+        // for the campaign parameters and for the landing page and the referrer alike.
         array_walk_recursive($record, static function (mixed &$value): void {
             if (\is_string($value)) {
-                $value = self::clean($value, self::FIT_LENGTH);
+                $value = self::cut(self::clean($value, PHP_INT_MAX), self::FIT_LENGTH);
             }
         });
 

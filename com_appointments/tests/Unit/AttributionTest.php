@@ -433,11 +433,11 @@ final class AttributionTest extends TestCase
         $query = static function (string $term): string {
             $parts = [];
             foreach (Attribution::PARAMETERS as $name) {
-                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', 2000));
+                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', Attribution::MAX_LENGTH));
             }
             return '/lp?' . implode('&', $parts);
         };
-        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . '0991234567' . str_repeat('b', 1500);
+        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . '0991234567' . str_repeat('b', 1780);
         $big = Attribution::visit(null, $this->request($query($term), 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         $big = Attribution::visit($big, $this->request($query($term) . '&x=1', 'https://news.example.org/'), $this->at('2026-11-16 08:10:00'));
         $record = Attribution::record($big, $this->submit(), $this->at('2026-11-16 08:30:00'));
@@ -578,12 +578,12 @@ final class AttributionTest extends TestCase
         $query = static function (string $term): string {
             $parts = [];
             foreach (Attribution::PARAMETERS as $name) {
-                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', 2000));
+                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', Attribution::MAX_LENGTH));
             }
             return '/lp?' . implode('&', $parts);
         };
         // The address begins before the cut and its «@» is encoded: cutting alone would keep its start.
-        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . 'anna.muster%40example.org' . str_repeat('b', 1500);
+        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . 'anna.muster%40example.org' . str_repeat('b', 1770);
         $big = Attribution::visit(null, $this->request($query($term), 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         $big = Attribution::visit($big, $this->request($query($term) . '&x=1', 'https://news.example.org/'), $this->at('2026-11-16 08:10:00'));
         $record = Attribution::record($big, $this->submit(), $this->at('2026-11-16 08:30:00'));
@@ -592,6 +592,36 @@ final class AttributionTest extends TestCase
         self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_term']);
         self::assertSame(Attribution::REDACTED, $record['first_touch']['parameters']['utm_term']);
         self::assertSame(Attribution::REDACTED, Attribution::utm($record)['utm_term']);
+    }
+
+    public function testATextTooLongToBeKeptIsCheckedWholeBeforeItIsCut(): void
+    {
+        $filler = str_repeat('a', Attribution::MAX_LENGTH - 4);
+
+        // The cut alone would keep «anna» or «0991» and drop the rest, which nothing recognises later.
+        foreach (['anna@example.org', 'anna%40example.org', 'anna%2540example.org', '0991234567', '099%20123%2045%2067', '%30%39%39%31%32%33%34%35%36%37'] as $personal) {
+            $state = Attribution::visit(null, $this->request('/lp?utm_campaign=' . $filler . $personal, 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_campaign'], $personal);
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url'], $personal);
+            self::assertSame(Attribution::REDACTED, Attribution::utm($record)['utm_campaign'], $personal);
+            self::assertStringNotContainsString('anna', (string) json_encode($record), $personal);
+            self::assertStringNotContainsString('099', (string) json_encode($record), $personal);
+
+            $path = Attribution::visit(null, $this->request('/' . $filler . $personal . '/termin', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($path, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url'], $personal);
+            self::assertSame(Attribution::REDACTED, Attribution::origin($record)['landing'], $personal);
+        }
+
+        // A long text without an address or number is cut as before.
+        $state = Attribution::visit(null, $this->request('/lp?utm_campaign=' . $filler . 'spring-sale', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame($filler . 'spri', $record['last_touch']['parameters']['utm_campaign']);
+        self::assertSame(Attribution::MAX_LENGTH, mb_strlen($record['last_touch']['landing_url']));
     }
 
     public function testACampaignCalledZeroNamesTheSameVisitForTheParametersAndTheOrigin(): void

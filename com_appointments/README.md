@@ -211,7 +211,9 @@ booking carries its own origin to Close:
   address or a telephone number is sent as `(redacted)`, the same rule as the campaign statistics.
   The rule also holds for an encoded address or number (`%40` for `@`, percent-encoded digits,
   encoded twice, character references): the value is decoded for the check, and one that is still
-  encoded after five layers is redacted too.
+  encoded after five layers is redacted too. A campaign value, landing page or referrer too long to
+  be stored whole (2048 characters) is checked whole before it is cut and stored as `(redacted)`
+  when it carries one, so the cut never keeps the start of an address or number.
 - **Origin channel:** `email` (a campaign whose source or medium names e-mail or newsletter, a
   Mailchimp ID, or a webmail referrer), `google` (a Google referrer, a Google click ID or source),
   `bing`, `linkedin` (also `lnkd.in` and the LinkedIn click ID), `other_website` (any other referring
