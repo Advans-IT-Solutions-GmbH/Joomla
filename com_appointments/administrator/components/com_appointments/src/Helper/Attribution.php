@@ -51,14 +51,15 @@ final class Attribution
 
     /**
      * An e-mail address (also the full-width and the small form of the «@») or a telephone number in
-     * the checking copy of a campaign value ({@see self::personalText()}): nine or more digits or
-     * other numerals of any script, with at most two characters that are neither letters nor
-     * numerals between two of them (hyphens, dots, slashes, brackets, a plus sign, any dash).
-     * Spaces are no longer in the checking copy.
+     * the checking copy of a campaign value ({@see self::personalText()}): nine digits or other
+     * numerals of any script, with at most two characters that are neither letters nor numerals
+     * between two of them (hyphens, dots, slashes, brackets, a plus sign, any dash). Spaces are no
+     * longer in the checking copy. Nine are enough to find a longer number too, and the pattern
+     * then never has to follow a run of thousands of digits to its end.
      */
-    private const PERSONAL = '/[@\x{FE6B}\x{FF20}]|\p{N}(?:[^\p{L}\p{N}]{0,2}\p{N}){8,}/u';
+    private const PERSONAL = '/[@\x{FE6B}\x{FF20}]|\p{N}(?:[^\p{L}\p{N}]{0,2}\p{N}){8}/u';
 
-    /** One character of valid UTF-8, as bytes: everything else is dropped from the checking copy. */
+    /** One character of valid UTF-8, as bytes: everything else is dropped before a value is checked ({@see self::bare()}). */
     private const UTF8_CHARACTER = '/[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}'
         . '|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}/';
 
@@ -599,17 +600,28 @@ final class Attribution
      * stands and after each layer of decoding ({@see self::decodeLayer()}), until decoding changes
      * nothing. A value still encoded after {@see self::DECODE_ROUNDS} layers is no campaign name or
      * path anyone wrote by hand: it counts as personal, so in doubt more is redacted, never less.
-     * In a layer that is still encoded, the notations of the encoding are not read as digits
-     * ({@see self::ESCAPES}): an encoded date stays, an encoded number is found one layer further.
+     * The same holds for half a surrogate pair and for a check that cannot be carried out.
+     *
+     * Each layer is read without what a notation can be split by ({@see self::bare()}), so «%4»,
+     * an invisible character and «0» are «%40» in the next layer. In a layer that is still encoded,
+     * the notations of the encoding are not read as digits ({@see self::ESCAPES}): an encoded date
+     * stays, an encoded number is found one layer further.
      */
     private static function personal(string $value): bool
     {
+        $value = self::bare($value);
+
         for ($round = 0; ; $round++) {
-            if (self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
+            if ($value === null || self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
                 return true;
             }
 
-            $decoded = self::decodeLayer($value);
+            $half = false;
+            $decoded = self::bare(self::decodeLayer($value, $half));
+
+            if ($half || $decoded === null) {
+                return true;
+            }
 
             if ($decoded === $value) {
                 return self::personalText($value);
@@ -624,18 +636,35 @@ final class Attribution
     }
 
     /**
+     * A text without what an address, a number or a notation of an encoding can be split by: bytes
+     * that are no valid UTF-8 (decoding can produce them, the valid characters around them stay) and
+     * control, format and other invisible characters. Null when the text cannot be read.
+     */
+    private static function bare(string $text): ?string
+    {
+        if (preg_match('//u', $text) !== 1) {
+            $text = preg_match_all(self::UTF8_CHARACTER, $text, $characters) > 0 ? implode('', $characters[0]) : '';
+        }
+
+        return preg_replace('/\p{C}+/u', '', $text);
+    }
+
+    /**
      * One layer of encoding opened: percent-encoding, the escapes «%uXXXX», «\uXXXX», «\u{X}» and
      * «\xXX», and HTML character references. Two escapes that are a pair of UTF-16 surrogates are
-     * one character (the digits beyond the basic plane are written that way), a single surrogate is
-     * none. Numeric references are opened here, with or without their semicolon
-     * and for every code point: PHP's own decoder leaves those of control characters as they are,
-     * which would keep «099&#10;123» apart. A code point that does not exist yields nothing.
+     * one character (the digits beyond the basic plane are written that way). Half a pair is no
+     * character: $half reports it, because its other half may still be behind another encoding.
+     * Numeric references are opened here, with or without their semicolon and for every code point:
+     * PHP's own decoder leaves those of control characters as they are, which would keep
+     * «099&#10;123» apart. A code point that does not exist yields nothing, and so does a named
+     * reference no decoder knows, which is left over at the end.
      */
-    private static function decodeLayer(string $value): string
+    private static function decodeLayer(string $value, bool &$half): string
     {
-        $character = static function (string $digits, int $base): string {
+        $character = static function (string $digits, int $base) use (&$half): string {
             $digits = ltrim($digits, '0');
             $code = \strlen($digits) > 7 ? 0 : (int) base_convert($digits === '' ? '0' : $digits, $base, 10);
+            $half = $half || ($code >= 0xD800 && $code <= 0xDFFF);
             $character = $code > 0 && $code <= 0x10FFFF ? mb_chr($code, 'UTF-8') : false;
 
             return $character === false ? '' : $character;
@@ -654,27 +683,20 @@ final class Attribution
         $value = rawurldecode($value);
         $value = preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
             static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
+        $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-        return html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return preg_replace('/&[a-z][a-z0-9]{1,31};/i', '', $value) ?? $value;
     }
 
     /**
-     * Whether a text, decoded or not, shows an e-mail address or a telephone number. It is checked
-     * in a copy that leaves out everything a number or address can hide behind: bytes that are no
-     * valid UTF-8 (decoding can produce them, the valid characters around them stay), character
-     * references no decoder knew, control, format and other invisible characters, and every kind of
-     * space. What remains is matched against {@see self::PERSONAL}. A copy that cannot be built
-     * counts as personal.
+     * Whether a text shows an e-mail address or a telephone number: {@see self::PERSONAL} in a copy
+     * without any kind of space. A check that fails counts as a find.
      */
     private static function personalText(string $text): bool
     {
-        if (preg_match('//u', $text) !== 1) {
-            $text = preg_match_all(self::UTF8_CHARACTER, $text, $characters) > 0 ? implode('', $characters[0]) : '';
-        }
+        $text = preg_replace('/[\p{C}\p{Z}]+/u', '', $text);
 
-        $text = preg_replace(['/&[a-z][a-z0-9]{1,31};/i', '/[\p{C}\p{Z}]+/u'], '', $text);
-
-        return $text === null || preg_match(self::PERSONAL, $text) === 1;
+        return $text === null || preg_match(self::PERSONAL, $text) !== 0;
     }
     /**
      * Whether any of the values is filled. «0» is a value like any other (a campaign may be called

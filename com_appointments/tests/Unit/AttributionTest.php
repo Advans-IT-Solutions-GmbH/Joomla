@@ -530,6 +530,16 @@ final class AttributionTest extends TestCase
             'number, mathematical digits as braced escapes' => [str_repeat('\u{1D7CE}', 10)],
             'number, single surrogates between the digits' => ['099\uD835123\uDFCE45%uD83567'],
             'number, braced escapes of digits' => ['\u{30}\u{39}\u{39}\u{31}\u{32}\u{33}\u{34}\u{35}\u{36}\u{37}'],
+            'address, escape split by a zero-width character' => ['anna%4%E2%80%8B0example.org'],
+            'address, escape split by a byte that is no UTF-8' => ['anna%4%FF0example.org'],
+            'address, escape split by an unknown reference' => ['anna%4&zzz;0example.org'],
+            'address, escape split by a control reference' => ['anna%4&#1;0example.org'],
+            'address, escape split twice over' => ['anna%2%E2%80%8B540example.org'],
+            'number, escapes split by a zero-width character' => ['099%3%E2%80%8B1%3%E2%80%8B2%33%34%35%36%37'],
+            'number, escapes split by a byte that is no UTF-8' => ['099%3%FF1%3%C02%33%34%35%36%37'],
+            'number, half a surrogate pair behind another encoding' => ['12345678\uD835%5CuDFCE'],
+            'number, half a surrogate pair alone' => ['12345678%uD835'],
+            'number, half a surrogate pair as a reference' => ['12345678&#xD835;&#57294;'],
             'address, backslash escape of the at sign' => ['anna\u0040example.org'],
             'address, hexadecimal backslash escape of the at sign' => ['anna\x40example.org'],
             'address, reference with leading zeros' => ['anna&#x0000040;example.org'],
@@ -614,6 +624,16 @@ final class AttributionTest extends TestCase
 
             self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url'], $personal);
             self::assertSame(Attribution::REDACTED, Attribution::origin($record)['landing'], $personal);
+        }
+
+        // A run of thousands of digits is found like any other number: the check does not give up on it.
+        foreach ([str_repeat('7', 10000), str_repeat('7-', 10000), str_repeat('%37', 10000)] as $digits) {
+            $state = Attribution::visit(null, $this->request('/lp?utm_campaign=' . $digits, 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_campaign']);
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url']);
+            self::assertSame(Attribution::REDACTED, Attribution::campaignValue($digits, 255));
         }
 
         // A long text without an address or number is cut as before.
