@@ -1097,7 +1097,7 @@ class PluginEmitTest
                 $this->test('Product list menu item for all languages and category list menu item in the page language: the product list is the address', function () use ($ids, $on, $categoryNodes, $uid, $otherMenu, $option, $root) {
                     return $this->withLanguageSetup(true, true, function () use ($ids, $on, $categoryNodes, $uid, $otherMenu, $option, $root): bool {
                         $links = [];
-                        $this->withMenuItem('zz-ZZ', fn () => $this->withMenuItem('*', function () use (&$links, $ids, $on, $categoryNodes, $uid): bool {
+                        $inner = function () use (&$links, $ids, $on, $categoryNodes, $uid): bool {
                             $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, null);
                             $item   = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
 
@@ -1108,7 +1108,10 @@ class PluginEmitTest
                             }
 
                             return true;
-                        }, $otherMenu(['path' => 'osmapcat-products-page'])), $otherMenu([
+                        };
+                        $this->withMenuItem('zz-ZZ', function () use ($inner, $otherMenu): bool {
+                            return $this->withMenuItem('*', $inner, $otherMenu(['path' => 'osmapcat-products-page']));
+                        }, $otherMenu([
                             'link' => $option . '&view=categories&id=' . $ids['menu'], 'path' => 'osmapcat-categories-page',
                         ]));
 
