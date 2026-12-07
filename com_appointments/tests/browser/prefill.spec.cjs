@@ -27,18 +27,20 @@ const decoded = (text) => {
 
 async function chooseTime(page) {
     await expect(page.locator('#appointment-time-form')).toBeVisible();
-    // The times of a day already shown (back from step 2), else the first day with times.
+    // The times of a day already shown (back from step 2), else the last day with times of the
+    // next month and its last time: days ahead, so the minimum notice of the event type never
+    // passes the chosen time while the test runs (the first time of today does at its boundary).
     if (!await page.locator('label.com-appointments-slot-time').first().isVisible()) {
-        const days = page.locator('a.com-appointments-day-available');
-        if (await days.count() === 0) {
-            await page.locator('a.com-appointments-calendar-next').click();
-            await expect(page.locator('[data-appointments-picker][aria-busy="true"]')).toHaveCount(0);
-        }
-        await days.first().click();
+        const title = page.locator('#appointment-calendar-title');
+        const month = await title.textContent();
+        await page.locator('a.com-appointments-calendar-next').click();
+        await expect(title).not.toHaveText(month);
+        await expect(page.locator('[data-appointments-picker][aria-busy="true"]')).toHaveCount(0);
+        await page.locator('a.com-appointments-day-available').last().click();
     }
-    const slot = page.locator('label.com-appointments-slot-time').first();
+    const slot = page.locator('label.com-appointments-slot-time').last();
     await expect(slot).toBeVisible();
-    const value = await page.locator('input.com-appointments-slot-input').first().inputValue();
+    const value = await page.locator('input.com-appointments-slot-input').last().inputValue();
     await slot.click();
     await page.locator('.com-appointments-slot-next:visible').first().click();
     await expect(page.locator('#appointment-details-form')).toBeVisible();
