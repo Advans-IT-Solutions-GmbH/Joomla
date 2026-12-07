@@ -55,6 +55,10 @@ use Joomla\Registry\Registry;
  * language SEF prefix), so running both only adds completeness — a single
  * leftover published=-2 item no longer suppresses the full product run.
  *
+ * Optional (plugin option "category_nodes", off by default): one node per
+ * category page below a list menu item, ahead of the products, see
+ * emitCategoryNodes().
+ *
  * Supported components: com_j2store (J2Store) and com_j2commerce (J2Commerce).
  * The plugin registers itself for com_j2store by default. A second subclass
  * (J2CommerceNew) handles com_j2commerce and uses the j2commerce_products table.
@@ -140,6 +144,21 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * @var array{filter: bool, removeDefaultPrefix: bool, default: string}|null
      */
     private ?array $languageRoutingCache = null;
+
+    /**
+     * Products of the current getTree() call when the category nodes loaded
+     * them, so the product nodes reuse the same rows. Null otherwise.
+     *
+     * @var object[]|null
+     */
+    private ?array $productRows = null;
+
+    /**
+     * Memoised #__menu.params, keyed by menu item id.
+     *
+     * @var array<int, Registry>
+     */
+    private array $menuParamsCache = [];
 
     public static function getSubscribedEvents(): array
     {
@@ -484,22 +503,31 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      */
     private function applyCategoryVisibility(\Joomla\Database\QueryInterface $query): void
     {
-        $db     = $this->getDb();
-        $levels = implode(',', $this->guestViewLevels());
+        $db = $this->getDb();
 
         $query->join(
             'INNER',
             $db->quoteName('#__categories', 'cv')
             . ' ON ' . $db->quoteName('cv.id') . ' = ' . $db->quoteName('a.catid')
             . ' AND ' . $db->quoteName('cv.extension') . ' = ' . $db->quote('com_content')
-        )->where(
-            'NOT EXISTS (SELECT 1 FROM ' . $db->quoteName('#__categories', 'anc')
+        )->where($this->categoryVisibilityClause('cv'));
+    }
+
+    /**
+     * SQL condition: the #__categories row under the given alias and every
+     * ancestor of it are published and readable by a guest.
+     */
+    private function categoryVisibilityClause(string $alias): string
+    {
+        $db     = $this->getDb();
+        $levels = implode(',', $this->guestViewLevels());
+
+        return 'NOT EXISTS (SELECT 1 FROM ' . $db->quoteName('#__categories', 'anc')
             . ' WHERE ' . $db->quoteName('anc.extension') . ' = ' . $db->quote('com_content')
-            . ' AND ' . $db->quoteName('anc.lft') . ' <= ' . $db->quoteName('cv.lft')
-            . ' AND ' . $db->quoteName('anc.rgt') . ' >= ' . $db->quoteName('cv.rgt')
+            . ' AND ' . $db->quoteName('anc.lft') . ' <= ' . $db->quoteName($alias . '.lft')
+            . ' AND ' . $db->quoteName('anc.rgt') . ' >= ' . $db->quoteName($alias . '.rgt')
             . ' AND (' . $db->quoteName('anc.published') . ' <> 1'
-            . ' OR ' . $db->quoteName('anc.access') . ' NOT IN (' . $levels . ')))'
-        );
+            . ' OR ' . $db->quoteName('anc.access') . ' NOT IN (' . $levels . ')))';
     }
 
     /**
@@ -542,6 +570,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     public function getTree(Collector $collector, Item $parent, Registry $params): void
     {
         $this->emittedProductIds = [];
+        $this->productRows       = null;
 
         parse_str(parse_url($parent->link ?? '', PHP_URL_QUERY) ?? '', $query);
 
@@ -587,6 +616,13 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 // category is resolved first so BOTH mechanisms honour the filter.
                 $rootCat = ($view === 'categories') ? $id : $catid;
                 $rootCat = ($rootCat !== null && $rootCat > 0) ? $rootCat : null;
+
+                // Opt-in (off unless the stored setting says 1, so an update
+                // changes no sitemap): the category pages below the menu item,
+                // ahead of the products.
+                if ((int) $params->get('category_nodes', 0) === 1) {
+                    $this->emitCategoryNodes($collector, $parent, $params, $rootCat);
+                }
 
                 if ($parentId > 0) {
                     $this->emitHiddenMenuChildren($collector, $parent, $params, $parentId, $rootCat);
@@ -774,7 +810,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         Registry $params,
         ?int $catid
     ): void {
-        foreach ($this->loadProducts($catid) as $product) {
+        foreach ($this->productsOfMenuItem($catid) as $product) {
             $this->printProductNode($collector, $parent, $params, $product);
         }
     }
@@ -784,9 +820,248 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         Item $parent,
         Registry $params
     ): void {
-        foreach ($this->loadProducts(null) as $product) {
+        foreach ($this->productsOfMenuItem(null) as $product) {
             $this->printProductNode($collector, $parent, $params, $product);
         }
+    }
+
+    /**
+     * The products of the current list menu item: the rows the category nodes
+     * were built from when those ran in this getTree() call, else a fresh
+     * query, exactly as without category nodes.
+     *
+     * @return object[]
+     */
+    private function productsOfMenuItem(?int $catid): array
+    {
+        return $this->productRows ?? $this->loadProducts($catid);
+    }
+
+    // -------------------------------------------------------------------------
+    // Category pages (opt-in)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Emits one node per category page below the list menu item.
+     *
+     * A category page is the shop's product list of one category, reached
+     * through the router of the menu item: `<menu path>/<category path below
+     * the menu item's category>`. It exists only where the router adds that
+     * path (see routerAddsCategoryPath() and $urlRootCategory); elsewhere
+     * nothing is emitted.
+     *
+     * A category gets a node when
+     *   - it lies below the menu item's category (that category itself is the
+     *     menu item and is in the sitemap already),
+     *   - it and every ancestor are published and readable by a guest,
+     *   - its page lists at least one product the plugin emits: one of its own
+     *     or one of a subcategory within the depth the shop includes in a
+     *     category list (menu item option "show_subcategory_content"),
+     *   - no published menu item of the shop points at exactly this category
+     *     (then that menu item is its address and is in the sitemap already),
+     *   - with the language filter on, its language is "All" or the language
+     *     of the menu item.
+     */
+    private function emitCategoryNodes(Collector $collector, Item $parent, Registry $params, ?int $rootCat): void
+    {
+        if (!$this->routerAddsCategoryPath() || $this->urlRootCategory === null) {
+            return;
+        }
+
+        $categories = [];
+        foreach ($this->loadCategories($this->urlRootCategory) as $category) {
+            $categories[(int) $category->id] = $category;
+        }
+
+        if ($categories === []) {
+            return;
+        }
+
+        // Categories that hold a product of this menu item. The rows are kept
+        // for the product nodes that follow, so the query runs once.
+        $this->productRows = $this->loadProducts($rootCat);
+        $stocked           = [];
+        foreach ($this->productRows as $product) {
+            $catid = (int) ($product->catid ?? 0);
+            if (isset($categories[$catid])) {
+                $stocked[$catid] = $categories[$catid];
+            }
+        }
+
+        if ($stocked === []) {
+            return;
+        }
+
+        $parentLanguage = (string) ($parent->language ?? '');
+        if ($parentLanguage === '') {
+            $parentLanguage = $this->menuLanguage((int) ($parent->id ?? 0));
+        }
+        $menuIsConcrete = $parentLanguage !== '' && $parentLanguage !== '*';
+        $filterOn       = $this->languageRouting()['filter'];
+        $levels         = max(0, (int) $this->menuParams((int) ($parent->id ?? 0))->get('show_subcategory_content', 3));
+        $ownMenuItems   = $this->categoriesWithOwnMenuItem();
+
+        foreach ($categories as $id => $category) {
+            if (isset($ownMenuItems[$id]) || !$this->categoryListsProduct($category, $stocked, $levels)) {
+                continue;
+            }
+
+            $language   = (string) ($category->language ?? '');
+            $isConcrete = $language !== '' && $language !== '*';
+
+            if ($filterOn && $menuIsConcrete && $isConcrete && $language !== $parentLanguage) {
+                continue;
+            }
+
+            $path = $this->relativeCategoryPath((object) ['catid' => $id]);
+
+            if ($path === '') {
+                continue;
+            }
+
+            // Same prefix rule as for a product: the menu item's language, else
+            // the category's own, else the language a '*' URL is served under.
+            $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
+            $basePath = trim(rtrim($parent->path ?? '', '/') . '/' . $path, '/');
+
+            $collector->printNode((object) [
+                'id'         => $id,
+                'name'       => $category->title,
+                'uid'        => 'j2commerce.category.' . $id,
+                'modified'   => $category->modified_time,
+                'browserNav' => $parent->browserNav,
+                'priority'   => $params->get('category_priority', '0.7'),
+                'changefreq' => $params->get('category_changefreq', 'weekly'),
+                'link'       => rtrim(Uri::root(), '/') . '/' . $prefix . $basePath,
+                'expandible' => false,
+            ]);
+        }
+    }
+
+    /**
+     * Whether the product list of a category shows a product: one of its own,
+     * or one of a subcategory at most $levels levels below it.
+     *
+     * @param object[] $stocked categories that hold a product
+     */
+    private function categoryListsProduct(object $category, array $stocked, int $levels): bool
+    {
+        foreach ($stocked as $holder) {
+            if (
+                (int) $holder->lft >= (int) $category->lft
+                && (int) $holder->rgt <= (int) $category->rgt
+                && (int) $holder->level <= (int) $category->level + $levels
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Categories a published, guest-readable menu item of the shop points at
+     * directly: a product list of exactly that category, or a category list
+     * rooted at it. The router addresses such a category by that menu item.
+     *
+     * @return array<int, true>
+     */
+    private function categoriesWithOwnMenuItem(): array
+    {
+        $db    = $this->getDb();
+        $query = $this->createDbQuery()
+            ->select($db->quoteName('link'))
+            ->from($db->quoteName('#__menu'))
+            ->where($db->quoteName('client_id') . ' = 0')
+            ->where($db->quoteName('published') . ' = 1')
+            ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
+            ->where($db->quoteName('link') . ' LIKE ' . $db->quote('index.php?option=' . $this->component . '&%'))
+            ->whereIn($db->quoteName('access'), $this->guestViewLevels());
+
+        $ids = [];
+
+        foreach ($this->safeLoadObjectList($query) as $row) {
+            parse_str(parse_url((string) $row->link, PHP_URL_QUERY) ?? '', $link);
+
+            $key = ['products' => 'catid', 'categories' => 'id'][$link['view'] ?? ''] ?? null;
+
+            if ($key !== null && (int) ($link[$key] ?? 0) > 1) {
+                $ids[(int) $link[$key]] = true;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * The stored options of a menu item (#__menu.params). OSMap's Item does not
+     * carry them. Empty when the menu item is unknown.
+     */
+    private function menuParams(int $menuId): Registry
+    {
+        if ($menuId <= 0) {
+            return new Registry();
+        }
+
+        if (isset($this->menuParamsCache[$menuId])) {
+            return $this->menuParamsCache[$menuId];
+        }
+
+        $db    = $this->getDb();
+        $query = $this->createDbQuery()
+            ->select($db->quoteName('params'))
+            ->from($db->quoteName('#__menu'))
+            ->where($db->quoteName('id') . ' = :id')
+            ->bind(':id', $menuId, ParameterType::INTEGER)
+            ->setLimit(1);
+
+        try {
+            $params = new Registry((string) $db->setQuery($query)->loadResult());
+        } catch (\Throwable $e) {
+            $this->logQueryError($e);
+            $params = new Registry();
+        }
+
+        return $this->menuParamsCache[$menuId] = $params;
+    }
+
+    /**
+     * The com_content categories below $rootCat (1 = every category) that are
+     * published and readable by a guest together with all their ancestors, in
+     * tree order.
+     *
+     * @return object[]
+     */
+    protected function loadCategories(int $rootCat): array
+    {
+        $db    = $this->getDb();
+        $query = $this->createDbQuery()
+            ->select([
+                $db->quoteName('c.id'),
+                $db->quoteName('c.title'),
+                $db->quoteName('c.lft'),
+                $db->quoteName('c.rgt'),
+                $db->quoteName('c.level'),
+                $db->quoteName('c.language'),
+                $db->quoteName('c.modified_time'),
+            ])
+            ->from($db->quoteName('#__categories', 'c'))
+            ->where($db->quoteName('c.extension') . ' = ' . $db->quote('com_content'))
+            ->where($this->categoryVisibilityClause('c'))
+            ->order($db->quoteName('c.lft') . ' ASC');
+
+        if ($rootCat > 1) {
+            $query->join(
+                'INNER',
+                $db->quoteName('#__categories', 'r')
+                . ' ON ' . $db->quoteName('r.lft') . ' < ' . $db->quoteName('c.lft')
+                . ' AND ' . $db->quoteName('r.rgt') . ' > ' . $db->quoteName('c.rgt')
+                . ' AND ' . $db->quoteName('r.extension') . ' = ' . $db->quote('com_content')
+            )->where($db->quoteName('r.id') . ' = :root')
+             ->bind(':root', $rootCat, ParameterType::INTEGER);
+        }
+
+        return $this->safeLoadObjectList($query);
     }
 
     // -------------------------------------------------------------------------

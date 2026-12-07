@@ -67,11 +67,15 @@ Only publicly visible products are included (article published, within its
 publish window, guest-accessible, in a category that is published and guest-accessible together with all its parent categories; product `enabled = 1` and `visibility = 1`).
 New or re-enabled products are picked up on the next sitemap request.
 
+Optionally (off by default, J2Commerce 6 only) the plugin also lists the category
+pages below a shop menu item, see [Category pages](#category-pages-optional).
+
 ## Features
 
 - Adds all publicly visible J2Store / J2Commerce products to the OSMap sitemap automatically
 - Builds SEF URLs from the shop menu item path and article alias (with language prefix)
 - Configurable default priority and change frequency (plugin-wide)
+- Optional: category pages below the shop menu item, with a priority and change frequency of their own (J2Commerce 6, off by default)
 - Excludes products that are not publicly visible (see *Description*)
 - Patches the OSMap `Factory::getTable()` bug automatically on install/update (known OSMap releases only)
 
@@ -181,6 +185,9 @@ uninstall routine: the fix applied to OSMap's `Factory.php` and the disabled sta
 |---|---|---|
 | Priority | `0.8` | Sitemap priority for product pages |
 | Change Frequency | `weekly` | How often search engines should re-crawl product pages |
+| Include category pages (`category_nodes`) | No | Also lists the category pages below the shop menu item, ahead of the products. J2Commerce 6 only. Stays off after an update until it is switched on, so an update changes no sitemap |
+| Priority of category pages (`category_priority`) | `0.7` | Sitemap priority for category pages. Shown while *Include category pages* is on |
+| Change frequency of category pages (`category_changefreq`) | `weekly` | How often search engines should re-crawl category pages. Shown while *Include category pages* is on |
 
 OSMap's per-menu priority and change frequency settings take precedence over
 the plugin defaults.
@@ -188,7 +195,7 @@ the plugin defaults.
 ### Help tab
 
 The plugin's edit screen (**System → Manage → Plugins → OSMap - J2Commerce**) has a **Help** tab, the
-first tab after Joomla's own **Plugin** tab. It explains, in de-DE, en-GB and fr-FR, what the plugin does and which products it lists, prerequisites and setup (OSMap, shop, menu item, sitemap, SEF URLs), installation, update and uninstall, which menu item views add which products, both settings with their defaults, permissions and data handling, and typical problems with what to do.
+first tab after Joomla's own **Plugin** tab. It explains, in de-DE, en-GB and fr-FR, what the plugin does and which products it lists, prerequisites and setup (OSMap, shop, menu item, sitemap, SEF URLs), installation, update and uninstall, which menu item views add which products, which category pages the optional setting adds, every setting with its default, permissions and data handling, and typical problems with what to do.
 A note at the top of the **Plugin** tab points to it.
 
 The page is described in the manifest (fieldset `help`, field type `helppage`) and rendered by
@@ -202,7 +209,7 @@ structure).
 
 The plugin emits catalogue URLs for guest-visible products, not customer/order records. Article access and publication windows and shop visibility are checked even when an administrator requests the sitemap. Restrict plugin/OSMap configuration to trusted administrators; public sitemap access remains governed by OSMap.
 
-The plugin ships no `access.xml` and no permissions of its own: only accounts that may edit plugins can change its two settings (give another account access under **System → Manage → Plugins**), and OSMap decides who may view or edit sitemaps. The plugin creates no own data tables, sends no notification mail and installs no Scheduler routine. Catalogue URLs are read locally during sitemap generation; this is not an external indexing submission service. Joomla's update checks are separate. Uninstall does not remove shop data or reverse installer changes described above.
+The plugin ships no `access.xml` and no permissions of its own: only accounts that may edit plugins can change its settings (give another account access under **System → Manage → Plugins**), and OSMap decides who may view or edit sitemaps. The plugin creates no own data tables, sends no notification mail and installs no Scheduler routine. Catalogue URLs are read locally during sitemap generation; this is not an external indexing submission service. Joomla's update checks are separate. Uninstall does not remove shop data or reverse installer changes described above.
 
 ### How It Works
 
@@ -244,6 +251,45 @@ run: the published=-2 hidden children and the direct product
 query. Their results are merged and de-duplicated by article id, so a leftover
 hidden menu item never suppresses the rest of the catalogue. This works on any
 standard J2Store or J2Commerce installation.
+
+#### Category pages (optional)
+
+With J2Commerce 6 every category below a shop menu item has a page of its own, the
+product list of that category, reached through the router of the menu item
+(`<menu path>/<category path below the menu item's category>`, for example
+`shop/subcategory`). These pages have no menu item, so OSMap does not know them.
+With **Include category pages** switched on, `getTree()` emits one node per
+category page before it emits the products. The product nodes themselves and
+their order do not change. The option is read with the default *off*, also when
+it is missing from the stored settings of an installation that was updated.
+
+A category gets a node when all of this holds:
+
+- The menu item is a product list with a category (`view=products&catid=…`) or a
+  categories view (`view=categories`). Below a product list without a category, a
+  category alias and a single product the router serves no category pages. The
+  J2Store router adds no category path, so the option has no effect there.
+- The category lies below the menu item's category. That category itself is the
+  menu item, which OSMap lists already, and never gets a second node. Below a
+  categories view without a category every category counts.
+- The category and every parent category are published and readable by the guest
+  view levels.
+- Its page lists at least one product the plugin emits: one of its own, or one of a
+  subcategory as deep as the shop includes subcategories in a product list (menu
+  item option `show_subcategory_content`, default 3 levels, 0 = own products
+  only). A parent category without products of its own is therefore listed when
+  its page shows products of its subcategories, and left out when it does not.
+  Empty categories are never listed.
+- No published, guest-readable menu item of the shop points at exactly this
+  category (`view=products&catid=<id>` or `view=categories&id=<id>`). The router
+  addresses such a category by that menu item, which is in the sitemap already.
+- With the language filter enabled, the category's language is *All* or the
+  language of the menu item.
+
+The URL gets the language prefix by the same rule as a product URL (menu item
+language, else the category's own language, else the *All* fallback). The node
+uid is `j2commerce.category.<category id>`, next to `j2commerce.product.<article
+id>` for products.
 
 #### Hidden menu items (additional, site-specific)
 
@@ -301,7 +347,9 @@ Order as in `tests/test.env`:
 3. **Plugin Class** — OSMap interface, `getTree()`/emit methods against the real
    OSMap `Collector`/`Item` classes, plus real single-product emit
 4. **Plugin Emit** (`03b-plugin-emit.php`) — collection/emit path against the real
-   OSMap `Collector`/`Item` classes
+   OSMap `Collector`/`Item` classes, including the optional category pages
+   (unchanged output while the option is missing or off, visibility, depth, own
+   menu items, language, priority and change frequency)
 5. **Sitemap Output** — direct DB query test for `getTree()` result
 6. **OSMap Loader** — dispatch through OSMap's real `getPluginsForComponent()` →
    `getComponentElement()` → `getTree()` loader on both stacks

@@ -214,10 +214,10 @@ class PluginEmitTest
         return false;
     }
 
-    private function collect(object $plugin, object $parent): RecordingCollector
+    private function collect(object $plugin, object $parent, array $pluginParams = []): RecordingCollector
     {
         $collector = new RecordingCollector();
-        $plugin->getTree($collector, $parent, new Registry([]));
+        $plugin->getTree($collector, $parent, new Registry($pluginParams));
 
         return $collector;
     }
@@ -657,15 +657,15 @@ class PluginEmitTest
      * that has no children, then removes it. The row only has to exist in
      * #__menu: the plugin reads its language there.
      */
-    private function withMenuItem(string $language, callable $fn): bool
+    private function withMenuItem(string $language, callable $fn, array $overrides = []): bool
     {
         $db  = $this->db;
-        $row = (object) [
+        $row = (object) array_merge([
             'menutype' => 'mainmenu', 'title' => 'OSMap language fixture', 'alias' => 'osmap-language-' . bin2hex(random_bytes(4)), 'note' => '',
             'path' => 'osmap-language-fixture', 'link' => 'index.php?option=com_content&view=featured', 'type' => 'component', 'published' => 0,
             'parent_id' => 1, 'level' => 1, 'component_id' => 0, 'browserNav' => 0, 'access' => 1, 'img' => '', 'template_style_id' => 0,
             'params' => '{}', 'lft' => 0, 'rgt' => 0, 'home' => 0, 'language' => $language, 'client_id' => 0,
-        ];
+        ], $overrides);
 
         try {
             $db->insertObject('#__menu', $row, 'id');
@@ -677,6 +677,371 @@ class PluginEmitTest
                 $db->setQuery($q->delete($db->quoteName('#__menu'))->where($db->quoteName('id') . ' = ' . (int) $row->id))->execute();
             }
         }
+    }
+
+    /**
+     * Runs $fn with a throwaway com_content category tree and removes it again.
+     * $fn receives the category ids by key:
+     *
+     *   root                      the category the list menu item points at
+     *   ├── a                     published, one product
+     *   ├── empty                 published, no product
+     *   ├── unpublished           one product
+     *   ├── restricted            not readable by a guest, one product
+     *   ├── foreign               language yy-YY, one product
+     *   ├── parent                no product of its own
+     *   │   └── child             no product of its own
+     *   │       └── grandchild    one product
+     *   ├── menu                  one product, the tests give it a menu item
+     *   └── hidden                unpublished
+     *       └── hiddenchild       published, one product
+     *
+     * The nested-set values lie above every existing category, so no existing
+     * category contains the tree and no rebuild is needed.
+     */
+    private function withCategoryTree(callable $fn): bool
+    {
+        $db   = $this->db;
+        $q    = fn () => method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+        $base = (int) $db->setQuery($q()->select('MAX(' . $db->quoteName('rgt') . ')')->from($db->quoteName('#__categories')))->loadResult() + 100;
+        $now  = Factory::getDate()->toSql();
+
+        // key => [parent key, lft offset, rgt offset, level, published, access, language]
+        $tree = [
+            'root'        => [null, 0, 23, 1, 1, 1, '*'],
+            'a'           => ['root', 1, 2, 2, 1, 1, '*'],
+            'empty'       => ['root', 3, 4, 2, 1, 1, '*'],
+            'unpublished' => ['root', 5, 6, 2, 0, 1, '*'],
+            'restricted'  => ['root', 7, 8, 2, 1, 2, '*'],
+            'foreign'     => ['root', 9, 10, 2, 1, 1, 'yy-YY'],
+            'parent'      => ['root', 11, 16, 2, 1, 1, '*'],
+            'child'       => ['parent', 12, 15, 3, 1, 1, '*'],
+            'grandchild'  => ['child', 13, 14, 4, 1, 1, '*'],
+            'menu'        => ['root', 17, 18, 2, 1, 1, '*'],
+            'hidden'      => ['root', 19, 22, 2, 0, 1, '*'],
+            'hiddenchild' => ['hidden', 20, 21, 3, 1, 1, '*'],
+        ];
+
+        $ids    = [];
+        $paths  = [];
+        $delete = function () use ($db, $q): void {
+            $db->setQuery(
+                $q()->delete($db->quoteName('#__categories'))->where($db->quoteName('alias') . ' LIKE ' . $db->quote('osmapcat-%'))
+            )->execute();
+        };
+
+        try {
+            $delete();
+
+            foreach ($tree as $key => [$parentKey, $lft, $rgt, $level, $published, $access, $language]) {
+                $alias       = 'osmapcat-' . $key;
+                $paths[$key] = ($parentKey !== null ? $paths[$parentKey] . '/' : '') . $alias;
+                $row         = (object) [
+                    'asset_id' => 0, 'parent_id' => $parentKey !== null ? $ids[$parentKey] : 1, 'lft' => $base + $lft, 'rgt' => $base + $rgt,
+                    'level' => $level, 'path' => $paths[$key], 'extension' => 'com_content', 'title' => 'Category ' . $key, 'alias' => $alias,
+                    'note' => '', 'description' => '', 'published' => $published, 'access' => $access, 'params' => '{}', 'metadesc' => '',
+                    'metakey' => '', 'metadata' => '{}', 'created_user_id' => 0, 'created_time' => $now, 'modified_user_id' => 0,
+                    'modified_time' => $now, 'hits' => 0, 'language' => $language, 'version' => 1,
+                ];
+                $db->insertObject('#__categories', $row, 'id');
+                $ids[$key] = (int) $row->id;
+            }
+
+            return (bool) $fn($ids);
+        } finally {
+            $delete();
+        }
+    }
+
+    /**
+     * One fixture product per category that holds one in withCategoryTree(),
+     * plus one directly in the root category.
+     *
+     * @param  array<string, int> $ids
+     * @return object[]
+     */
+    private function categoryTreeProducts(array $ids): array
+    {
+        $products = [];
+        $number   = 9100;
+
+        foreach (['root', 'a', 'unpublished', 'restricted', 'foreign', 'grandchild', 'menu', 'hiddenchild'] as $key) {
+            $products[] = (object) [
+                'id' => ++$number, 'title' => 'Product ' . $key, 'alias' => 'product-' . $key, 'modified' => null,
+                'catid' => $ids[$key], 'language' => '*',
+            ];
+        }
+
+        return $products;
+    }
+
+    private function testCategoryNodes(): void
+    {
+        echo "\n--- Category pages (plugin option category_nodes) ---\n";
+
+        $root = rtrim(Uri::root(), '/');
+        $on   = ['category_nodes' => 1];
+
+        $uids = static fn (array $nodes): array => array_map(static fn (object $node): string => (string) $node->uid, $nodes);
+        $categoryNodes = static fn (array $nodes): array => array_values(array_filter(
+            $nodes,
+            static fn (object $node): bool => str_starts_with((string) $node->uid, 'j2commerce.category.')
+        ));
+        $productNodes = static fn (array $nodes): array => array_values(array_filter(
+            $nodes,
+            static fn (object $node): bool => !str_starts_with((string) $node->uid, 'j2commerce.category.')
+        ));
+        $categoryLinks = static fn (array $nodes): array => array_map(
+            static fn (object $node): string => (string) $node->link,
+            $categoryNodes($nodes)
+        );
+
+        $this->test('Category tree fixture and its tests', function () use ($root, $on, $uids, $categoryNodes, $productNodes, $categoryLinks) {
+            return $this->withCategoryTree(function (array $ids) use ($root, $on, $uids, $categoryNodes, $productNodes, $categoryLinks): bool {
+                $products = $this->categoryTreeProducts($ids);
+                $plugin   = $this->makeRoutingPlugin($products, true, null, '');
+                $parent   = fn (?string $query = null) => $this->makeParent($plugin, $query ?? 'view=products&catid=' . $ids['root'], 'shop');
+                $uid      = static fn (string $key): string => 'j2commerce.category.' . $ids[$key];
+
+                $missing = $this->collect($plugin, $parent())->nodes;
+                $off     = $this->collect($plugin, $parent(), ['category_nodes' => 0])->nodes;
+                $onNodes = $this->collect($plugin, $parent(), $on)->nodes;
+
+                $this->test('Option missing from the stored settings: product nodes only', function () use ($missing, $categoryNodes, $products) {
+                    return $categoryNodes($missing) === [] && count($missing) === count($products);
+                });
+
+                $this->test('Option off: output identical to the output without the option', function () use ($missing, $off) {
+                    return $off == $missing;
+                });
+
+                $this->test('Option on: the product nodes are unchanged, in the same order', function () use ($missing, $onNodes, $productNodes) {
+                    return $productNodes($onNodes) == $missing;
+                });
+
+                $this->test('Option on: categories with products come first, in tree order, ahead of every product', function () use ($onNodes, $uids, $uid, $missing) {
+                    $expected = array_merge(
+                        [$uid('a'), $uid('foreign'), $uid('parent'), $uid('child'), $uid('grandchild'), $uid('menu')],
+                        $uids($missing)
+                    );
+
+                    return $this->expectLinks($uids($onNodes), $expected);
+                });
+
+                $this->test('Category URLs: menu path + category path below the menu category', function () use ($onNodes, $categoryLinks, $root) {
+                    return $this->expectLinks($categoryLinks($onNodes), [
+                        $root . '/shop/osmapcat-a',
+                        $root . '/shop/osmapcat-foreign',
+                        $root . '/shop/osmapcat-parent',
+                        $root . '/shop/osmapcat-parent/osmapcat-child',
+                        $root . '/shop/osmapcat-parent/osmapcat-child/osmapcat-grandchild',
+                        $root . '/shop/osmapcat-menu',
+                    ]);
+                });
+
+                $absent = function (string $key) use ($onNodes, $uids, $uid): bool {
+                    return !in_array($uid($key), $uids($onNodes), true);
+                };
+
+                $this->test('The category of the menu item itself gets no second node', fn () => $absent('root'));
+                $this->test('Empty category: no node', fn () => $absent('empty'));
+                $this->test('Unpublished category: no node', fn () => $absent('unpublished'));
+                $this->test('Category a guest may not read: no node', fn () => $absent('restricted'));
+                $this->test('Published category below an unpublished one: no node', fn () => $absent('hidden') && $absent('hiddenchild'));
+
+                $this->test('Category nodes are not expandible and carry the category title', function () use ($onNodes, $categoryNodes) {
+                    foreach ($categoryNodes($onNodes) as $node) {
+                        if ($node->expandible !== false || !str_starts_with((string) $node->name, 'Category ')) {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                });
+
+                $this->test('Default priority 0.7 and change frequency weekly for categories', function () use ($onNodes, $categoryNodes) {
+                    foreach ($categoryNodes($onNodes) as $node) {
+                        if ((string) $node->priority !== '0.7' || $node->changefreq !== 'weekly') {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                });
+
+                $this->test('Own priority and change frequency are applied to categories only', function () use ($plugin, $parent, $on, $categoryNodes, $productNodes) {
+                    $nodes = $this->collect($plugin, $parent(), $on + [
+                        'category_priority' => '0.3', 'category_changefreq' => 'monthly', 'priority' => '0.9', 'changefreq' => 'daily',
+                    ])->nodes;
+
+                    foreach ($categoryNodes($nodes) as $node) {
+                        if ((string) $node->priority !== '0.3' || $node->changefreq !== 'monthly') {
+                            return false;
+                        }
+                    }
+                    foreach ($productNodes($nodes) as $node) {
+                        if ((string) $node->priority !== '0.9' || $node->changefreq !== 'daily') {
+                            return false;
+                        }
+                    }
+
+                    return $categoryNodes($nodes) !== [] && $productNodes($nodes) !== [];
+                });
+
+                // A parent category without products of its own: its page lists
+                // the products of its subcategories as deep as the menu item's
+                // "show_subcategory_content" says (default 3 levels).
+                $withDepth = function (?int $levels) use ($plugin, $ids, $on, $uids): array {
+                    $nodes = [];
+                    $this->withMenuItem('*', function (int $menuId) use (&$nodes, $plugin, $ids, $on): bool {
+                        $parent     = $this->makeParent($plugin, 'view=products&catid=' . $ids['root'], 'shop');
+                        $parent->id = $menuId;
+                        $nodes      = $this->collect($plugin, $parent, $on)->nodes;
+
+                        return true;
+                    }, ['params' => $levels === null ? '{}' : json_encode(['show_subcategory_content' => $levels])]);
+
+                    return $uids($nodes);
+                };
+
+                $this->test('Parent without own products, default depth: node for parent, child and grandchild', function () use ($withDepth, $uid) {
+                    $found = $withDepth(null);
+
+                    return in_array($uid('parent'), $found, true) && in_array($uid('child'), $found, true) && in_array($uid('grandchild'), $found, true);
+                });
+
+                $this->test('Subcategory depth 1: child listed, parent (two levels above the product) not', function () use ($withDepth, $uid) {
+                    $found = $withDepth(1);
+
+                    return !in_array($uid('parent'), $found, true) && in_array($uid('child'), $found, true) && in_array($uid('grandchild'), $found, true);
+                });
+
+                $this->test('Subcategory depth 0: only the category that holds the product', function () use ($withDepth, $uid) {
+                    $found = $withDepth(0);
+
+                    return !in_array($uid('parent'), $found, true) && !in_array($uid('child'), $found, true) && in_array($uid('grandchild'), $found, true);
+                });
+
+                // A category with a menu item of its own is addressed by that menu
+                // item, which OSMap lists itself.
+                $ownMenu = fn (string $link, int $published) => function () use ($plugin, $parent, $on, $uids, $uid, $link, $published): bool {
+                    $found = [];
+                    $this->withMenuItem('*', function () use (&$found, $plugin, $parent, $on, $uids): bool {
+                        $found = $uids($this->collect($plugin, $parent(), $on)->nodes);
+
+                        return true;
+                    }, ['link' => $link, 'published' => $published]);
+
+                    return in_array($uid('menu'), $found, true) === ($published !== 1);
+                };
+                $option = 'index.php?option=' . $plugin->getComponentElement();
+
+                $this->test('Category without a menu item of its own: node', fn () => !$absent('menu'));
+                $this->test('Category with a product list menu item of its own: no node', $ownMenu($option . '&view=products&catid=' . $ids['menu'], 1));
+                $this->test('Category with a categories menu item of its own: no node', $ownMenu($option . '&view=categories&id=' . $ids['menu'], 1));
+                $this->test('Unpublished menu item for the category: node stays', $ownMenu($option . '&view=products&catid=' . $ids['menu'], 0));
+
+                $this->test('Categories menu rooted at the category: same category nodes', function () use ($plugin, $parent, $on, $onNodes, $categoryLinks, $ids) {
+                    $nodes = $this->collect($plugin, $parent('view=categories&id=' . $ids['root']), $on)->nodes;
+
+                    return $this->expectLinks($categoryLinks($nodes), $categoryLinks($onNodes));
+                });
+
+                $this->test('Categories menu without a category: full category path, the root category included', function () use ($plugin, $parent, $on, $categoryLinks, $root) {
+                    $links = $categoryLinks($this->collect($plugin, $parent('view=categories'), $on)->nodes);
+
+                    return in_array($root . '/shop/osmapcat-root', $links, true)
+                        && in_array($root . '/shop/osmapcat-root/osmapcat-a', $links, true)
+                        && !in_array($root . '/shop/osmapcat-root/osmapcat-empty', $links, true);
+                });
+
+                foreach (['view=products' => 'Products menu without a category', 'view=categoryalias&id=' . $ids['root'] => 'Category alias menu'] as $query => $label) {
+                    $this->test($label . ': no category nodes, products as without the option', function () use ($plugin, $parent, $on, $query, $categoryNodes) {
+                        $with    = $this->collect($plugin, $parent($query), $on)->nodes;
+                        $without = $this->collect($plugin, $parent($query))->nodes;
+
+                        return $categoryNodes($with) === [] && $with == $without;
+                    });
+                }
+
+                $this->test('Router without category paths (J2Store): no category nodes, products as without the option', function () use ($products, $ids, $on, $categoryNodes) {
+                    $j2store = $this->makeRoutingPlugin($products, false, null, '');
+                    $item    = fn () => $this->makeParent($j2store, 'view=products&catid=' . $ids['root'], 'shop');
+                    $with    = $this->collect($j2store, $item(), $on)->nodes;
+
+                    return $categoryNodes($with) === [] && $with == $this->collect($j2store, $item())->nodes;
+                });
+
+                // Language: with the language filter on, a category in another
+                // concrete language than the menu item is not served below it.
+                $languageLinks = function (string $menuLanguage) use ($products, $ids, $on, $categoryLinks): array {
+                    $routed = $this->makeRoutingPlugin($products, true, null, null);
+                    $item   = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
+                    $item->language = $menuLanguage;
+
+                    return $categoryLinks($this->collect($routed, $item, $on)->nodes);
+                };
+
+                $this->test('Language filter on, menu item zz-ZZ: yy-YY category left out, the others under /zz/', function () use ($languageLinks, $root) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($languageLinks, $root): bool {
+                        $links = $languageLinks('zz-ZZ');
+
+                        return !in_array($root . '/zz/shop/osmapcat-foreign', $links, true)
+                            && !in_array($root . '/yy/shop/osmapcat-foreign', $links, true)
+                            && in_array($root . '/zz/shop/osmapcat-a', $links, true)
+                            && count($links) === 6;
+                    }));
+                });
+
+                $this->test("Language filter on, menu item '*': yy-YY category under /yy/, '*' categories under the default language", function () use ($languageLinks, $root) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($languageLinks, $root): bool {
+                        $links = $languageLinks('*');
+
+                        return in_array($root . '/yy/shop/osmapcat-foreign', $links, true)
+                            && in_array($root . '/zz/shop/osmapcat-a', $links, true)
+                            && count($links) === 6;
+                    }));
+                });
+
+                $this->test('"Remove URL Language Code": default-language category URLs carry no prefix', function () use ($languageLinks, $root) {
+                    return $this->withLanguageSetup(true, true, fn () => in_array($root . '/shop/osmapcat-a', $languageLinks('zz-ZZ'), true));
+                });
+
+                $this->test('Language filter off: no category is left out for its language', function () use ($languageLinks, $root) {
+                    return $this->withLanguageSetup(false, false, function () use ($languageLinks, $root): bool {
+                        $links = $languageLinks('zz-ZZ');
+
+                        return in_array($root . '/zz/shop/osmapcat-foreign', $links, true) && count($links) === 6;
+                    });
+                });
+
+                return true;
+            });
+        });
+
+        // The real product query of this stack: without the option, and with it
+        // switched off, the output is the same; switched on, the product nodes
+        // are still the same ones in the same order.
+        $plugin = $this->makePlugin();
+        $item   = fn () => $this->makeParent($plugin, 'view=categories', 'shop');
+        $before = $this->collect($plugin, $item())->nodes;
+
+        $this->test('Real catalogue, option off: identical to the output without the option', function () use ($plugin, $item, $before) {
+            return $before !== [] && $this->collect($plugin, $item(), ['category_nodes' => 0])->nodes == $before;
+        });
+
+        $this->test('Real catalogue, option on: product nodes unchanged' . ($this->isJ6 ? ', category nodes ahead of them' : ', no category nodes on J2Store'), function () use ($plugin, $item, $before, $on, $categoryNodes, $productNodes) {
+            $nodes      = $this->collect($plugin, $item(), $on)->nodes;
+            $categories = $categoryNodes($nodes);
+
+            if ($productNodes($nodes) != $before) {
+                return false;
+            }
+
+            return $this->isJ6
+                ? $categories !== [] && array_slice($nodes, 0, count($categories)) == $categories
+                : $categories === [];
+        });
     }
 
     private function testJ2CommerceNewFullList(): void
@@ -731,6 +1096,7 @@ class PluginEmitTest
         $this->testProductUrlEdgeCases();
         $this->testCategoryPath();
         $this->testWildcardLanguage();
+        $this->testCategoryNodes();
         $this->testJ2CommerceNewFullList();
 
         echo "\n=== Plugin Emit Test Summary ===\n";
