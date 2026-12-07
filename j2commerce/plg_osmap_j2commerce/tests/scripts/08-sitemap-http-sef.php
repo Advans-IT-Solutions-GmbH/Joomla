@@ -18,6 +18,13 @@
  * product URL to resolve directly with HTTP 200 and without a 301 redirect
  * (issue #185). The J5 SEF stack installs no language pack, so it asserts URL
  * generation only and logs the live status for diagnostics.
+ *
+ * On J6 the suite then builds a small real shop (product list menu item with
+ * a category, subcategories with and without products) and proves the category
+ * pages of the plugin option "category_nodes" against the running shop: every
+ * category address of the sitemap answers 200 without a redirect, lists the
+ * expected product and is the address the shop itself leads to, see
+ * assertCategoryPages().
  */
 define('_JEXEC', 1);
 
@@ -546,9 +553,15 @@ class SitemapHttpSefTest
                 echo "      - {$url}\n";
             }
 
-            $this->test('Option missing: the sitemap lists the shop menu item and no category page', function () use ($missing, $shop) {
-                return in_array($shop, $missing, true) && $this->findUrls($missing, $shop . '/osmapcat-') === [];
+            $this->test('Option missing: the sitemap lists the shop menu item and no category page', function () use ($missing, $shop, $expected) {
+                return in_array($shop, $missing, true) && array_intersect($missing, $expected) === [];
             });
+
+            // The product addresses are built as before this option existed;
+            // their live status is logged, not asserted here.
+            foreach ($this->findUrls($missing, '/osmapcat-product-') as $url) {
+                echo "  (info) product address {$url}: " . $this->httpResponse($url)['status'] . "\n";
+            }
 
             $this->test('Option off: sitemap identical to the sitemap without the option', fn () => $off === $missing && $off !== []);
 

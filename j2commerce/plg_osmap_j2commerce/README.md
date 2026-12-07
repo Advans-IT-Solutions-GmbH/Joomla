@@ -39,7 +39,13 @@ stacks (Joomla 5 + J2Store/J2Commerce 4 and Joomla 6 + J2Commerce 6):
   installs no language pack, so it only proves URL *generation* and logs the live
   status for diagnostics: without an installed language a direct `/de/` request is
   legitimately 301-canonicalised, so a 301 there is expected and never fails the
-  suite.
+  suite. On J6 the suite also builds a small real shop (a product list menu
+  item with a category, subcategories with and without products, a competing
+  product list menu item in a menu outside the sitemap) and requests every
+  category page the option **Include category pages** adds: HTTP 200 without a
+  redirect, the expected product on the page, a canonical link that points at
+  the page itself, and the same address the shop redirects the plain category
+  link to.
 
 ## Description
 
