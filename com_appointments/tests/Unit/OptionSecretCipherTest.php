@@ -111,6 +111,30 @@ final class OptionSecretCipherTest extends TestCase
         $this->assertTrue(OptionSecretCipher::fits($others + [self::OPTION => $this->cipher()->seal(self::OPTION, str_repeat('d', OptionSecretCipher::MAX_LENGTH))]));
     }
 
+    public function testTheValueThatLetsTheParametersFitIsChosen(): void
+    {
+        // Low-entropy filler, not a credential: only the lengths matter.
+        $others = static fn (int $bytes): array => ['notes' => str_repeat('n', $bytes)];
+        $legacy = str_repeat('legacy-clear-filler-', 2450);
+        $new = 'sealed:v1:' . str_repeat('s', 1400);
+        $choose = static fn (array $parameters, string $sealed, string $stored): string
+            => OptionSecretCipher::choose($parameters, self::OPTION, $sealed, $stored, 1024);
+
+        $this->assertSame($new, $choose($others(100), $new, $legacy), 'The new value fits with the reserve');
+        $this->assertSame($legacy, $choose($others(100), 'sealed:v1:' . str_repeat('s', 65400), $legacy), 'The previous value fits, the new one does not');
+        // The other options are large: with the new value the parameters fit the column but not the
+        // reserve, with the previous value they would be far too large. The new value is kept.
+        $this->assertFalse(OptionSecretCipher::fits($others(63500) + [self::OPTION => $new], 1024));
+        $this->assertTrue(OptionSecretCipher::fits($others(63500) + [self::OPTION => $new]));
+        $this->assertFalse(OptionSecretCipher::fits($others(63500) + [self::OPTION => $legacy]));
+        $this->assertSame($new, $choose($others(63500), $new, $legacy), 'The previous value must not replace a new one that fits');
+        // Nothing fits: the previous value is returned and the save is refused by the caller.
+        $this->assertSame($legacy, $choose($others(66000), $new, $legacy));
+        $this->assertFalse(OptionSecretCipher::fits($others(66000) + [self::OPTION => $legacy]));
+        // The option's own entry among the parameters is replaced, not counted twice.
+        $this->assertSame($new, $choose($others(100) + [self::OPTION => str_repeat('x', 70000)], $new, $legacy));
+    }
+
     public function testTheWriteOnlyFieldKeepsReplacesAndDeletes(): void
     {
         $cipher = $this->cipher();

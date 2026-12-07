@@ -183,6 +183,25 @@ final class OptionSecretCipher
         return is_string($json) && strlen($json) + max(0, $reserve) <= self::PARAMETER_BYTES;
     }
 
+    /**
+     * The value to store for an option when its new value may not fit: $sealed when the parameters
+     * fit with it and the reserve, else $stored when they fit with that, else $sealed when the
+     * parameters fit with it at all (the previous value would make them larger still), else
+     * $stored. The last case fits in no way: the caller refuses the save ({@see self::fits()}).
+     *
+     * @param   array<string, mixed>  $parameters  The other parameters of the save.
+     */
+    public static function choose(array $parameters, string $option, string $sealed, string $stored, int $reserve = 0): string
+    {
+        $fits = static fn (string $value, int $free): bool => self::fits([$option => $value] + $parameters, $free);
+
+        if ($fits($sealed, $reserve)) {
+            return $sealed;
+        }
+
+        return $fits($stored, $reserve) || !$fits($sealed, 0) ? $stored : $sealed;
+    }
+
     private function subkey(string $option): string
     {
         return sodium_crypto_generichash('com_appointments:option-secret:' . $option, $this->key,

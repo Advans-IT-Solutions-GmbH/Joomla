@@ -635,11 +635,15 @@ final class Attribution
             }
 
             $half = false;
-            $decoded = self::bare(self::decodeLayer($value, $half), $spaces);
+            $opened = self::bare(self::decodeLayer($value, $half), $spaces);
 
-            if ($half || $decoded === null) {
+            // The opened layer is checked before the references no decoder knows are dropped from it:
+            // «&0991234567;» is such a reference and a telephone number.
+            if ($half || $opened === null || self::personalText(preg_replace(self::ESCAPES, 'x', $opened) ?? $opened)) {
                 return true;
             }
+
+            $decoded = self::withoutUnknownReferences($opened);
 
             if ($decoded === $value) {
                 return self::personalText($value);
@@ -675,8 +679,7 @@ final class Attribution
      * character: $half reports it, because its other half may still be behind another encoding.
      * Numeric references are opened here, with or without their semicolon and for every code point:
      * PHP's own decoder leaves those of control characters as they are, which would keep
-     * «099&#10;123» apart. A code point that does not exist yields nothing, and so does a named
-     * reference no decoder knows.
+     * «099&#10;123» apart. A code point that does not exist yields nothing.
      */
     private static function decodeLayer(string $value, bool &$half): string
     {
@@ -702,10 +705,16 @@ final class Attribution
         $value = rawurldecode($value);
         $value = preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
             static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
-        $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
 
-        // What is left is a reference this decoding has laid open («&amp;commat;» is now «&commat;»),
-        // which the next layer opens, or one no decoder knows, which is dropped.
+    /**
+     * A decoded layer without the named references no decoder knows: such a reference can split a
+     * notation («%4&zzz;0»). A reference the decoding has laid open («&amp;commat;» is now
+     * «&commat;») stays for the next layer.
+     */
+    private static function withoutUnknownReferences(string $value): string
+    {
         return preg_replace_callback('/&[a-z0-9]+;/i',
             static fn (array $match): string => html_entity_decode($match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8') === $match[0] ? '' : $match[0], $value) ?? $value;
     }

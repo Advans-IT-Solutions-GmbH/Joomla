@@ -72,8 +72,10 @@ class JwtsecretField extends FormField
      * new value replaces, an empty submit keeps. A new value that cannot be sealed (too long, or a site
      * without site secret, never on a working Joomla site) keeps the stored value and tells the operator.
      * So does a sealed value with which the submitted options would no longer fit their database
-     * column (OptionSecretCipher::fits()): a long clear secret from before sealing grows when the
-     * empty submit seals it, and the database would refuse the save or cut the parameters off.
+     * column (OptionSecretCipher::choose()): a long clear secret from before sealing grows when the
+     * empty submit seals it, and the database would refuse the save or cut the parameters off. When
+     * the options would not fit with the stored value either, the new one is kept if they fit with
+     * it; a save that fits in no way is refused by validate().
      */
     public function filter($value, $group = null, ?Registry $input = null)
     {
@@ -98,13 +100,31 @@ class JwtsecretField extends FormField
             return $stored;
         }
 
-        if ($sealed !== $stored && !OptionSecretCipher::fits(self::parameters($input, $sealed), self::RESERVE)) {
-            Factory::getApplication()->enqueueMessage(Text::_('COM_APPOINTMENTS_CONFERENCE_JWT_SECRET_TOO_LARGE'), 'warning');
+        $kept = $sealed === $stored ? $sealed
+            : OptionSecretCipher::choose(self::parameters($input, ''), self::OPTION, $sealed, $stored, self::RESERVE);
 
-            return $stored;
+        if ($kept !== $sealed) {
+            Factory::getApplication()->enqueueMessage(Text::_('COM_APPOINTMENTS_CONFERENCE_JWT_SECRET_TOO_LARGE'), 'warning');
         }
 
-        return $sealed;
+        return $kept;
+    }
+
+    /**
+     * Refuses a save whose options would not fit their database column, whichever value filter()
+     * kept for the secret: the form is shown again with a message and nothing is written, instead
+     * of a save the database refuses or cuts off. $value and $input are the filtered values, as
+     * they would be stored.
+     */
+    public function validate($value, $group = null, ?Registry $input = null)
+    {
+        $valid = parent::validate($value, $group, $input);
+
+        if ($valid === true && !OptionSecretCipher::fits(self::parameters($input, is_string($value) ? $value : ''))) {
+            return new \UnexpectedValueException(Text::_('COM_APPOINTMENTS_CONFERENCE_OPTIONS_TOO_LARGE'));
+        }
+
+        return $valid;
     }
 
     /**
