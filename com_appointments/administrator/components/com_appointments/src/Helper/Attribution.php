@@ -708,7 +708,14 @@ final class Attribution
             $text = preg_match_all(self::UTF8_CHARACTER, $text, $characters) > 0 ? implode('', $characters[0]) : '';
         }
 
-        return preg_replace($spaces ? '/' . self::INVISIBLE . '+/u' : '/(?:' . self::INVISIBLE . '|\p{Z})+/u', '', $text);
+        if ($spaces) {
+            // A tab or a line break ends a notation like a space does: it is read as one.
+            $text = preg_replace('/[\t\n\x0B\f\r\x{85}]/u', ' ', $text);
+
+            return $text === null ? null : preg_replace('/' . self::INVISIBLE . '+/u', '', $text);
+        }
+
+        return preg_replace('/(?:' . self::INVISIBLE . '|\p{Z})+/u', '', $text);
     }
 
     /**
@@ -758,6 +765,9 @@ final class Attribution
             return preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
                 static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
         }
+
+        // «&amp» is a reference without its semicolon too, as browsers read it.
+        $value = preg_replace('/&amp(?![a-z0-9;])/i', '&', $value) ?? $value;
 
         // The numeric references are kept from PHP's decoder: step 2 opens them, completely.
         return str_replace("\u{E000}", '&#', html_entity_decode(str_replace('&#', "\u{E000}", $value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
