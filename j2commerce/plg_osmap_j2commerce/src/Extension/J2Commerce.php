@@ -929,7 +929,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $hasChild[(int) $category->parent_id] = true;
         }
 
-        foreach ($this->productRows as $product) {
+        // The router looks the alias up among every product of the category,
+        // published or not, so the same rows are read here and not the
+        // published products of the sitemap.
+        foreach ($parentIsProductList ? $this->loadRoutedProductAliases($rootCat) : [] as $product) {
             $productAliases[(int) ($product->catid ?? 0)][(string) ($product->alias ?? '')] = true;
         }
 
@@ -1375,6 +1378,31 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             ->order($db->quoteName('a.title') . ' ASC');
         $this->applyPublicationWindow($query);
         $this->applyCategoryVisibility($query);
+
+        $this->applyCategorySubtreeFilter($query, $catid);
+
+        return $this->safeLoadObjectList($query);
+    }
+
+    /**
+     * Category and alias of every product the router can resolve an address
+     * segment to: the same rows as Router::getProductIdByAliasInCategory(),
+     * which asks for neither the state of the article nor that of the product.
+     *
+     * @return object[]
+     */
+    protected function loadRoutedProductAliases(?int $catid): array
+    {
+        $db    = $this->getDb();
+        $query = $this->createDbQuery()
+            ->select([$db->quoteName('a.catid'), $db->quoteName('a.alias')])
+            ->from($db->quoteName('#__content', 'a'))
+            ->join(
+                'INNER',
+                $db->quoteName($this->productsTable, 'p')
+                . ' ON ' . $db->quoteName('p.product_source_id') . ' = ' . $db->quoteName('a.id')
+                . ' AND ' . $db->quoteName('p.product_source') . ' = ' . $db->quote('com_content')
+            );
 
         $this->applyCategorySubtreeFilter($query, $catid);
 

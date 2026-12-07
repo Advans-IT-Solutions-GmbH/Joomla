@@ -161,6 +161,14 @@ class PluginEmitTest
                 return $this->fixtureProducts;
             }
 
+            /** @var object[] Products the router knows but the sitemap does not list. */
+            public array $fixtureUnlistedProducts = [];
+
+            protected function loadRoutedProductAliases(?int $catid): array
+            {
+                return array_merge($this->fixtureProducts, $this->fixtureUnlistedProducts);
+            }
+
             protected function categoryPath(int $catid): string
             {
                 if ($this->fixtureCategoryPaths === null) {
@@ -1015,8 +1023,9 @@ class PluginEmitTest
                 // shows a product: featured products only when the menu item
                 // says so, and with the language filter on only products in
                 // the language of the page or in "All".
-                $keysFor = function (array $overrides, array $menuParams, ?string $wildcard) use ($ids, $on, $uids): array {
+                $keysFor = function (array $overrides, array $menuParams, ?string $wildcard, array $unlisted = []) use ($ids, $on, $uids): array {
                     $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids, $overrides), true, null, $wildcard);
+                    $routed->fixtureUnlistedProducts = $unlisted;
                     $found  = [];
                     $this->withMenuItem('*', function (int $menuId) use (&$found, $routed, $ids, $on, $uids): bool {
                         $item     = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
@@ -1248,6 +1257,21 @@ class PluginEmitTest
                     return $this->expectLinks(
                         $keysFor(['root' => ['alias' => 'osmapcat-a']], [], ''),
                         ['foreign', 'parent', 'child', 'grandchild', 'menu']
+                    );
+                });
+
+                // The router does not ask whether that product is published.
+                $this->test('Unpublished product in the category above with the alias of a category: the address still resolves to the product, no category node', function () use ($keysFor, $ids) {
+                    return $this->expectLinks(
+                        $keysFor([], [], '', [(object) ['catid' => $ids['root'], 'alias' => 'osmapcat-a']]),
+                        ['foreign', 'parent', 'child', 'grandchild', 'menu']
+                    );
+                });
+
+                $this->test('Product with the alias of a category but in another category: the category keeps its node', function () use ($keysFor, $ids, $allKeys) {
+                    return $this->expectLinks(
+                        $keysFor([], [], '', [(object) ['catid' => $ids['parent'], 'alias' => 'osmapcat-a']]),
+                        $allKeys
                     );
                 });
 
