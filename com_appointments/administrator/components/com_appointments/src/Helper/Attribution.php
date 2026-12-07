@@ -69,7 +69,15 @@ final class Attribution
      * digits. {@see self::personal()} reads each of them as one letter there and sees what they
      * stand for in the next layer.
      */
-    private const ESCAPES = '/(?:%u|\\\\u)[0-9a-f]{4}|\\\\u\{[0-9a-f]{1,6}\}|\\\\x[0-9a-f]{2}|%[0-9a-f]{2}|&#(?:x[0-9a-f]+|[0-9]+);?/i';
+    private const ESCAPES = '/(?:%u|\\\\u)[0-9a-f]{4}|\\\\u\{0*[0-9a-f]{1,6}\}|\\\\x[0-9a-f]{2}|%[0-9a-f]{2}|&#(?:x[0-9a-f]+|[0-9]+);?/i';
+
+    /**
+     * A character that shows nothing and can therefore stand between the characters of an address,
+     * a number or a notation: control and format characters, unassigned and private code points,
+     * every combining mark (among them the variation selectors and the combining grapheme joiner)
+     * and the fillers that count as letters.
+     */
+    private const INVISIBLE = '[\p{C}\p{M}\x{115F}\x{1160}\x{3164}\x{FFA0}]';
 
     /** How many layers of encoding {@see self::personal()} opens before it gives up and reports personal data. */
     private const DECODE_ROUNDS = 5;
@@ -648,7 +656,7 @@ final class Attribution
     /**
      * A text without what an address, a number or a notation of an encoding can be split by: bytes
      * that are no valid UTF-8 (decoding can produce them, the valid characters around them stay),
-     * control, format and other invisible characters and, without $spaces, every kind of space:
+     * control, format and other invisible characters ({@see self::INVISIBLE}) and, without $spaces, every kind of space:
      * «%4 0» is then read as «%40». Null when the text cannot be read.
      */
     private static function bare(string $text, bool $spaces): ?string
@@ -657,7 +665,7 @@ final class Attribution
             $text = preg_match_all(self::UTF8_CHARACTER, $text, $characters) > 0 ? implode('', $characters[0]) : '';
         }
 
-        return preg_replace($spaces ? '/\p{C}+/u' : '/[\p{C}\p{Z}]+/u', '', $text);
+        return preg_replace($spaces ? '/' . self::INVISIBLE . '+/u' : '/(?:' . self::INVISIBLE . '|\p{Z})+/u', '', $text);
     }
 
     /**
@@ -668,7 +676,7 @@ final class Attribution
      * Numeric references are opened here, with or without their semicolon and for every code point:
      * PHP's own decoder leaves those of control characters as they are, which would keep
      * «099&#10;123» apart. A code point that does not exist yields nothing, and so does a named
-     * reference no decoder knows, which is left over at the end.
+     * reference no decoder knows.
      */
     private static function decodeLayer(string $value, bool &$half): string
     {
@@ -681,7 +689,7 @@ final class Attribution
             return $character === false ? '' : $character;
         };
         $value = preg_replace_callback(
-            '/(?:%u|\\\\u)(d[89ab][0-9a-f]{2})(?:%u|\\\\u)(d[c-f][0-9a-f]{2})|\\\\u\{([0-9a-f]{1,6})\}|(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
+            '/(?:%u|\\\\u)(d[89ab][0-9a-f]{2})(?:%u|\\\\u)(d[c-f][0-9a-f]{2})|\\\\u\{0*([0-9a-f]{1,6})\}|(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
             static function (array $match) use ($character): string {
                 if ($match[1] !== '') {
                     return $character(dechex(0x10000 + ((hexdec($match[1]) - 0xD800) << 10) + hexdec($match[2]) - 0xDC00), 16);
@@ -696,7 +704,10 @@ final class Attribution
             static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
         $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-        return preg_replace('/&[a-z0-9]+;/i', '', $value) ?? $value;
+        // What is left is a reference this decoding has laid open («&amp;commat;» is now «&commat;»),
+        // which the next layer opens, or one no decoder knows, which is dropped.
+        return preg_replace_callback('/&[a-z0-9]+;/i',
+            static fn (array $match): string => html_entity_decode($match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8') === $match[0] ? '' : $match[0], $value) ?? $value;
     }
 
     /**
