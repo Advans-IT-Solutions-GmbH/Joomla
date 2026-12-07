@@ -11,6 +11,14 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 LINT = ROOT / "shared" / "tests" / "lang-lint.php"
 VERIFY = ROOT / "shared" / "build" / "verify-package.sh"
+INSTALLER = ROOT / "shared" / "installer"
+# The two retired entry points are not shipped (shared/build/prepare-installer.php).
+INSTALLER_FILES = sorted(
+    path.relative_to(INSTALLER).as_posix()
+    for path in INSTALLER.rglob("*")
+    if path.is_file() and path.relative_to(INSTALLER).as_posix() not in ("approve.php", "export-backup.php")
+)
+INSTALLED_COPY = "administrator/components/com_example/advansinstaller/"
 TAGS = ("de-DE", "en-GB", "fr-FR")
 
 
@@ -155,9 +163,25 @@ with tempfile.TemporaryDirectory(prefix="joomla-language-") as directory:
     archive = fixture / "example_1.0.0.zip"
     # Git Bash understands drive-letter paths with forward slashes too.
     verify_command = ["bash", str(VERIFY).replace(os.sep, "/")]
-    for kind in ("valid", "missing", "swiss", "unsupported", "three-letter", "nested", "empty", "bundled", "bundled-missing"):
+    # installer*: a script.php that loads the shared installer from the folder next to it. The copy
+    # a component installs into its administrator folder is complete in each of these archives; what
+    # differs is the copy next to script.php, which is the one the installation loads.
+    for kind in ("valid", "missing", "swiss", "unsupported", "three-letter", "nested", "empty", "bundled", "bundled-missing",
+                 "installer", "installer-root-missing", "installer-root-incomplete", "installer-absent", "installer-not-loaded"):
         with zipfile.ZipFile(archive, "w") as package:
             package.writestr("index.html", b"")
+            if kind.startswith("installer"):
+                package.writestr(
+                    "script.php",
+                    "<?php\n// No installer support.\n" if kind == "installer-not-loaded" else
+                    "<?php\nrequire_once __DIR__ . '/advansinstaller/load.php';\n",
+                )
+                for name in INSTALLER_FILES:
+                    content = (INSTALLER / name).read_bytes()
+                    if kind != "installer-absent":
+                        package.writestr(INSTALLED_COPY + name, content)
+                    if kind == "installer" or (kind == "installer-root-incomplete" and name != "load.php"):
+                        package.writestr("advansinstaller/" + name, content)
             if kind != "empty":
                 package.writestr("example.xml", xml.replace(
                     "</extension>", "<files><folder>plugins</folder></files></extension>"
@@ -188,8 +212,12 @@ with tempfile.TemporaryDirectory(prefix="joomla-language-") as directory:
         check(
             verify_command,
             fixture,
-            kind in ("valid", "bundled"),
+            kind in ("valid", "bundled", "installer", "installer-not-loaded"),
             "Verified de-DE/en-GB/fr-FR counterparts" if kind in ("valid", "bundled") else
+            "Verified 2 complete shared installer copies" if kind == "installer" else
+            "Verified 1 complete shared installer copies" if kind == "installer-not-loaded" else
+            "shared installer file missing: advansinstaller/load.php" if kind == "installer-root-incomplete" else
+            "script.php loads the shared installer, but the package has no copy next to it" if kind.startswith("installer") else
             "no language files found for extension manifest" if kind == "bundled-missing" else
             "contains no language files" if kind == "empty" else
             "contains an unsupported language folder" if kind in ("swiss", "unsupported", "three-letter") else

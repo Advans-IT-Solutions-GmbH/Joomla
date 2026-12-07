@@ -285,7 +285,9 @@ missing named mail placeholders, empty bodies, omitted entire manifest file fami
 bundled-plugin files, an unlabelled Options or parameter fieldset, a fieldset key defined only in
 the `.sys.ini` or not at all, a missing Options title key, an undefined foreign fieldset key, a
 parameter fieldset key that only a sibling plugin's file defines and the build-staged system-check
-fieldset). Shared Path Coverage runs these regressions on PHP 8.1.
+fieldset). It also checks the shared installer in the archive: a `script.php` that loads it needs
+the complete copy next to it, and the copy a component installs into its administrator folder does
+not stand in for a missing one. Shared Path Coverage runs these regressions on PHP 8.1.
 
 Mail coverage belongs in the sender's existing CI suites. Appointments checks all 25 purposes in
 all three languages (subject, text and generated HTML), actual booking MIME for separate invitee
