@@ -18,6 +18,13 @@
  * product URL to resolve directly with HTTP 200 and without a 301 redirect
  * (issue #185). The J5 SEF stack installs no language pack, so it asserts URL
  * generation only and logs the live status for diagnostics.
+ *
+ * On J6 the suite then builds a small real shop (product list menu item with
+ * a category, subcategories with and without products) and proves the category
+ * pages of the plugin option "category_nodes" against the running shop: every
+ * category address of the sitemap answers 200 without a redirect, lists the
+ * expected product and is the address the shop itself leads to, see
+ * assertCategoryPages().
  */
 define('_JEXEC', 1);
 
@@ -281,6 +288,10 @@ class SitemapHttpSefTest
 
         $this->assertPluginEmitsThePrefix();
 
+        if ($this->isJ6) {
+            $this->assertCategoryPages($root);
+        }
+
         echo "\n=== SEF Sitemap HTTP Test Summary ===\n";
         echo "Passed: {$this->passed}, Failed: {$this->failed}\n";
         return $this->failed === 0;
@@ -387,6 +398,484 @@ class SitemapHttpSefTest
     }
 
     /**
+     * Category pages over HTTP on a real J2Commerce 6 shop fixture (J6 only).
+     *
+     * The plugin derives the address of a category page from the menu rows, by
+     * the rules of the shop router. This section proves the result against the
+     * running shop instead of against those rules: every category address the
+     * sitemap lists is requested without following redirects, has to answer
+     * 200 and to list the expected product, and has to be the address the shop
+     * itself leads to from the plain, non-SEF link of that category.
+     *
+     * Fixture, built here and removed again:
+     *
+     *   menu item "osmapcat-shop" (main menu, language All), product list of
+     *   └── Osmapcat Root
+     *       ├── Osmapcat A        one product
+     *       ├── Osmapcat Empty    no product
+     *       ├── Osmapcat Clash    one product; a product in the root category
+     *       │                     has the same alias
+     *       └── Osmapcat B        no product of its own
+     *           └── Osmapcat B1   one product
+     *
+     * The site runs with one published content language, the language filter
+     * on and the language code in the URL. No category has a menu item of its
+     * own in the first part; the second part adds a product list menu item of
+     * exactly "Osmapcat A" in a menu that is not part of the sitemap.
+     */
+    private function assertCategoryPages(string $root): void
+    {
+        echo "\n--- Category pages over HTTP (plugin option category_nodes) ---\n";
+
+        $this->bootSiteApplication();
+
+        $db       = $this->db;
+        $restore  = [];
+        $seeded   = [];
+        $option   = 'index.php?option=com_j2commerce';
+        $plugin   = $this->extensionRow('plugin', 'osmap', 'j2commerce');
+        $sef      = $this->extensionRow('plugin', 'system', 'sef');
+        $shopComp = $this->extensionRow('component', '', 'com_j2commerce');
+
+        if ($plugin === null || $shopComp === null) {
+            $this->test('Plugin and shop component rows are available', fn () => false);
+
+            return;
+        }
+
+        try {
+            // One published content language: every other one is unpublished
+            // for the duration of this section.
+            $default = (string) ((json_decode((string) ($this->extensionRow('component', '', 'com_languages')->params ?? ''), true) ?: [])['site'] ?? 'en-GB');
+            $others  = $db->setQuery(
+                $this->query()->select($db->quoteName('lang_id'))->from($db->quoteName('#__languages'))
+                    ->where($db->quoteName('published') . ' = 1')
+                    ->where($db->quoteName('lang_code') . ' <> ' . $db->quote($default))
+            )->loadColumn();
+
+            foreach ($others as $languageId) {
+                $restore[] = fn () => $db->setQuery('UPDATE ' . $db->quoteName('#__languages') . ' SET ' . $db->quoteName('published') . ' = 1 WHERE ' . $db->quoteName('lang_id') . ' = ' . (int) $languageId)->execute();
+                $db->setQuery('UPDATE ' . $db->quoteName('#__languages') . ' SET ' . $db->quoteName('published') . ' = 0 WHERE ' . $db->quoteName('lang_id') . ' = ' . (int) $languageId)->execute();
+            }
+
+            $prefix = osmap_wildcard_url_prefix($db);
+            echo "    (default language {$default}, URL prefix '{$prefix}')\n";
+
+            $this->test('The fixture site carries the language code in the URL', fn () => $prefix !== '');
+
+            // The shop redirects a plain link to the address its router builds
+            // when Joomla enforces SEF URLs; that redirect is the oracle below.
+            if ($sef !== null) {
+                $restore[] = fn () => $this->setExtensionParams((int) $sef->extension_id, (string) $sef->params);
+                $sefParams = json_decode((string) $sef->params, true) ?: [];
+                $sefParams['enforcesef'] = 1;
+                $this->setExtensionParams((int) $sef->extension_id, json_encode($sefParams));
+            }
+
+            $restore[] = fn () => $this->setExtensionParams((int) $plugin->extension_id, (string) $plugin->params);
+
+            // Categories, products and the shop menu item.
+            $cat = [];
+            foreach ([
+                'root'  => [null, 'Osmapcat Root'],
+                'a'     => ['root', 'Osmapcat A'],
+                'empty' => ['root', 'Osmapcat Empty'],
+                'b'     => ['root', 'Osmapcat B'],
+                'b1'    => ['b', 'Osmapcat B1'],
+                'clash' => ['root', 'Osmapcat Clash'],
+            ] as $key => [$parentKey, $title]) {
+                $cat[$key] = $this->seed($seeded, '#__categories', 'id', [
+                    'parent_id' => $parentKey === null ? 1 : $cat[$parentKey], 'extension' => 'com_content',
+                    'title' => $title, 'alias' => strtolower(str_replace(' ', '-', $title)), 'path' => '',
+                    'published' => 1, 'access' => 1, 'language' => '*', 'level' => 1, 'lft' => 0, 'rgt' => 0,
+                    'params' => '{}', 'metadata' => '{}', 'created_user_id' => 42,
+                ]);
+            }
+
+            $rebuildCategories = function () use ($db): void {
+                if (!(new \Joomla\CMS\Table\Category($db))->rebuild()) {
+                    throw new \RuntimeException('Category rebuild failed');
+                }
+            };
+            $rebuildMenu = function () use ($db): void {
+                if (!(new \Joomla\CMS\Table\Menu($db))->rebuild()) {
+                    throw new \RuntimeException('Menu rebuild failed');
+                }
+            };
+            $rebuildCategories();
+
+            // "Osmapcat Clash" is a category with a product, and a product of
+            // the same alias lies directly in the root category: the shop
+            // reads that address as the product.
+            $titles = [
+                'a' => 'Osmapcat Product One', 'b1' => 'Osmapcat Product Two',
+                'clash' => 'Osmapcat Product Three', 'root' => 'Osmapcat Clash',
+            ];
+            foreach ($titles as $key => $title) {
+                $this->seedProduct($seeded, $title, $cat[$key]);
+            }
+
+            $menuRootId = (int) $db->setQuery(
+                $this->query()->select($db->quoteName('id'))->from($db->quoteName('#__menu'))->where($db->quoteName('parent_id') . ' = 0')
+            )->loadResult();
+            $menuItem = fn (string $menutype, string $alias, string $link): array => [
+                'menutype' => $menutype, 'title' => $alias, 'alias' => $alias, 'path' => $alias, 'link' => $link,
+                'type' => 'component', 'published' => 1, 'parent_id' => $menuRootId, 'level' => 1,
+                'component_id' => (int) $shopComp->extension_id, 'language' => '*', 'access' => 1, 'client_id' => 0,
+                'params' => '{}', 'img' => '', 'lft' => 0, 'rgt' => 0, 'home' => 0,
+            ];
+            $this->seed($seeded, '#__menu', 'id', $menuItem('mainmenu', 'osmapcat-shop', $option . '&view=products&catid=' . $cat['root']));
+            $rebuildMenu();
+
+            $shop     = $root . $prefix . '/osmapcat-shop';
+            $expected = [
+                'a'  => $shop . '/osmapcat-a',
+                'b'  => $shop . '/osmapcat-b',
+                'b1' => $shop . '/osmapcat-b/osmapcat-b1',
+            ];
+            // What each category page has to list: its own product, or the one
+            // of its subcategory within the shop's default depth.
+            $lists = ['a' => $titles['a'], 'b' => $titles['b1'], 'b1' => $titles['b1']];
+
+            $sitemapWith = function (?int $value) use ($plugin): array {
+                $params = json_decode((string) $plugin->params, true) ?: [];
+                unset($params['category_nodes']);
+
+                if ($value !== null) {
+                    $params['category_nodes'] = $value;
+                }
+
+                $this->setExtensionParams((int) $plugin->extension_id, json_encode((object) $params));
+
+                // A query parameter of its own per request: the stack enables
+                // every plugin, the page cache included, which would answer
+                // with the sitemap of an earlier state.
+                return $this->extractUrls((string) $this->fetchSitemap('&osmapcat=' . bin2hex(random_bytes(4))));
+            };
+
+            $missing = $sitemapWith(null);
+            $off     = $sitemapWith(0);
+            $on      = $sitemapWith(1);
+
+            echo "    sitemap with the option on:\n";
+            foreach ($on as $url) {
+                echo "      - {$url}\n";
+            }
+
+            $this->test('Option missing: the sitemap lists the shop menu item and no category page', function () use ($missing, $shop, $expected) {
+                return in_array($shop, $missing, true) && array_intersect($missing, $expected) === [];
+            });
+
+            // The product addresses are built as before this option existed;
+            // their live status is logged, not asserted here.
+            foreach ($this->findUrls($missing, '/osmapcat-product-') as $url) {
+                echo "  (info) product address {$url}: " . $this->httpResponse($url)['status'] . "\n";
+            }
+
+            $this->test('Option off: sitemap identical to the sitemap without the option', fn () => $off === $missing && $off !== []);
+
+            $this->test('Option on: exactly the three category pages are added, everything else is unchanged and in the same order', function () use ($on, $off, $expected) {
+                return array_values(array_diff($on, $expected)) === $off
+                    && array_values(array_intersect($on, $expected)) === array_values($expected);
+            });
+
+            $this->test('Option on: the empty category is not listed', fn () => $this->findUrls($on, 'osmapcat-empty') === []);
+
+            $this->test('Option on: the shop menu item itself is listed once', fn () => count(array_keys($on, $shop, true)) === 1);
+
+            $clash         = $shop . '/osmapcat-clash';
+            $clashResponse = $this->httpResponse($clash);
+            echo "  (info) {$clash}: {$clashResponse['status']}\n";
+
+            $this->test('Category with the alias of a product in the category above: the address stays the product, listed once', function () use ($on, $off, $clash) {
+                return count(array_keys($on, $clash, true)) === 1 && count(array_keys($off, $clash, true)) === 1;
+            });
+
+            $this->test('That address shows the product, not the product list of the category', function () use ($clashResponse, $titles) {
+                return $clashResponse['status'] === 200 && !str_contains($clashResponse['body'], $titles['clash']);
+            });
+
+            foreach ($expected as $key => $url) {
+                $this->assertCategoryPage("Category {$key}", $url, $lists[$key], $cat[$key], $prefix, $root);
+            }
+
+            // A product list menu item of exactly "Osmapcat A" in a menu that
+            // is not part of the sitemap: the shop addresses the category by
+            // that menu item, and so does the sitemap.
+            $this->seed($seeded, '#__menu_types', 'id', [
+                'menutype' => 'osmapcat-other', 'title' => 'Osmapcat Other', 'description' => '', 'client_id' => 0,
+            ]);
+            $this->seed($seeded, '#__menu', 'id', $menuItem('osmapcat-other', 'osmapcat-direct', $option . '&view=products&catid=' . $cat['a']));
+            $rebuildMenu();
+
+            $competing = $sitemapWith(1);
+            $direct    = $root . $prefix . '/osmapcat-direct';
+
+            echo "    sitemap with the competing menu item:\n";
+            foreach ($this->findUrls($competing, 'osmapcat-') as $url) {
+                echo "      - {$url}\n";
+            }
+
+            $this->test('Competing product list menu item: the category is listed under that menu item, once', function () use ($competing, $direct, $expected) {
+                return count(array_keys($competing, $direct, true)) === 1 && !in_array($expected['a'], $competing, true);
+            });
+
+            $this->test('Competing product list menu item: the other category pages keep their address', function () use ($competing, $expected) {
+                return in_array($expected['b'], $competing, true) && in_array($expected['b1'], $competing, true);
+            });
+
+            $this->assertCategoryPage('Category a under its own menu item', $direct, $titles['a'], $cat['a'], $prefix, $root);
+
+            // A second product list menu item, on "Osmapcat B": the shop menu
+            // item sits on the root category, this one on a category between
+            // the root and "Osmapcat B1". The shop addresses B1 below the
+            // menu item of the nearest parent category.
+            $this->seed($seeded, '#__menu', 'id', $menuItem('osmapcat-other', 'osmapcat-branch', $option . '&view=products&catid=' . $cat['b']));
+            $rebuildMenu();
+
+            $nested = $sitemapWith(1);
+            $branch = $root . $prefix . '/osmapcat-branch';
+
+            echo "    sitemap with the product list menu item of a parent category:\n";
+            foreach ($this->findUrls($nested, 'osmapcat-') as $url) {
+                echo "      - {$url}\n";
+            }
+
+            $this->test('Product list menu item of a parent category: that category is listed under it, once', function () use ($nested, $branch, $expected) {
+                return count(array_keys($nested, $branch, true)) === 1 && !in_array($expected['b'], $nested, true);
+            });
+
+            $this->test('Product list menu item of a parent category: the category below is listed under it, once', function () use ($nested, $branch, $expected) {
+                return count(array_keys($nested, $branch . '/osmapcat-b1', true)) === 1 && !in_array($expected['b1'], $nested, true);
+            });
+
+            $this->assertCategoryPage('Category b under its own menu item', $branch, $titles['b1'], $cat['b'], $prefix, $root);
+            $this->assertCategoryPage('Category b1 below the menu item of its parent category', $branch . '/osmapcat-b1', $titles['b1'], $cat['b1'], $prefix, $root);
+        } catch (\Throwable $e) {
+            $this->test('Category page fixture: ' . $e->getMessage(), fn () => false);
+        } finally {
+            foreach (array_reverse($seeded) as [$table, $key, $id]) {
+                $db->setQuery('DELETE FROM ' . $db->quoteName($table) . ' WHERE ' . $db->quoteName($key) . ' = ' . (int) $id)->execute();
+            }
+
+            foreach (array_reverse($restore) as $undo) {
+                $undo();
+            }
+
+            try {
+                (new \Joomla\CMS\Table\Category($db))->rebuild();
+                (new \Joomla\CMS\Table\Menu($db))->rebuild();
+            } catch (\Throwable $e) {
+                echo "    (rebuild after cleanup failed: {$e->getMessage()})\n";
+            }
+        }
+    }
+
+    /**
+     * One category address from the sitemap against the running shop: 200
+     * without a redirect, the expected product on the page, a canonical link
+     * (when the page has one) that points at the page itself, and the same
+     * address as the one the shop leads to from the plain link of the category.
+     */
+    private function assertCategoryPage(string $label, string $url, string $product, int $catid, string $prefix, string $root): void
+    {
+        $response = $this->httpResponse($url);
+        echo "  (info) {$label}: {$url} -> {$response['status']}"
+            . ($response['location'] !== null ? " -> {$response['location']}" : '') . "\n";
+
+        $this->test("{$label}: address answers 200 without a redirect", function () use ($response) {
+            return $response['status'] === 200 && $response['location'] === null;
+        });
+
+        $this->test("{$label}: the page lists the expected product", function () use ($response, $product) {
+            $found = str_contains($response['body'], $product);
+
+            if (!$found) {
+                echo "    (page body, first 600 characters of the text: "
+                    . substr(trim(preg_replace('/\s+/', ' ', strip_tags($response['body']))), 0, 600) . ")\n";
+            }
+
+            return $found;
+        });
+
+        $canonical = null;
+        if (preg_match('#<link[^>]+rel=["\']canonical["\'][^>]*>#i', $response['body'], $tag)
+            && preg_match('#href=["\']([^"\']+)["\']#i', $tag[0], $href)) {
+            $canonical = html_entity_decode($href[1], ENT_QUOTES, 'UTF-8');
+        }
+        echo "    (canonical: " . ($canonical ?? 'none') . ")\n";
+
+        $this->test("{$label}: a canonical link, when present, points at the page itself", function () use ($canonical, $url) {
+            return $canonical === null || rtrim($canonical, '/') === $url;
+        });
+
+        // The shop's own address: the plain link of the category, followed
+        // until the shop answers. With enforced SEF URLs Joomla redirects it to
+        // the address the shop router builds.
+        $own  = $root . '/index.php?option=com_j2commerce&view=products&catid=' . $catid . '&lang=' . ltrim($prefix, '/');
+        $hops = [];
+
+        for ($i = 0; $i < 5; $i++) {
+            $step   = $this->httpResponse($own);
+            $hops[] = $own . ' [' . $step['status'] . ']';
+
+            if ($step['status'] < 300 || $step['status'] >= 400 || $step['location'] === null) {
+                break;
+            }
+
+            $own = str_starts_with($step['location'], 'http') ? $step['location'] : $root . '/' . ltrim($step['location'], '/');
+        }
+        echo "    (shop's own address: " . implode(' -> ', $hops) . ")\n";
+
+        $this->test("{$label}: it is the address the shop itself leads to", function () use ($own, $url) {
+            return rtrim($own, '/') === $url;
+        });
+    }
+
+    /**
+     * Inserts a row with a safe value for every NOT NULL column without a
+     * default, records it for the cleanup and returns its id.
+     */
+    private function seed(array &$seeded, string $table, string $key, array $values): int
+    {
+        $columns = $this->db->getTableColumns($table, false);
+        $now     = Factory::getDate('-1 day')->toSql();
+        $row     = [];
+
+        foreach ($columns as $name => $info) {
+            $extra = strtolower((string) ($info->Extra ?? ''));
+
+            if (str_contains($extra, 'auto_increment') || strtoupper((string) ($info->Null ?? 'YES')) === 'YES' || ($info->Default ?? null) !== null) {
+                continue;
+            }
+
+            $type = strtolower((string) ($info->Type ?? 'varchar'));
+
+            if (preg_match('/^(tinyint|smallint|mediumint|int|bigint|decimal|numeric|float|double|bit|year)/', $type)) {
+                $row[$name] = 0;
+            } elseif (str_starts_with($type, 'date') || str_starts_with($type, 'timestamp')) {
+                $row[$name] = $now;
+            } elseif (str_starts_with($type, 'enum') && preg_match("/^enum\\('([^']*)'/i", (string) $info->Type, $m)) {
+                $row[$name] = $m[1];
+            } else {
+                $row[$name] = '';
+            }
+        }
+
+        foreach ($values as $name => $value) {
+            if (isset($columns[$name])) {
+                $row[$name] = $value;
+            }
+        }
+
+        $row = (object) $row;
+        $this->db->insertObject($table, $row, $key);
+
+        $id       = (int) $row->$key;
+        $seeded[] = [$table, $key, $id];
+
+        return $id;
+    }
+
+    /**
+     * A published article with an enabled, visible shop product and its master
+     * variant, which is what the shop needs to list and render a product.
+     */
+    private function seedProduct(array &$seeded, string $title, int $catid): void
+    {
+        $now       = Factory::getDate('-1 day')->toSql();
+        $articleId = $this->seed($seeded, '#__content', 'id', [
+            'title' => $title, 'alias' => strtolower(str_replace(' ', '-', $title)), 'introtext' => '<p>' . $title . '</p>',
+            'fulltext' => '', 'state' => 1, 'catid' => $catid, 'created' => $now, 'created_by' => 42, 'modified' => $now,
+            'publish_up' => $now, 'access' => 1, 'language' => '*', 'metadata' => '{}', 'attribs' => '{}', 'images' => '{}',
+            'urls' => '{}', 'featured' => 0, 'version' => 1,
+        ]);
+        $productId = $this->seed($seeded, '#__j2commerce_products', 'j2commerce_product_id', [
+            'product_source_id' => $articleId, 'product_source' => 'com_content', 'product_type' => 'simple',
+            'visibility' => 1, 'enabled' => 1, 'taxprofile_id' => 0, 'params' => '{}', 'created_on' => $now, 'modified_on' => $now,
+        ]);
+        $variantId = $this->seed($seeded, '#__j2commerce_variants', 'j2commerce_variant_id', [
+            'product_id' => $productId, 'is_master' => 1, 'sku' => 'OSMAPCAT-' . $productId, 'price' => 10,
+            'manage_stock' => 0, 'availability' => 1, 'allow_backorder' => 0, 'quantity_restriction' => 0, 'shipping' => 0,
+            'params' => '{}', 'created_on' => $now, 'modified_on' => $now,
+        ]);
+
+        if (in_array($this->db->getPrefix() . 'j2commerce_productquantities', $this->db->getTableList(), true)) {
+            $this->seed($seeded, '#__j2commerce_productquantities', 'j2commerce_productquantity_id', [
+                'variant_id' => $variantId, 'quantity' => 10,
+            ]);
+        }
+    }
+
+    /**
+     * A site application for this CLI process, which Joomla's table classes
+     * need for the nested-set rebuilds. Built the way the fixture script of
+     * this stack builds it (docker-entrypoint-j6.sh).
+     */
+    private function bootSiteApplication(): void
+    {
+        try {
+            if (Factory::getApplication() !== null) {
+                return;
+            }
+        } catch (\Throwable $e) {
+            // None yet.
+        }
+
+        $container = Factory::getContainer();
+        $input     = null;
+
+        foreach (['Joomla\\CMS\\Input\\Input', 'Joomla\\Input\\Input'] as $inputClass) {
+            try {
+                if ($container->has($inputClass)) {
+                    $input = $container->get($inputClass);
+                    break;
+                }
+            } catch (\Throwable $e) {
+                // Try the next candidate.
+            }
+        }
+
+        $app = new \Joomla\CMS\Application\SiteApplication($input, $container->get('config'), null, $container);
+        $app->setDispatcher($container->get(\Joomla\Event\DispatcherInterface::class));
+        Factory::$application = $app;
+    }
+
+    private function query()
+    {
+        return method_exists($this->db, 'createQuery') ? $this->db->createQuery() : $this->db->getQuery(true);
+    }
+
+    /**
+     * extension_id and params of one #__extensions row. Null when it is absent.
+     */
+    private function extensionRow(string $type, string $folder, string $element): ?object
+    {
+        $db    = $this->db;
+        $query = $this->query()
+            ->select([$db->quoteName('extension_id'), $db->quoteName('params')])
+            ->from($db->quoteName('#__extensions'))
+            ->where($db->quoteName('type') . ' = ' . $db->quote($type))
+            ->where($db->quoteName('element') . ' = ' . $db->quote($element));
+
+        if ($folder !== '') {
+            $query->where($db->quoteName('folder') . ' = ' . $db->quote($folder));
+        }
+
+        return $db->setQuery($query)->loadObject() ?: null;
+    }
+
+    private function setExtensionParams(int $extensionId, string $params): void
+    {
+        $db = $this->db;
+        $db->setQuery(
+            $this->query()->update($db->quoteName('#__extensions'))
+                ->set($db->quoteName('params') . ' = ' . $db->quote($params))
+                ->where($db->quoteName('extension_id') . ' = ' . $extensionId)
+        )->execute();
+    }
+
+    /**
      * The language of a menu row, as the fixture wrote it. Null when the row is absent.
      */
     private function menuLanguage(int $id): ?string
@@ -427,7 +916,7 @@ class SitemapHttpSefTest
      * after a 301 canonicalisation hop. Returns status 0 when the host is
      * unreachable.
      *
-     * @return array{status:int, location:?string}
+     * @return array{status:int, location:?string, body:string}
      */
     private function httpResponse(string $url): array
     {
@@ -448,7 +937,7 @@ class SitemapHttpSefTest
         $body = @file_get_contents($url, false, $ctx);
 
         if ($body === false && empty($http_response_header)) {
-            return ['status' => 0, 'location' => null];
+            return ['status' => 0, 'location' => null, 'body' => ''];
         }
 
         foreach (($http_response_header ?? []) as $header) {
@@ -460,7 +949,7 @@ class SitemapHttpSefTest
             }
         }
 
-        return ['status' => $status, 'location' => $location];
+        return ['status' => $status, 'location' => $location, 'body' => (string) $body];
     }
 
     private function baseFromUrls(array $urls): ?string
@@ -473,7 +962,7 @@ class SitemapHttpSefTest
         return null;
     }
 
-    private function fetchSitemap(): ?string
+    private function fetchSitemap(string $suffix = ''): ?string
     {
         for ($i = 0; $i < 6; $i++) {
             $ctx = stream_context_create(['http' => [
@@ -481,7 +970,7 @@ class SitemapHttpSefTest
                 'follow_location' => 1,
                 'ignore_errors'   => true,
             ]]);
-            $body = @file_get_contents($this->sitemapUrl, false, $ctx);
+            $body = @file_get_contents($this->sitemapUrl . $suffix, false, $ctx);
             if ($body !== false && strlen($body) > 0) {
                 return $body;
             }

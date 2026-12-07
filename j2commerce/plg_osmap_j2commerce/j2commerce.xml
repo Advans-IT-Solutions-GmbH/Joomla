@@ -63,6 +63,51 @@
                     <option value="yearly">yearly</option>
                     <option value="never">never</option>
                 </field>
+                <field
+                    name="category_nodes"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="0"
+                    filter="integer"
+                    label="PLG_OSMAP_J2COMMERCE_CATEGORY_NODES_LABEL"
+                    description="PLG_OSMAP_J2COMMERCE_CATEGORY_NODES_DESC">
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field
+                    name="category_priority"
+                    type="list"
+                    default="0.7"
+                    showon="category_nodes:1"
+                    label="PLG_OSMAP_J2COMMERCE_CATEGORY_PRIORITY_LABEL"
+                    description="PLG_OSMAP_J2COMMERCE_CATEGORY_PRIORITY_DESC">
+                    <option value="0.0">0.0</option>
+                    <option value="0.1">0.1</option>
+                    <option value="0.2">0.2</option>
+                    <option value="0.3">0.3</option>
+                    <option value="0.4">0.4</option>
+                    <option value="0.5">0.5</option>
+                    <option value="0.6">0.6</option>
+                    <option value="0.7">0.7</option>
+                    <option value="0.8">0.8</option>
+                    <option value="0.9">0.9</option>
+                    <option value="1.0">1.0</option>
+                </field>
+                <field
+                    name="category_changefreq"
+                    type="list"
+                    default="weekly"
+                    showon="category_nodes:1"
+                    label="PLG_OSMAP_J2COMMERCE_CATEGORY_CHANGEFREQ_LABEL"
+                    description="PLG_OSMAP_J2COMMERCE_CATEGORY_CHANGEFREQ_DESC">
+                    <option value="always">always</option>
+                    <option value="hourly">hourly</option>
+                    <option value="daily">daily</option>
+                    <option value="weekly">weekly</option>
+                    <option value="monthly">monthly</option>
+                    <option value="yearly">yearly</option>
+                    <option value="never">never</option>
+                </field>
             </fieldset>
             <fieldset name="help" label="PLG_OSMAP_J2COMMERCE_HELP_TAB">
                 <field name="helppage" type="helppage" hiddenLabel="true">
@@ -108,11 +153,26 @@
                         </ul>
                         <note>PLG_OSMAP_J2COMMERCE_HELP_CONTENT_NOTE</note>
                     </section>
+                    <section title="PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_TITLE">
+                        <p>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_P1</p>
+                        <ul>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_LI1</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_LI2</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_LI3</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_LI4</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_LI5</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_LI6</li>
+                        </ul>
+                        <note>PLG_OSMAP_J2COMMERCE_HELP_CATEGORIES_NOTE</note>
+                    </section>
                     <section title="PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_TITLE">
                         <p>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_P1</p>
                         <ul>
                             <li>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_LI1</li>
                             <li>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_LI2</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_LI3</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_LI4</li>
+                            <li>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_LI5</li>
                         </ul>
                         <note>PLG_OSMAP_J2COMMERCE_HELP_SETTINGS_NOTE</note>
                     </section>
