@@ -738,8 +738,9 @@ namespace {
         'the name step reads one search page and at most 10 leads, then stops with its own reason');
     $limitTask = (new Client(new Profile(['key' => 'limit', 'origin' => 'https://api.close.test', 'eventtypes' => [1], 'review_task' => '1']),
         static fn (): array => ['code' => 200, 'data' => ['id' => 'lead_x', 'name' => 'X AG']]))
-        ->task(['event_title' => 'Call', 'match_rule' => Client::MATCH_NAME_LIMIT, 'match_candidates' => ''], 'lead_x', 'cont_x', static fn (string $key): string => $key);
-    $check($limitTask['text'] === "COM_APPOINTMENTS_CLOSE_TASK_TEXT\nCOM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT",
+        ->task(['event_title' => 'Call', 'match_rule' => Client::MATCH_NAME_LIMIT, 'match_candidates' => ''], 'lead_x', 'cont_x',
+            str_repeat('ab', 32), static fn (string $key): string => $key);
+    $check($limitTask['text'] === "COM_APPOINTMENTS_CLOSE_TASK_TEXT\nCOM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT\nCOM_APPOINTMENTS_CLOSE_NOTE_UID: " . str_repeat('ab', 32),
         'the review task names the bounded name step as its reason');
     $check(!str_contains(json_encode($all()), 'NEVER_'), 'the matching sends no unlisted answer, guest or conference capability');
 
@@ -1576,11 +1577,12 @@ namespace {
         'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATE' => 'Possible duplicate: lead %s',
         'COM_APPOINTMENTS_CLOSE_TASK_DUPLICATES' => 'Possible duplicates: leads %s'][$key] ?? $key;
     $direct = new Client(new Profile($profileFull), static fn (string $method, string $path, ?array $payload): array => $fullClose->handle($method, $path, $payload));
-    $task = $direct->task(['event_title' => 'First call', 'match_candidates' => 'lead_twoa,lead_missing'], 'lead_twob', 'cont_twob', $taskText);
-    $check($task['text'] === "Check new booking: First call\nPossible duplicates: leads Two A AG (lead_twoa), lead_missing",
+    $taskUid = str_repeat('cd', 32);
+    $task = $direct->task(['event_title' => 'First call', 'match_candidates' => 'lead_twoa,lead_missing'], 'lead_twob', 'cont_twob', $taskUid, $taskText);
+    $check($task['text'] === "Check new booking: First call\nPossible duplicates: leads Two A AG (lead_twoa), lead_missing\nCOM_APPOINTMENTS_CLOSE_NOTE_UID: " . $taskUid,
         'the task names each possible duplicate with its lead name, an unreadable lead by its ID');
-    $task = $direct->task(['event_title' => 'First call', 'match_candidates' => 'lead_twoa'], 'lead_twob', 'cont_twob', $taskText);
-    $check($task['text'] === "Check new booking: First call\nPossible duplicate: lead Two A AG (lead_twoa)",
+    $task = $direct->task(['event_title' => 'First call', 'match_candidates' => 'lead_twoa'], 'lead_twob', 'cont_twob', $taskUid, $taskText);
+    $check($task['text'] === "Check new booking: First call\nPossible duplicate: lead Two A AG (lead_twoa)\nCOM_APPOINTMENTS_CLOSE_NOTE_UID: " . $taskUid,
         'one possible duplicate is named in the singular');
 
     // No person and no domain, but a lead with a similar name: a new lead, the similar one named in the note.
@@ -1615,6 +1617,33 @@ namespace {
     $check($state(87)['state'] === 'uncertain' && $state(87)['operation'] === 'create_task' && $state(87)['activity_id'] === ''
         && $fullClose->count('POST', '/api/v1/task/') === $tasks, 'an uncertain task creation blocks the note and is never repeated');
     $created = array_values(array_filter(array_keys($fullClose->objects), static fn (string $id): bool => str_starts_with($id, 'task_')));
+    // The task carries the booking UID as its last line: lead and contact alone would also match the
+    // review task of another booking of the same person, or any other task on that lead and contact.
+    $task87 = $fullClose->objects[end($created)];
+    $uid87 = $fullBooking(87, 'd@muster-new87.test', [])['uid'];
+    $check(str_ends_with((string) $task87['text'], "\nCOM_APPOINTMENTS_CLOSE_NOTE_UID: " . $uid87), 'the review task ends with the UID of its booking');
+    $fullClose->objects['task_fullother87'] = ['id' => 'task_fullother87',
+        'text' => str_replace($uid87, $fullBooking(86, 'd@muster-new87.test', [])['uid'], (string) $task87['text'])] + $task87;
+    $fullClose->objects['task_fullplain87'] = ['id' => 'task_fullplain87', 'text' => 'Call back'] + $task87;
+    $fullClose->objects['task_fulllonger87'] = ['id' => 'task_fulllonger87', 'text' => 'UID: a' . $uid87] + $task87;
+    $fullClose->objects['task_fulllead87'] = ['id' => 'task_fulllead87', 'lead_id' => 'lead_fullknown'] + $task87;
+    foreach (['task_fullother87' => 'the review task of another booking on the same lead and contact',
+        'task_fullplain87' => 'a task without a booking UID on the same lead and contact',
+        'task_fulllonger87' => 'a task whose text only contains the UID inside a longer value',
+        'task_fulllead87' => 'a task with the UID on another lead'] as $foreign => $label) {
+        try { $queue->reconcile(87, $foreign); $check(false, 'reconciliation rejects ' . $label); }
+        catch (\RuntimeException $e) {
+            $check($state(87)['state'] === 'uncertain' && (string) $state(87)['task_id'] === '', 'reconciliation rejects ' . $label);
+        }
+        unset($fullClose->objects[$foreign]);
+    }
+    $longTask = $client->task(['event_title' => str_repeat('Long title ', 600)], 'lead_a', 'cont_a', $uid87, $taskText);
+    $check(mb_strlen($longTask['text']) <= 5000 && mb_strlen($longTask['text']) > 4980 && str_ends_with($longTask['text'], "\nCOM_APPOINTMENTS_CLOSE_NOTE_UID: " . $uid87)
+        && Client::taskMatches(['id' => 'task_a'] + $longTask, 'task_a', 'lead_a', 'cont_a', $uid87)
+        && !Client::taskMatches(['id' => 'task_a'] + $longTask, 'task_a', 'lead_a', 'cont_a', ''),
+        'a long task text is cut before the booking UID, never through it');
+    try { $client->task([], 'lead_a', 'cont_a', 'not-a-uid', static fn (string $key): string => $key); $check(false, 'a task needs a booking UID'); }
+    catch (DeliveryException $e) { $check($e->state === 'blocked' && $e->reason === 'booking_data', 'a task without a valid booking UID is never built'); }
     $queue->reconcile(87, end($created));
     $queue->run();
     $check($state(87)['state'] === 'done' && $state(87)['task_id'] === end($created) && $fullClose->count('POST', '/api/v1/task/') === $tasks
@@ -1695,6 +1724,29 @@ namespace {
         && $fullClose->count('POST', '/api/v1/task/') === $tasks && (string) $state(89)['task_id'] === ''
         && str_contains($fullNote(89), 'Message: Hi') && !str_contains($fullNote(89), 'NEVER_EXPORT'),
         'without the options no task, no domain matching, and only mapped or selected answers in the note');
+
+    // 'Lead fields from answers' with a choices field: a value the field refuses is left out of the lead
+    // and logged as still being in the note, so the note lists these answers without "all answers" too.
+    $fullClose->leadFields['cf_region'] = false;
+    $fullClose->choices['cf_region'] = ['North', 'South'];
+    $params->values['close_profiles']['close_profiles4'] = array_replace($profileFull, ['review_task' => '0', 'match_domain' => '0',
+        'note_all_answers' => '0', 'lead_answers' => '{"13":"cf_region"}']);
+    \Joomla\CMS\Log\Log::$entries = [];
+    $enrol($fullBooking(105, 'h@muster-region105.test', ['71' => 'Region West AG', '13' => 'West']));
+    $enrol($fullBooking(106, 'i@muster-region106.test', ['71' => 'Region North AG', '13' => 'North']));
+    $queue->run();
+    $lead105 = $fullClose->objects[$state(105)['lead_id']] ?? [];
+    $lead106 = $fullClose->objects[$state(106)['lead_id']] ?? [];
+    $check($state(105)['state'] === 'done' && ($lead105['name'] ?? '') === 'Region West AG' && !array_key_exists('custom.cf_region', $lead105)
+        && count(array_filter(\Joomla\CMS\Log\Log::$entries, static fn (string $entry): bool => str_contains($entry, 'cf_region')
+            && str_contains($entry, 'booking 105') && str_contains($entry, 'the note still has it') && !str_contains($entry, 'West'))) === 1,
+        'a lead answer that is no choice of its field is left out of the lead and logged without its value');
+    $check(str_contains($fullNote(105), 'Topic: West') && !str_contains($fullNote(105), 'NEVER_EXPORT'),
+        'the note keeps the lead answer its field refused, without "all answers in the note"');
+    $check($state(106)['state'] === 'done' && ($lead106['custom.cf_region'] ?? null) === 'North' && str_contains($fullNote(106), 'Topic: North')
+        && !str_contains($fullNote(106), 'NEVER_EXPORT'), 'an accepted lead answer fills its field and is listed in the note as well');
+    unset($fullClose->leadFields['cf_region'], $fullClose->choices['cf_region']);
+    $params->values['close_profiles']['close_profiles4'] = array_replace($profileFull, ['review_task' => '0', 'match_domain' => '0', 'note_all_answers' => '0']);
     $fullWrites = array_filter($fullClose->requests, static fn (array $r): bool => $r[0] !== 'GET');
     $check(array_filter($fullWrites, static fn (array $r): bool => !preg_match('~^/api/v1/(lead|contact|task|activity/note|data/search)/~', $r[1])) === [],
         'the full profile writes only leads, contacts, tasks, notes and searches');

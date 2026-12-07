@@ -242,11 +242,11 @@ final class Queue
                     }
                     $change = ['activity_id' => $remoteId];
                 } elseif ($row['operation'] === 'create_task') {
-                    // The review task of this booking: on its lead and contact.
+                    // The review task of this booking: on its lead and contact, with its UID in the text.
+                    // Lead and contact alone would link the review task of another booking of the person.
                     $remoteId = Settings::id($remoteId, 'task');
                     $remote = $client->request('GET', '/api/v1/task/' . $remoteId . '/');
-                    if (($remote['id'] ?? '') !== $remoteId || ($remote['lead_id'] ?? '') !== $row['lead_id']
-                        || ($remote['contact_id'] ?? '') !== $row['contact_id']) {
+                    if (!Client::taskMatches($remote, $remoteId, $row['lead_id'], $row['contact_id'], $row['uid'])) {
                         throw new \RuntimeException('The remote task does not match this booking.');
                     }
                     $change = ['task_id' => $remoteId];
@@ -573,7 +573,7 @@ final class Queue
                 if ($task) {
                     // The review task belongs to the first transfer only, before its note; a later change
                     // of the booking (approval, rescheduling, cancellation) updates the note, never the task.
-                    $payload = $client->task($context, $row['lead_id'], $row['contact_id'], $this->translator());
+                    $payload = $client->task($context, $row['lead_id'], $row['contact_id'], $row['uid'], $this->translator());
                     $method = 'POST';
                     $path = '/api/v1/task/';
                     $operation = 'create_task';

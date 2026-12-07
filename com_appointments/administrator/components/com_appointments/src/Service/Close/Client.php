@@ -1052,12 +1052,18 @@ final class Client
      * lead or contact was replaced or kept (review(), Queue): "check the new booking" with the event
      * type, due now, on the booking's lead and contact, assigned to the profile's Close user (else the
      * key's user). The possible duplicates of the assignment are named with their lead names; a lead
-     * that cannot be read is named by its ID.
+     * that cannot be read is named by its ID. The last line is the booking UID, as in the note: it is
+     * the marker that tells this booking's task from any other task on the same lead and contact
+     * (taskMatches()), so it is never cut off.
      *
+     * @param string                   $uid  UID of the booking
      * @param \Closure(string): string $text translation of the component's language keys
      */
-    public function task(array $context, string $lead, string $contact, \Closure $text): array
+    public function task(array $context, string $lead, string $contact, string $uid, \Closure $text): array
     {
+        if (!preg_match('/^[a-f0-9]{64}$/D', $uid)) {
+            throw new DeliveryException('blocked', 'booking_data');
+        }
         $body = sprintf($text('COM_APPOINTMENTS_CLOSE_TASK_TEXT'), (string) ($context['event_title'] ?? ''));
         // The bounded name step is named as the reason, so the duplicates below are read with it.
         if (($context['match_rule'] ?? '') === self::MATCH_NAME_LIMIT) {
@@ -1085,12 +1091,27 @@ final class Client
         if (array_key_exists('changes', $context)) {
             $body .= "\n" . implode("\n", self::changeLines($context['changes'], $context['labels'] ?? [], $text));
         }
+        $marker = "\n" . $text('COM_APPOINTMENTS_CLOSE_NOTE_UID') . ': ' . $uid;
         $payload = ['_type' => 'lead', 'lead_id' => Settings::id($lead, 'lead'), 'contact_id' => Settings::id($contact, 'cont'),
-            'text' => mb_substr(trim($body), 0, 5000), 'date' => gmdate('Y-m-d\TH:i:s\Z', time()), 'is_complete' => false];
+            'text' => rtrim(mb_substr(trim($body), 0, max(0, 5000 - mb_strlen($marker)))) . $marker,
+            'date' => gmdate('Y-m-d\TH:i:s\Z', time()), 'is_complete' => false];
         if ($this->profile->taskUser !== '') {
             $payload['assigned_to'] = $this->profile->taskUser;
         }
         return $payload;
+    }
+
+    /**
+     * Is this task read from Close the review task of exactly this booking? Its own ID, the booking's
+     * lead and contact, and the booking UID in its text (task()). Lead and contact alone would also
+     * accept the review task of another booking of the same person.
+     */
+    public static function taskMatches(array $remote, string $id, string $lead, string $contact, string $uid): bool
+    {
+        return preg_match('/^[a-f0-9]{64}$/D', $uid) === 1 && ($remote['id'] ?? '') === $id
+            && ($remote['lead_id'] ?? '') === $lead && ($remote['contact_id'] ?? '') === $contact
+            && is_string($remote['text'] ?? null)
+            && preg_match('/(?<![a-f0-9])' . $uid . '(?![a-f0-9])/', $remote['text']) === 1;
     }
 
     /**
@@ -1163,7 +1184,9 @@ final class Client
 
     /**
      * The questions whose answers the note lists, in this order: with "all answers" every answer of the
-     * booking form as stored, else the selected note answers followed by the answers mapped to lead fields.
+     * booking form as stored, else the selected note answers followed by the answers mapped to lead and
+     * contact fields and by the 'Lead fields from answers'. Every answer that can go into a Close field is
+     * therefore in the note, also when its field refused the value (leadValue()).
      *
      * @return list<int>
      */
@@ -1173,7 +1196,8 @@ final class Client
             return array_values(array_map('intval', array_filter(array_keys(self::answers($booking)),
                 static fn ($question): bool => ctype_digit((string) $question) && (int) $question > 0)));
         }
-        return array_values(array_unique([...$this->profile->noteAnswers, ...array_keys($this->profile->answerFields)]));
+        return array_values(array_unique(array_map('intval', [...$this->profile->noteAnswers,
+            ...array_keys($this->profile->answerFields), ...array_keys($this->profile->leadAnswers)])));
     }
 
     /** Optional custom activity for plans that offer it. */

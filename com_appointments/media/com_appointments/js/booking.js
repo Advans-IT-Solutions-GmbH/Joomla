@@ -71,7 +71,10 @@
         const valueLimit = 8000;
         const fragmentLimit = 32768;
         const blocked = ['website', 'consent', 'consent_version', 'booking[guests]', 'booking[start]', 'booking[timezone]', 'booking[clock]'];
+        // What this page wrote last (write()), and whether it wrote at all. From its first write on the
+        // page reads its own copy: session storage may refuse a write while it still answers reads.
         let memory = null;
+        let written = false;
 
         const clean = (value) => {
             // Control characters become spaces; invisible format and direction marks (zero-width
@@ -182,21 +185,29 @@
             }
         };
         const read = () => {
+            if (written) {
+                // Also after a deletion: an entry that could not be removed from the storage is not read again.
+                return memory;
+            }
+
             try {
                 const store = storage();
-                const entry = store ? JSON.parse(store.getItem(storageKey) || 'null') : memory;
+                const entry = store ? JSON.parse(store.getItem(storageKey) || 'null') : null;
 
                 return entry && typeof entry === 'object' && typeof entry.eventtype === 'string'
                     && entry.values && typeof entry.values === 'object' ? entry : null;
             } catch (error) {
-                return memory;
+                return null;
             }
         };
         const write = (entry) => {
             memory = entry;
+            written = true;
+
+            let store = null;
 
             try {
-                const store = storage();
+                store = storage();
 
                 if (store) {
                     if (entry) {
@@ -206,7 +217,15 @@
                     }
                 }
             } catch (error) {
-                // Without session storage the values last as long as this page.
+                // Without session storage the values last as long as this page. An older entry that
+                // could not be replaced must not come back on the next page.
+                try {
+                    if (store && entry) {
+                        store.removeItem(storageKey);
+                    }
+                } catch (ignored) {
+                    // Nothing more can be done; this page keeps reading its own copy.
+                }
             }
         };
 
