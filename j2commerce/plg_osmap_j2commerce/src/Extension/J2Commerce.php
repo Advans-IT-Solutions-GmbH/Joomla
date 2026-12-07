@@ -926,7 +926,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $productAliases = [];
 
         foreach ($categories as $category) {
-            $hasChild[(int) $category->parent_id] = true;
+            $childLanguage = (string) ($category->language ?? '');
+            $hasChild[(int) $category->parent_id][$childLanguage === '' ? '*' : $childLanguage] = true;
         }
 
         // The router looks the alias up among every product of the category,
@@ -994,9 +995,9 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $levels       = max(0, (int) $pageParams->get('show_subcategory_content', 3));
             $featuredOnly = (int) $pageParams->get('show_feature_only', 0) === 1;
 
-            $listedFor = function (int $levels, bool $featuredOnly, int $from = 0) use (&$listedBy, $categories, $id): array {
-                $key = $levels . '|' . (int) $featuredOnly . '|' . $from;
-                $listedBy[$key] ??= $this->listedLanguages($categories, $levels, $featuredOnly, $from);
+            $listedFor = function (int $levels, bool $featuredOnly, int $from = 0, bool $cards = false) use (&$listedBy, $categories, $id): array {
+                $key = $levels . '|' . (int) $featuredOnly . '|' . $from . '|' . (int) $cards;
+                $listedBy[$key] ??= $this->listedLanguages($categories, $levels, $featuredOnly, $from, $cards);
 
                 return $listedBy[$key][$id] ?? [];
             };
@@ -1006,7 +1007,9 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             // rooted at exactly that category, or when the category's own
             // options ask for it (Router::parse(), "The category's own View
             // Type wins"). That page shows cards of the subcategories that
-            // hold products. Below them it lists the category's own products
+            // hold products; with the language filter on, Joomla's category
+            // tree leaves out a subcategory in another language together with
+            // everything below it. Below them it lists the category's own products
             // (display mode "products") or the popular products of the
             // category and everything below it ("categories_popular",
             // CategoriesModel::getPopularProducts()), and no product in the
@@ -1026,11 +1029,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $mode      = $categoryMode !== '' ? $categoryMode : (string) $pageParams->get('subcategory_display_mode', 'products');
                 $showEmpty = $categoryOptions->get('show_empty_categories', '');
                 $showEmpty = (int) ($showEmpty !== '' && $showEmpty !== null ? $showEmpty : $pageParams->get('show_empty_categories', 0)) === 1;
-                $listed    = $listedFor(PHP_INT_MAX, false, 1)
-                    + (in_array($mode, ['products', 'categories_popular'], true) ? $listedFor(0, false) : []);
+                $listed    = $listedFor(PHP_INT_MAX, false, 1, $filterOn)
+                    + ($mode === 'products' ? $listedFor(0, false) : [])
+                    + ($mode === 'categories_popular' ? $listedFor(PHP_INT_MAX, false) : []);
 
-                if ($showEmpty && isset($hasChild[$id])) {
-                    $listed['*'] = true;
+                if ($showEmpty) {
+                    $listed += $hasChild[$id] ?? [];
                 }
             } else {
                 $listed = $listedFor($levels, $featuredOnly);
@@ -1087,13 +1091,18 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * a product counts for its own category and for as many ancestors as the
      * shop includes subcategories in a list, featured products only when the
      * list shows nothing else. $from = 1 leaves out the category's own
-     * products. One pass over the products.
+     * products. With $cards a product counts for an ancestor only in a
+     * language in which every category from its own up to the subcategory
+     * right below that ancestor is shown: that is what the cards of a
+     * category list need, as Joomla's category tree leaves out a category in
+     * another language together with everything below it. One pass over the
+     * products.
      *
      * @param array<int, object> $categories by id, with parent_id
      *
      * @return array<int, array<string, true>>
      */
-    private function listedLanguages(array $categories, int $levels, bool $featuredOnly, int $from = 0): array
+    private function listedLanguages(array $categories, int $levels, bool $featuredOnly, int $from = 0, bool $cards = false): array
     {
         $listed = [];
 
@@ -1110,6 +1119,18 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             for ($up = 0; $node !== null && $up <= $levels; $up++) {
                 if ($up >= $from) {
                     $listed[(int) $node->id][$productLanguage] = true;
+                }
+
+                if ($cards) {
+                    $nodeLanguage = (string) ($node->language ?? '');
+
+                    if ($nodeLanguage !== '' && $nodeLanguage !== '*') {
+                        if ($productLanguage !== '*' && $productLanguage !== $nodeLanguage) {
+                            break;
+                        }
+
+                        $productLanguage = $nodeLanguage;
+                    }
                 }
 
                 $node = $categories[(int) $node->parent_id] ?? null;

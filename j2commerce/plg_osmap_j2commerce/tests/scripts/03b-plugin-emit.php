@@ -1262,6 +1262,53 @@ class PluginEmitTest
                     return $this->expectLinks($links, [$root . '/osmapcat-anc/osmapcat-child']);
                 });
 
+                // With the language filter on, Joomla's category tree leaves
+                // out a subcategory in another language and what lies below
+                // it, so its products do not make a card on the page.
+                $this->test('Language filter on, category list page whose only subcategory is in another language: no card, no node, also with empty categories shown', function () use ($withMenus, $linksOf, $parentMenu, $on, $ids) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($withMenus, $linksOf, $parentMenu, $on, $ids): bool {
+                        $db          = $this->db;
+                        $setLanguage = function (string $language) use ($db, $ids): void {
+                            $q = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+                            $db->setQuery(
+                                $q->update($db->quoteName('#__categories'))
+                                    ->set($db->quoteName('language') . ' = ' . $db->quote($language))
+                                    ->where($db->quoteName('id') . ' = ' . (int) $ids['child'])
+                            )->execute();
+                        };
+                        $linksWith = function (array $menuParams) use ($withMenus, $linksOf, $parentMenu, $on, $ids): array {
+                            $links = [];
+                            $withMenus([array_merge($parentMenu, ['params' => json_encode($menuParams)])], function () use (&$links, $linksOf, $on, $ids): bool {
+                                $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, null);
+                                $links  = $linksOf($routed, ['parent'], $on);
+
+                                return true;
+                            });
+
+                            return $links;
+                        };
+
+                        $cardsOnly = ['subcategory_display_mode' => 'categories'];
+                        $shown     = $linksWith($cardsOnly);
+
+                        try {
+                            $setLanguage('yy-YY');
+                            $hidden    = $linksWith($cardsOnly);
+                            $showEmpty = $linksWith($cardsOnly + ['show_empty_categories' => 1]);
+                        } finally {
+                            $setLanguage('*');
+                        }
+
+                        if (count($shown) !== 1 || !str_ends_with($shown[0], '/osmapcat-anc')) {
+                            echo '  subcategory for all languages: expected one node ending in /osmapcat-anc, got ' . json_encode($shown) . "\n";
+
+                            return false;
+                        }
+
+                        return $this->expectLinks($hidden, []) && $this->expectLinks($showEmpty, []);
+                    }));
+                });
+
                 // Below a product list menu item the shop reads the last URL
                 // segment as a product of the category above first.
                 $this->test('Product in the category above with the alias of a category: the address is the product, no category node', function () use ($keysFor) {

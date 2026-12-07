@@ -308,7 +308,9 @@ A category gets a node when all of this holds:
   category instead of its product list when the menu item is rooted at exactly
   that category or the category's own options ask for it. Such a page counts
   as empty when no subcategory holds a product and, with the display mode
-  *categories only*, whatever products the category itself holds.
+  *categories only*, whatever products the category itself holds. With the
+  language filter on, a subcategory in another language than the page does not
+  count, nor does anything below it, because the shop does not show its card.
 - Below a product list menu item a product in the category above with the
   alias of a category takes that address in the shop. Such a category gets no
   node.
