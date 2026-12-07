@@ -1006,9 +1006,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             // rooted at exactly that category, or when the category's own
             // options ask for it (Router::parse(), "The category's own View
             // Type wins"). That page shows cards of the subcategories that
-            // hold products, and the category's own products unless its
-            // display mode is "categories only"; the product list options do
-            // not apply (Categories\HtmlView, tmpl/categories/default.php).
+            // hold products. Below them it lists the category's own products
+            // (display mode "products") or the popular products of the
+            // category and everything below it ("categories_popular",
+            // CategoriesModel::getPopularProducts()), and no product in the
+            // mode "categories only"; the product list options do not apply
+            // (Categories\HtmlView, tmpl/categories/default.php).
             $categoryOptions = new Registry((string) ($category->params ?? ''));
             $viewType        = (string) $categoryOptions->get('category_view_type', '');
             $categoryMode    = (string) $categoryOptions->get('subcategory_display_mode', '');
@@ -1023,7 +1026,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $mode      = $categoryMode !== '' ? $categoryMode : (string) $pageParams->get('subcategory_display_mode', 'products');
                 $showEmpty = $categoryOptions->get('show_empty_categories', '');
                 $showEmpty = (int) ($showEmpty !== '' && $showEmpty !== null ? $showEmpty : $pageParams->get('show_empty_categories', 0)) === 1;
-                $listed    = $listedFor(PHP_INT_MAX, false, 1) + ($mode === 'products' ? $listedFor(0, false) : []);
+                $listed    = $listedFor(PHP_INT_MAX, false, 1)
+                    + (in_array($mode, ['products', 'categories_popular'], true) ? $listedFor(0, false) : []);
 
                 if ($showEmpty && isset($hasChild[$id])) {
                     $listed['*'] = true;

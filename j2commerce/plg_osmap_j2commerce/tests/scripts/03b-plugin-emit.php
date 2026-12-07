@@ -1219,7 +1219,18 @@ class PluginEmitTest
                         return true;
                     });
 
-                    return $this->expectLinks($links, []) && $this->expectLinks($default, [$root . '/osmapcat-leaf']);
+                    // "Categories and popular products" lists the products of
+                    // the category itself among the popular ones.
+                    $popular = [];
+                    $withMenus([array_merge($leaf, ['params' => json_encode(['subcategory_display_mode' => 'categories_popular'])])], function () use (&$popular, $linksOf, $plugin, $on): bool {
+                        $popular = $linksOf($plugin, ['a'], $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [])
+                        && $this->expectLinks($default, [$root . '/osmapcat-leaf'])
+                        && $this->expectLinks($popular, [$root . '/osmapcat-leaf']);
                 });
 
                 $this->test('Category whose own options ask for the category list, below a category list menu item with depth 0: the subcategory cards keep it', function () use ($withMenus, $linksOf, $parentMenu, $plugin, $on, $ids, $root) {
