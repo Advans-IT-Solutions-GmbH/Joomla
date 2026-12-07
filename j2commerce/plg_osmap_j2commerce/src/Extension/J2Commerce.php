@@ -861,16 +861,19 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      *     item says so ("show_feature_only"), and with the language filter on
      *     only products in the language of the page or in "All". The options
      *     and the language are those of the menu item that addresses the
-     *     category: its own one if it has one, else the list menu item,
+     *     category,
      *   - with the language filter on, its language is "All" or the language
      *     of the menu item.
      *
-     * A category that a menu item of the shop points at directly is addressed
-     * by that menu item, see categoryMenuItems(). When that menu item is in
-     * the menu OSMap is walking, OSMap lists it and the category gets no node.
-     * Otherwise the node carries the address of that menu item: the plugin
-     * cannot see which menus a sitemap contains, and OSMap keeps one entry
-     * per address when the other menu is part of the sitemap too.
+     * The address of a category is the one the shop router gives it, see
+     * categoryDestination(): the menu item the router picks, plus the category
+     * path below that menu item's category. That is the list menu item itself
+     * unless another menu item of the shop takes precedence. The node then
+     * carries the address under that other menu item: the plugin cannot see
+     * which menus a sitemap contains, and OSMap keeps one entry per address
+     * when the other menu is part of the sitemap too. Only a category that a
+     * menu item in the menu OSMap is walking points at exactly gets no node,
+     * because OSMap lists that menu item itself.
      */
     private function emitCategoryNodes(Collector $collector, Item $parent, Registry $params, ?int $rootCat): void
     {
@@ -907,7 +910,11 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $routing        = $this->languageRouting();
         $filterOn       = $routing['filter'];
         $currentMenu    = (string) ($parent->menuItemType ?? '');
-        $menuItems      = $this->categoryMenuItems();
+        $parentId       = (int) ($parent->id ?? 0);
+        $shopMenus      = $this->shopMenuItems();
+
+        parse_str((string) parse_url((string) ($parent->link ?? ''), PHP_URL_QUERY), $parentQuery);
+        $parentIsProductList = ($parentQuery['view'] ?? '') === 'products';
 
         foreach ($categories as $id => $category) {
             $language   = (string) ($category->language ?? '');
@@ -925,11 +932,25 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             // The page is the one of the menu item that addresses the category:
             // its list options and its language decide what the page lists.
-            $menuItem   = $this->pickCategoryMenuItem($menuItems[$id] ?? [], $pageLanguage);
-            $pageParams = $parentParams;
+            // The list menu item addresses it when the router picks it or
+            // nothing else. A product list menu item also keeps a category
+            // below its own when it is closer to the page language than the
+            // router's pick (Router::preprocess(), "Restore our Itemid").
+            $destination = $this->categoryDestination($id, $pageLanguage, $shopMenus);
+            $parentRank  = ($pageLanguage === null || $parentLanguage === $pageLanguage) ? 0 : 1;
+            $menuItem    = null;
+            $suffix      = '';
+            $pageParams  = $parentParams;
 
-            if ($menuItem !== null) {
-                if ($currentMenu !== '' && (string) $menuItem->menutype === $currentMenu) {
+            if (
+                $destination !== null
+                && (int) $destination['menu']->id !== $parentId
+                && !($parentIsProductList && $parentRank < $destination['rank'])
+            ) {
+                $menuItem = $destination['menu'];
+                $suffix   = $destination['suffix'];
+
+                if ($suffix === '' && $currentMenu !== '' && (string) $menuItem->menutype === $currentMenu) {
                     continue;
                 }
 
@@ -952,7 +973,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             if ($menuItem !== null) {
                 $prefix   = $this->getLanguageSef($this->resolveUrlLanguage((string) $menuItem->language, $parentLanguage, $language));
-                $basePath = (int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/');
+                $basePath = trim(((int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/')) . '/' . $suffix, '/');
             } else {
                 $path = $this->relativeCategoryPath((object) ['catid' => $id]);
 
@@ -1015,47 +1036,110 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * The menu item the shop router addresses a category by, out of the menu
-     * items that point at it: one in the language of the page before one for
-     * all languages before one in another language, as the router ranks them.
-     * Without a page language (language filter off) the first one. Null when
-     * no menu item points at the category.
+     * The menu item the J2Commerce 6 router addresses the product list of a
+     * category by, and the category path it appends to that menu item
+     * (Service\Router::preprocess() for view=products&catid=…):
      *
-     * @param object[] $menuItems as returned per category by categoryMenuItems()
+     *   1. a product list menu item of exactly this category
+     *      (Router::findProductsMenuByCatid()),
+     *   2. else a category list menu item whose category is this category or
+     *      one of its ancestors, or which has no category
+     *      (Router::findCategoriesMenuForCategory()); the path below that
+     *      menu item's category is appended.
+     *
+     * Within each step the router takes the first menu item in menu order
+     * that is in the page language, else the first one for all languages
+     * (Router::pickMenuByLanguage()). It does not prefer a nearer ancestor.
+     * Null when neither step finds a menu item.
+     *
+     * @param array{products: array<int, object[]>, categories: object[]} $menus as returned by shopMenuItems()
+     *
+     * @return array{menu: object, suffix: string, rank: int}|null
      */
-    private function pickCategoryMenuItem(array $menuItems, ?string $pageLanguage): ?object
+    private function categoryDestination(int $catid, ?string $pageLanguage, array $menus): ?array
     {
         $best     = null;
         $bestRank = PHP_INT_MAX;
 
-        foreach ($menuItems as $menuItem) {
-            $language = (string) $menuItem->language;
-            $rank     = 0;
-
-            if ($pageLanguage !== null && $language !== $pageLanguage) {
-                $rank = ($language === '' || $language === '*') ? 1 : 2;
-            }
+        foreach ($menus['products'][$catid] ?? [] as $menu) {
+            $rank = $this->menuItemLanguageRank($menu, $pageLanguage);
 
             if ($rank < $bestRank) {
-                $best     = $menuItem;
+                $best     = ['menu' => $menu, 'suffix' => '', 'rank' => $rank];
                 $bestRank = $rank;
             }
+        }
+
+        if ($best !== null) {
+            return $best;
+        }
+
+        $path = $this->categoryPath($catid);
+
+        foreach ($menus['categories'] as $menu) {
+            $rank = $this->menuItemLanguageRank($menu, $pageLanguage);
+
+            if ($rank >= $bestRank) {
+                continue;
+            }
+
+            $root = (int) $menu->rootCategory;
+
+            if ($root === $catid) {
+                $suffix = '';
+            } elseif ($path === '') {
+                continue;
+            } elseif ($root <= 1) {
+                $suffix = $path;
+            } else {
+                $rootPath = $this->categoryPath($root);
+
+                if ($rootPath === '' || !str_starts_with($path, $rootPath . '/')) {
+                    continue;
+                }
+
+                $suffix = substr($path, strlen($rootPath) + 1);
+            }
+
+            $best     = ['menu' => $menu, 'suffix' => $suffix, 'rank' => $rank];
+            $bestRank = $rank;
         }
 
         return $best;
     }
 
     /**
-     * The published, guest-readable menu items of the shop that point at a
-     * category directly, by category id: a product list of exactly that
-     * category, or a category list rooted at it. The router addresses such a
-     * category by that menu item. It looks at category lists only when no
-     * product list points at the category, whatever the languages, so a
-     * category with a product list menu item has no category list here.
-     *
-     * @return array<int, object[]>
+     * How close a menu item is to the language of a page, as the router ranks
+     * it (Router::menuLanguageRank()): 0 for the page language, 1 for all
+     * languages. With the language filter on, Joomla's site menu holds no menu
+     * item in another language, so such a menu item is never picked
+     * (PHP_INT_MAX). Without a page language (language filter off) every menu
+     * item ranks 0 and the first one in menu order wins.
      */
-    private function categoryMenuItems(): array
+    private function menuItemLanguageRank(object $menu, ?string $pageLanguage): int
+    {
+        if ($pageLanguage === null) {
+            return 0;
+        }
+
+        $language = (string) $menu->language;
+
+        if ($language === $pageLanguage) {
+            return 0;
+        }
+
+        return ($language === '' || $language === '*') ? 1 : PHP_INT_MAX;
+    }
+
+    /**
+     * The published, guest-readable menu items of the shop that address
+     * category pages, in menu order: product lists of one category, by
+     * category id, and category lists, each with the category it is rooted at
+     * as rootCategory (1 when it has none).
+     *
+     * @return array{products: array<int, object[]>, categories: object[]}
+     */
+    private function shopMenuItems(): array
     {
         $db    = $this->getDb();
         $query = $this->createDbQuery()
@@ -1075,20 +1159,22 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             ->whereIn($db->quoteName('access'), $this->guestViewLevels())
             ->order($db->quoteName('lft') . ' ASC');
 
-        $lists = ['products' => [], 'categories' => []];
+        $menus = ['products' => [], 'categories' => []];
 
         foreach ($this->safeLoadObjectList($query) as $row) {
-            parse_str(parse_url((string) $row->link, PHP_URL_QUERY) ?? '', $link);
+            parse_str((string) parse_url((string) $row->link, PHP_URL_QUERY), $link);
 
-            $view  = (string) ($link['view'] ?? '');
-            $catid = (int) ($link[['products' => 'catid', 'categories' => 'id'][$view] ?? ''] ?? 0);
+            $view = (string) ($link['view'] ?? '');
 
-            if ($catid > 1) {
-                $lists[$view][$catid][] = $row;
+            if ($view === 'products' && (int) ($link['catid'] ?? 0) > 1) {
+                $menus['products'][(int) $link['catid']][] = $row;
+            } elseif ($view === 'categories') {
+                $row->rootCategory     = max(1, (int) ($link['id'] ?? 0));
+                $menus['categories'][] = $row;
             }
         }
 
-        return $lists['products'] + $lists['categories'];
+        return $menus;
     }
 
     /**

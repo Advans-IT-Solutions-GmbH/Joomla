@@ -1119,6 +1119,108 @@ class PluginEmitTest
                     });
                 });
 
+                // Competing category list menu items. The shop router addresses
+                // a category by the first category list menu item, in menu
+                // order, that is rooted at the category or one of its parents
+                // or has no category, the page language before "All"; it
+                // appends the category path below that menu item's category.
+                // The fixture rows sort ahead of every real menu item (lft < 0).
+                $withMenus = function (array $rows, callable $fn) use (&$withMenus): bool {
+                    if ($rows === []) {
+                        return (bool) $fn();
+                    }
+
+                    $row = array_shift($rows);
+
+                    return $this->withMenuItem($row['language'] ?? '*', function () use (&$withMenus, $rows, $fn): bool {
+                        return $withMenus($rows, $fn);
+                    }, array_merge(['published' => 1, 'menutype' => 'osmapcat-other'], $row));
+                };
+                $linksOf = function (object $routed, array $keys, array $pluginParams) use ($ids, $categoryNodes, $uid): array {
+                    $item  = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
+                    $links = [];
+
+                    foreach ($categoryNodes($this->collect($routed, $item, $pluginParams)->nodes) as $node) {
+                        foreach ($keys as $key) {
+                            if ($node->uid === $uid($key)) {
+                                $links[] = (string) $node->link;
+                            }
+                        }
+                    }
+
+                    return $links;
+                };
+                $parentMenu = ['link' => $option . '&view=categories&id=' . $ids['parent'], 'path' => 'osmapcat-anc', 'lft' => -1];
+                $rootMenu   = ['link' => $option . '&view=categories', 'path' => 'osmapcat-all', 'lft' => -3];
+
+                $this->test('Category list menu item of a parent category in another menu: address below that menu item, its list options decide', function () use ($withMenus, $linksOf, $parentMenu, $plugin, $on, $root) {
+                    $links = [];
+                    $withMenus([array_merge($parentMenu, ['params' => json_encode(['show_subcategory_content' => 0])])], function () use (&$links, $linksOf, $plugin, $on): bool {
+                        $links = $linksOf($plugin, ['a', 'parent', 'child', 'grandchild'], $on);
+
+                        return true;
+                    });
+
+                    // Depth 0 on that menu item: the pages of "parent" and
+                    // "child" list nothing, the list menu item's depth of 3
+                    // does not count for them.
+                    return $this->expectLinks($links, [
+                        $root . '/shop/osmapcat-a',
+                        $root . '/osmapcat-anc/osmapcat-child/osmapcat-grandchild',
+                    ]);
+                });
+
+                $this->test('Category list menu item without a category, earlier in menu order than the one of a parent category: it is the address', function () use ($withMenus, $linksOf, $parentMenu, $rootMenu, $plugin, $on, $root) {
+                    $links = [];
+                    $withMenus([$parentMenu, $rootMenu], function () use (&$links, $linksOf, $plugin, $on): bool {
+                        $links = $linksOf($plugin, ['a', 'parent', 'child'], $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [
+                        $root . '/osmapcat-all/osmapcat-root/osmapcat-a',
+                        $root . '/osmapcat-all/osmapcat-root/osmapcat-parent',
+                        $root . '/osmapcat-all/osmapcat-root/osmapcat-parent/osmapcat-child',
+                    ]);
+                });
+
+                $this->test('Competing category list menu items: product nodes unchanged, option off and missing unchanged', function () use ($withMenus, $parentMenu, $rootMenu, $plugin, $parent, $on, $missing, $productNodes) {
+                    $same = false;
+                    $withMenus([$parentMenu, $rootMenu], function () use (&$same, $plugin, $parent, $on, $missing, $productNodes): bool {
+                        $same = $productNodes($this->collect($plugin, $parent(), $on)->nodes) == $missing
+                            && $this->collect($plugin, $parent())->nodes == $missing
+                            && $this->collect($plugin, $parent(), ['category_nodes' => 0])->nodes == $missing
+                            && serialize($this->collect($plugin, $parent(), ['category_nodes' => 0])->nodes) === serialize($missing);
+
+                        return true;
+                    });
+
+                    return $same;
+                });
+
+                $this->test('Two languages: the category list menu item in the page language is the address, ahead of an earlier one for all languages and of one in another language', function () use ($withMenus, $linksOf, $parentMenu, $rootMenu, $ids, $on, $root) {
+                    return $this->withLanguageSetup(true, true, function () use ($withMenus, $linksOf, $parentMenu, $rootMenu, $ids, $on, $root): bool {
+                        $links = [];
+                        $withMenus([
+                            array_merge($parentMenu, ['language' => 'zz-ZZ', 'path' => 'osmapcat-zz']),
+                            $rootMenu,
+                            array_merge($parentMenu, ['language' => 'yy-YY', 'path' => 'osmapcat-yy', 'lft' => -5]),
+                        ], function () use (&$links, $linksOf, $ids, $on): bool {
+                            $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, null);
+                            $links  = $linksOf($routed, ['a', 'parent', 'child'], $on);
+
+                            return true;
+                        });
+
+                        return $this->expectLinks($links, [
+                            $root . '/osmapcat-all/osmapcat-root/osmapcat-a',
+                            $root . '/osmapcat-zz',
+                            $root . '/osmapcat-zz/osmapcat-child',
+                        ]);
+                    });
+                });
+
                 $this->test('Language filter off: the language of a product does not matter', function () use ($keysFor, $allKeys) {
                     return $this->withLanguageSetup(false, false, fn () => $this->withLanguage('yy-YY', 'yy', fn () => $this->expectLinks(
                         $keysFor(['menu' => ['language' => 'yy-YY'], 'grandchild' => ['language' => 'yy-YY']], [], null),
