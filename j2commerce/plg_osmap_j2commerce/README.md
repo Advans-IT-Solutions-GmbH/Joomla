@@ -294,8 +294,11 @@ A category gets a node when all of this holds:
   (`view=products&catid=<id>`), otherwise the first category list menu item
   (`view=categories`), in menu order and the page language before *All*, that is
   rooted at the category or at one of its parents or has no category, followed
-  by the category path below that menu item's category. Usually that is the
-  shop menu item itself. If another menu item takes precedence, the category is
+  by the category path below that menu item's category, otherwise the product
+  list menu item of the nearest parent category that has one, again followed by
+  the category path below it (Joomla's own menu rules: the nearer category wins
+  whatever the language, and without the language filter only menu items for
+  all languages count). Usually that is the shop menu item itself. If another menu item takes precedence, the category is
   listed once under that menu item, and the list options and the language of
   that menu item decide whether its page is empty (a category list menu item of
   exactly the category shows its category list, so it counts as empty only when

@@ -1262,6 +1262,84 @@ class PluginEmitTest
                     return $this->expectLinks($links, [$root . '/osmapcat-anc/osmapcat-child']);
                 });
 
+                // Without a menu item of its own and without a category list
+                // menu item, the router leaves the choice to Joomla's
+                // MenuRules: the product list menu item of the nearest parent
+                // category, with the path below that category.
+                $branchMenu = ['link' => $option . '&view=products&catid=' . $ids['parent'], 'path' => 'osmapcat-branch', 'lft' => -2];
+                $branchKeys = ['a', 'parent', 'child', 'grandchild'];
+
+                $this->test('Product list menu item of a parent category in another menu: the categories below it get its address, the others keep theirs', function () use ($withMenus, $linksOf, $branchMenu, $branchKeys, $plugin, $on, $root) {
+                    $links = [];
+                    $withMenus([$branchMenu], function () use (&$links, $linksOf, $branchKeys, $plugin, $on): bool {
+                        $links = $linksOf($plugin, $branchKeys, $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [
+                        $root . '/shop/osmapcat-a',
+                        $root . '/osmapcat-branch',
+                        $root . '/osmapcat-branch/osmapcat-child',
+                        $root . '/osmapcat-branch/osmapcat-child/osmapcat-grandchild',
+                    ]);
+                });
+
+                $this->test('That menu item lists no subcategory content: its options decide, the pages without products of their own get no node', function () use ($withMenus, $linksOf, $branchMenu, $branchKeys, $plugin, $on, $root) {
+                    $links = [];
+                    $withMenus([array_merge($branchMenu, ['params' => json_encode(['show_subcategory_content' => 0])])], function () use (&$links, $linksOf, $branchKeys, $plugin, $on): bool {
+                        $links = $linksOf($plugin, $branchKeys, $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [
+                        $root . '/shop/osmapcat-a',
+                        $root . '/osmapcat-branch/osmapcat-child/osmapcat-grandchild',
+                    ]);
+                });
+
+                $this->test('Two product list menu items of the same parent category, both for all languages: the first in menu order addresses the categories below', function () use ($withMenus, $linksOf, $branchMenu, $plugin, $on, $root) {
+                    $links = [];
+                    $withMenus([$branchMenu, array_merge($branchMenu, ['path' => 'osmapcat-branch-two', 'lft' => -1])], function () use (&$links, $linksOf, $plugin, $on): bool {
+                        $links = $linksOf($plugin, ['child', 'grandchild'], $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [
+                        $root . '/osmapcat-branch/osmapcat-child',
+                        $root . '/osmapcat-branch/osmapcat-child/osmapcat-grandchild',
+                    ]);
+                });
+
+                $this->test('Below that menu item too, a product in the category above with the alias of a category takes the address', function () use ($withMenus, $linksOf, $branchMenu, $on, $ids, $root) {
+                    $links = [];
+                    $withMenus([$branchMenu], function () use (&$links, $linksOf, $on, $ids): bool {
+                        $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, '');
+                        $routed->fixtureUnlistedProducts = [(object) ['catid' => $ids['parent'], 'alias' => 'osmapcat-child']];
+                        $links = $linksOf($routed, ['child', 'grandchild'], $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, [$root . '/osmapcat-branch/osmapcat-child/osmapcat-grandchild']);
+                });
+
+                $this->test('With that menu item present, the product nodes and the output without the option are unchanged', function () use ($withMenus, $branchMenu, $plugin, $parent, $on, $productNodes) {
+                    $plain   = $this->collect($plugin, $parent(), [])->nodes;
+                    $same    = false;
+                    $withMenus([$branchMenu], function () use (&$same, $plain, $plugin, $parent, $on, $productNodes): bool {
+                        $same = serialize($this->collect($plugin, $parent(), [])->nodes) === serialize($plain)
+                            && serialize($this->collect($plugin, $parent(), ['category_nodes' => 0])->nodes) === serialize($plain)
+                            && serialize($productNodes($this->collect($plugin, $parent(), $on)->nodes)) === serialize($plain);
+
+                        return true;
+                    });
+
+                    return $same;
+                });
+
                 // With the language filter on, Joomla's category tree leaves
                 // out a subcategory in another language and what lies below
                 // it, so its products do not make a card on the page.

@@ -966,7 +966,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             if (
                 $destination !== null
                 && (int) $destination['menu']->id !== $parentId
-                && !($parentIsProductList && $parentRank < $destination['rank'])
+                && (isset($destination['fallback']) || !($parentIsProductList && $parentRank < $destination['rank']))
             ) {
                 $menuItem = $destination['menu'];
                 $suffix   = $destination['suffix'];
@@ -1046,6 +1046,15 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             }
 
             if ($menuItem !== null) {
+                // Below another product list menu item the last segment is
+                // read as a product of the category above first, as below.
+                if (
+                    $suffix !== '' && !isset($menuItem->rootCategory)
+                    && isset($productAliases[(int) $category->parent_id][basename($suffix)])
+                ) {
+                    continue;
+                }
+
                 $prefix   = $this->getLanguageSef($this->resolveUrlLanguage((string) $menuItem->language, $parentLanguage, $language));
                 $basePath = trim(((int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/')) . '/' . $suffix, '/');
             } else {
@@ -1151,16 +1160,24 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      *   2. else a category list menu item whose category is this category or
      *      one of its ancestors, or which has no category
      *      (Router::findCategoriesMenuForCategory()); the path below that
-     *      menu item's category is appended.
+     *      menu item's category is appended,
+     *   3. else the router sets no menu item itself and Joomla's MenuRules
+     *      pick one (parent::preprocess()): the product list menu item of the
+     *      nearest parent category that has one, the path below that category
+     *      is appended (StandardRules::build()). Marked 'fallback'.
      *
-     * Within each step the router takes the first menu item in menu order
+     * Within steps 1 and 2 the router takes the first menu item in menu order
      * that is in the page language, else the first one for all languages
      * (Router::pickMenuByLanguage()). It does not prefer a nearer ancestor.
-     * Null when neither step finds a menu item.
+     * In step 3 the nearer category wins whatever the language; among the
+     * menu items of one category MenuRules::buildLookup() keeps the first one
+     * for all languages unless one in the page language follows, and without
+     * the language filter it only sees menu items for all languages.
+     * Null when no step finds a menu item.
      *
      * @param array{products: array<int, object[]>, categories: object[]} $menus as returned by shopMenuItems()
      *
-     * @return array{menu: object, suffix: string, rank: int}|null
+     * @return array{menu: object, suffix: string, rank: int, fallback?: true}|null
      */
     private function categoryDestination(int $catid, ?string $pageLanguage, array $menus): ?array
     {
@@ -1209,6 +1226,42 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             $best     = ['menu' => $menu, 'suffix' => $suffix, 'rank' => $rank];
             $bestRank = $rank;
+        }
+
+        if ($best !== null || $path === '') {
+            return $best;
+        }
+
+        $nearest = '';
+
+        foreach ($menus['products'] as $root => $items) {
+            $rootPath = $this->categoryPath((int) $root);
+
+            if ($rootPath === '' || strlen($rootPath) < strlen($nearest) || !str_starts_with($path, $rootPath . '/')) {
+                continue;
+            }
+
+            $pick = null;
+
+            foreach ($items as $menu) {
+                $language = (string) $menu->language;
+
+                if ($language === '' || $language === '*') {
+                    $pick ??= $menu;
+                } elseif ($pageLanguage !== null && $language === $pageLanguage) {
+                    $pick = $menu;
+                }
+            }
+
+            if ($pick !== null) {
+                $nearest = $rootPath;
+                $best    = [
+                    'menu'     => $pick,
+                    'suffix'   => substr($path, strlen($rootPath) + 1),
+                    'rank'     => $this->menuItemLanguageRank($pick, $pageLanguage),
+                    'fallback' => true,
+                ];
+            }
         }
 
         return $best;

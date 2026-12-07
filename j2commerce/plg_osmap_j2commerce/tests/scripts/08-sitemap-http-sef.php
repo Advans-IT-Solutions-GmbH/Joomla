@@ -625,6 +625,32 @@ class SitemapHttpSefTest
             });
 
             $this->assertCategoryPage('Category a under its own menu item', $direct, $titles['a'], $cat['a'], $prefix, $root);
+
+            // A second product list menu item, on "Osmapcat B": the shop menu
+            // item sits on the root category, this one on a category between
+            // the root and "Osmapcat B1". The shop addresses B1 below the
+            // menu item of the nearest parent category.
+            $this->seed($seeded, '#__menu', 'id', $menuItem('osmapcat-other', 'osmapcat-branch', $option . '&view=products&catid=' . $cat['b']));
+            $rebuildMenu();
+
+            $nested = $sitemapWith(1);
+            $branch = $root . $prefix . '/osmapcat-branch';
+
+            echo "    sitemap with the product list menu item of a parent category:\n";
+            foreach ($this->findUrls($nested, 'osmapcat-') as $url) {
+                echo "      - {$url}\n";
+            }
+
+            $this->test('Product list menu item of a parent category: that category is listed under it, once', function () use ($nested, $branch, $expected) {
+                return count(array_keys($nested, $branch, true)) === 1 && !in_array($expected['b'], $nested, true);
+            });
+
+            $this->test('Product list menu item of a parent category: the category below is listed under it, once', function () use ($nested, $branch, $expected) {
+                return count(array_keys($nested, $branch . '/osmapcat-b1', true)) === 1 && !in_array($expected['b1'], $nested, true);
+            });
+
+            $this->assertCategoryPage('Category b under its own menu item', $branch, $titles['b1'], $cat['b'], $prefix, $root);
+            $this->assertCategoryPage('Category b1 below the menu item of its parent category', $branch . '/osmapcat-b1', $titles['b1'], $cat['b1'], $prefix, $root);
         } catch (\Throwable $e) {
             $this->test('Category page fixture: ' . $e->getMessage(), fn () => false);
         } finally {
