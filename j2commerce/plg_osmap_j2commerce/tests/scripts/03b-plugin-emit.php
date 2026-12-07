@@ -182,16 +182,18 @@ class PluginEmitTest
     /**
      * The OSMap parent menu item for a J2Store/J2Commerce list view. id 0 keeps
      * the hidden-menu-children mechanism out of these tests (covered in
-     * 04-sitemap-output.php / 06-sitemap-http.php).
+     * 04-sitemap-output.php / 06-sitemap-http.php). menuItemType is the menu
+     * OSMap is walking, as its collector sets it on every item.
      */
     private function makeParent(object $plugin, string $query, string $path): object
     {
         return osmap_make_item([
-            'id'         => 0,
-            'link'       => 'index.php?option=' . $plugin->getComponentElement() . ($query !== '' ? '&' . $query : ''),
-            'path'       => $path,
-            'language'   => '*',
-            'browserNav' => 0,
+            'id'           => 0,
+            'link'         => 'index.php?option=' . $plugin->getComponentElement() . ($query !== '' ? '&' . $query : ''),
+            'path'         => $path,
+            'language'     => '*',
+            'browserNav'   => 0,
+            'menuItemType' => 'mainmenu',
         ]);
     }
 
@@ -927,7 +929,8 @@ class PluginEmitTest
                 });
 
                 // A category with a menu item of its own is addressed by that menu
-                // item, which OSMap lists itself.
+                // item. In the menu OSMap is walking (mainmenu here), OSMap lists
+                // that menu item itself.
                 $ownMenu = fn (string $link, int $published) => function () use ($plugin, $parent, $on, $uids, $uid, $link, $published): bool {
                     $found = [];
                     $this->withMenuItem('*', function () use (&$found, $plugin, $parent, $on, $uids): bool {
@@ -944,6 +947,28 @@ class PluginEmitTest
                 $this->test('Category with a product list menu item of its own: no node', $ownMenu($option . '&view=products&catid=' . $ids['menu'], 1));
                 $this->test('Category with a categories menu item of its own: no node', $ownMenu($option . '&view=categories&id=' . $ids['menu'], 1));
                 $this->test('Unpublished menu item for the category: node stays', $ownMenu($option . '&view=products&catid=' . $ids['menu'], 0));
+
+                // The menu item of the category lies in a menu OSMap is not
+                // walking, which may not be part of the sitemap at all: the
+                // category stays in the sitemap, under the address of that menu
+                // item, once.
+                $this->test('Menu item of the category in another menu: one node, with the address of that menu item', function () use ($plugin, $parent, $on, $categoryNodes, $uid, $option, $ids, $root) {
+                    $links = [];
+                    $this->withMenuItem('*', function () use (&$links, $plugin, $parent, $on, $categoryNodes, $uid): bool {
+                        foreach ($categoryNodes($this->collect($plugin, $parent(), $on)->nodes) as $node) {
+                            if ($node->uid === $uid('menu')) {
+                                $links[] = (string) $node->link;
+                            }
+                        }
+
+                        return true;
+                    }, [
+                        'link' => $option . '&view=products&catid=' . $ids['menu'], 'published' => 1,
+                        'menutype' => 'osmapcat-other', 'path' => 'osmapcat-own-page',
+                    ]);
+
+                    return $this->expectLinks($links, [$root . '/osmapcat-own-page']);
+                });
 
                 $this->test('Categories menu rooted at the category: same category nodes', function () use ($plugin, $parent, $on, $onNodes, $categoryLinks, $ids) {
                     $nodes = $this->collect($plugin, $parent('view=categories&id=' . $ids['root']), $on)->nodes;

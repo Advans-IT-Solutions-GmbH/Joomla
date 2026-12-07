@@ -283,9 +283,13 @@ A category gets a node when all of this holds:
   `show_feature_only` only featured products, and with the language filter
   enabled only products in the language of the page or in *All*.
   Empty categories are never listed.
-- No published, guest-readable menu item of the shop points at exactly this
-  category (`view=products&catid=<id>` or `view=categories&id=<id>`). The router
-  addresses such a category by that menu item, which is in the sitemap already.
+- A category that a published, guest-readable menu item of the shop points at
+  exactly (`view=products&catid=<id>` or `view=categories&id=<id>`) is addressed
+  by that menu item. If that menu item lies in the same menu as the shop menu
+  item, OSMap lists it already and the category gets no second node. If it lies
+  in another menu, which may not be part of the sitemap, the category is listed
+  once with the address of that menu item; OSMap keeps one entry per address
+  when that menu is part of the sitemap too.
 - With the language filter enabled, the category's language is *All* or the
   language of the menu item.
 

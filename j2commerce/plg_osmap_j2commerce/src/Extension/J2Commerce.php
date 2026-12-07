@@ -860,10 +860,15 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      *     shop's own list filters count: only featured products when the menu
      *     item says so ("show_feature_only"), and with the language filter on
      *     only products in the language of the page or in "All",
-     *   - no published menu item of the shop points at exactly this category
-     *     (then that menu item is its address and is in the sitemap already),
      *   - with the language filter on, its language is "All" or the language
      *     of the menu item.
+     *
+     * A category that a menu item of the shop points at directly is addressed
+     * by that menu item, see categoryMenuItems(). When that menu item is in
+     * the menu OSMap is walking, OSMap lists it and the category gets no node.
+     * Otherwise the node carries the address of that menu item: the plugin
+     * cannot see which menus a sitemap contains, and OSMap keeps one entry
+     * per address when the other menu is part of the sitemap too.
      */
     private function emitCategoryNodes(Collector $collector, Item $parent, Registry $params, ?int $rootCat): void
     {
@@ -884,12 +889,13 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $levels       = max(0, (int) $menuParams->get('show_subcategory_content', 3));
         $featuredOnly = (int) $menuParams->get('show_feature_only', 0) === 1;
 
-        // What the category lists are built from: per category that holds a
-        // product of this menu item, the languages of its products (featured
-        // ones only when the menu item lists nothing else). The rows are kept
-        // for the product nodes that follow, so the query runs once.
+        // The languages of the products each category page lists: a product
+        // counts for its own category and for as many ancestors as the shop
+        // includes subcategories in a list (featured products only when the
+        // menu item lists nothing else). The rows are kept for the product
+        // nodes that follow, so the query runs once.
         $this->productRows = $this->loadProducts($rootCat);
-        $holders           = [];
+        $listed            = [];
         foreach ($this->productRows as $product) {
             $catid = (int) ($product->catid ?? 0);
             if (!isset($categories[$catid]) || ($featuredOnly && (int) ($product->featured ?? 0) !== 1)) {
@@ -897,10 +903,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             }
 
             $productLanguage = (string) ($product->language ?? '');
-            $holders[$catid][$productLanguage === '' ? '*' : $productLanguage] = true;
+            $productLanguage = $productLanguage === '' ? '*' : $productLanguage;
+
+            $node = $categories[$catid];
+            for ($up = 0; $node !== null && $up <= $levels; $up++) {
+                $listed[(int) $node->id][$productLanguage] = true;
+                $node = $categories[(int) $node->parent_id] ?? null;
+            }
         }
 
-        if ($holders === []) {
+        if ($listed === []) {
             return;
         }
 
@@ -911,10 +923,11 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $menuIsConcrete = $parentLanguage !== '' && $parentLanguage !== '*';
         $routing        = $this->languageRouting();
         $filterOn       = $routing['filter'];
-        $ownMenuItems   = $this->categoriesWithOwnMenuItem();
+        $currentMenu    = (string) ($parent->menuItemType ?? '');
+        $menuItems      = $this->categoryMenuItems();
 
         foreach ($categories as $id => $category) {
-            if (isset($ownMenuItems[$id])) {
+            if (!isset($listed[$id])) {
                 continue;
             }
 
@@ -930,22 +943,34 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $pageLanguage = null;
             if ($filterOn) {
                 $pageLanguage = $menuIsConcrete ? $parentLanguage : ($isConcrete ? $language : $routing['default']);
+
+                if (!isset($listed[$id]['*']) && !isset($listed[$id][$pageLanguage])) {
+                    continue;
+                }
             }
 
-            if (!$this->categoryListsProduct($category, $categories, $holders, $levels, $pageLanguage)) {
-                continue;
+            $menuItem = $this->pickCategoryMenuItem($menuItems[$id] ?? [], $pageLanguage);
+
+            if ($menuItem !== null) {
+                if ($currentMenu !== '' && (string) $menuItem->menutype === $currentMenu) {
+                    continue;
+                }
+
+                $prefix   = $this->getLanguageSef($this->resolveUrlLanguage((string) $menuItem->language, $parentLanguage, $language));
+                $basePath = (int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/');
+            } else {
+                $path = $this->relativeCategoryPath((object) ['catid' => $id]);
+
+                if ($path === '') {
+                    continue;
+                }
+
+                // Same prefix rule as for a product: the menu item's language,
+                // else the category's own, else the language a '*' URL is
+                // served under.
+                $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
+                $basePath = trim(rtrim($parent->path ?? '', '/') . '/' . $path, '/');
             }
-
-            $path = $this->relativeCategoryPath((object) ['catid' => $id]);
-
-            if ($path === '') {
-                continue;
-            }
-
-            // Same prefix rule as for a product: the menu item's language, else
-            // the category's own, else the language a '*' URL is served under.
-            $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
-            $basePath = trim(rtrim($parent->path ?? '', '/') . '/' . $path, '/');
 
             $collector->printNode((object) [
                 'id'         => $id,
@@ -962,68 +987,83 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * Whether the product list of a category shows a product: one of its own,
-     * or one of a subcategory at most $levels levels below it, in the language
-     * of the page or in "All" ($pageLanguage null = every language).
+     * The menu item the shop router addresses a category by, out of the menu
+     * items that point at it: one in the language of the page before one for
+     * all languages before one in another language, as the router ranks them.
+     * Without a page language (language filter off) the first one. Null when
+     * no menu item points at the category.
      *
-     * @param array<int, object>               $categories category rows by id
-     * @param array<int, array<string, true>>  $holders    product languages by category id
+     * @param object[] $menuItems as returned per category by categoryMenuItems()
      */
-    private function categoryListsProduct(
-        object $category,
-        array $categories,
-        array $holders,
-        int $levels,
-        ?string $pageLanguage
-    ): bool {
-        foreach ($holders as $catid => $languages) {
-            $holder = $categories[$catid];
+    private function pickCategoryMenuItem(array $menuItems, ?string $pageLanguage): ?object
+    {
+        $best     = null;
+        $bestRank = PHP_INT_MAX;
 
-            if (
-                (int) $holder->lft >= (int) $category->lft
-                && (int) $holder->rgt <= (int) $category->rgt
-                && (int) $holder->level <= (int) $category->level + $levels
-                && ($pageLanguage === null || isset($languages['*']) || isset($languages[$pageLanguage]))
-            ) {
-                return true;
+        foreach ($menuItems as $menuItem) {
+            $language = (string) $menuItem->language;
+            $rank     = 0;
+
+            if ($pageLanguage !== null && $language !== $pageLanguage) {
+                $rank = ($language === '' || $language === '*') ? 1 : 2;
+            }
+
+            if ($rank < $bestRank) {
+                $best     = $menuItem;
+                $bestRank = $rank;
             }
         }
 
-        return false;
+        return $best;
     }
 
     /**
-     * Categories a published, guest-readable menu item of the shop points at
-     * directly: a product list of exactly that category, or a category list
-     * rooted at it. The router addresses such a category by that menu item.
+     * The published, guest-readable menu items of the shop that point at a
+     * category directly, by category id: a product list of exactly that
+     * category, or a category list rooted at it. The router addresses such a
+     * category by that menu item, a product list before a category list.
      *
-     * @return array<int, true>
+     * @return array<int, object[]>
      */
-    private function categoriesWithOwnMenuItem(): array
+    private function categoryMenuItems(): array
     {
         $db    = $this->getDb();
         $query = $this->createDbQuery()
-            ->select($db->quoteName('link'))
+            ->select([
+                $db->quoteName('link'),
+                $db->quoteName('path'),
+                $db->quoteName('language'),
+                $db->quoteName('home'),
+                $db->quoteName('menutype'),
+            ])
             ->from($db->quoteName('#__menu'))
             ->where($db->quoteName('client_id') . ' = 0')
             ->where($db->quoteName('published') . ' = 1')
             ->where($db->quoteName('type') . ' = ' . $db->quote('component'))
             ->where($db->quoteName('link') . ' LIKE ' . $db->quote('index.php?option=' . $this->component . '&%'))
-            ->whereIn($db->quoteName('access'), $this->guestViewLevels());
+            ->whereIn($db->quoteName('access'), $this->guestViewLevels())
+            ->order($db->quoteName('lft') . ' ASC');
 
-        $ids = [];
+        $lists = ['products' => [], 'categories' => []];
 
         foreach ($this->safeLoadObjectList($query) as $row) {
             parse_str(parse_url((string) $row->link, PHP_URL_QUERY) ?? '', $link);
 
-            $key = ['products' => 'catid', 'categories' => 'id'][$link['view'] ?? ''] ?? null;
+            $view  = (string) ($link['view'] ?? '');
+            $catid = (int) ($link[['products' => 'catid', 'categories' => 'id'][$view] ?? ''] ?? 0);
 
-            if ($key !== null && (int) ($link[$key] ?? 0) > 1) {
-                $ids[(int) $link[$key]] = true;
+            if ($catid > 1) {
+                $lists[$view][$catid][] = $row;
             }
         }
 
-        return $ids;
+        $menuItems = $lists['products'];
+
+        foreach ($lists['categories'] as $catid => $rows) {
+            $menuItems[$catid] = array_merge($menuItems[$catid] ?? [], $rows);
+        }
+
+        return $menuItems;
     }
 
     /**
@@ -1072,6 +1112,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             ->select([
                 $db->quoteName('c.id'),
                 $db->quoteName('c.title'),
+                $db->quoteName('c.parent_id'),
                 $db->quoteName('c.lft'),
                 $db->quoteName('c.rgt'),
                 $db->quoteName('c.level'),
