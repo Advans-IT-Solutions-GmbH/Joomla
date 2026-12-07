@@ -125,6 +125,16 @@ does not prove that the notice was read or record backup status. A package shows
 for the whole package, also when it is installed over the standalone extensions it replaces; the
 acknowledgement covers its child extensions for the versions it brings.
 
+**Updating from the command line.** `php cli/joomla.php extension:install --path=<zip>` stops the
+same way: the first attempt prints the recommendation, changes no files and fails (exit code 1 as
+observed). Run the same command again to continue. The acknowledgement lasts one hour for that
+extension version, after that the notice is shown once more. Joomla's command cleans up after an
+installation attempt, and as observed this removes the package file when it lies in Joomla's
+temporary folder (`tmp_path`, usually `tmp/` in the site root), also when the attempt was stopped.
+This clean-up is part of Joomla, not of the shared installer, and no test in this repository
+covers it. For the second run, either provide the package again or keep it outside the temporary
+folder from the start and pass its absolute path. Check that the file still exists before repeating.
+
 The shared installer never creates, reads for reuse, exports, restores or automatically deletes
 file-content copies. Any copies made by earlier installer versions are left untouched. Its state
 under **`administrator/advans-installer-state/EXTENSION/`** contains only non-sensitive path/hash
