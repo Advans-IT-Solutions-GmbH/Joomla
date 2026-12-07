@@ -531,7 +531,10 @@ class SitemapHttpSefTest
 
                 $this->setExtensionParams((int) $plugin->extension_id, json_encode((object) $params));
 
-                return $this->extractUrls((string) $this->fetchSitemap());
+                // A query parameter of its own per request: the stack enables
+                // every plugin, the page cache included, which would answer
+                // with the sitemap of an earlier state.
+                return $this->extractUrls((string) $this->fetchSitemap('&osmapcat=' . bin2hex(random_bytes(4))));
             };
 
             $missing = $sitemapWith(null);
@@ -899,7 +902,7 @@ class SitemapHttpSefTest
         return null;
     }
 
-    private function fetchSitemap(): ?string
+    private function fetchSitemap(string $suffix = ''): ?string
     {
         for ($i = 0; $i < 6; $i++) {
             $ctx = stream_context_create(['http' => [
@@ -907,7 +910,7 @@ class SitemapHttpSefTest
                 'follow_location' => 1,
                 'ignore_errors'   => true,
             ]]);
-            $body = @file_get_contents($this->sitemapUrl, false, $ctx);
+            $body = @file_get_contents($this->sitemapUrl . $suffix, false, $ctx);
             if ($body !== false && strlen($body) > 0) {
                 return $body;
             }
