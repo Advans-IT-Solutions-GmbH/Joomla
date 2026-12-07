@@ -982,37 +982,57 @@ class PluginEmitTest
                     return $categoryLinks($this->collect($routed, $item, $on)->nodes);
                 };
 
-                $this->test('Language filter on, menu item zz-ZZ: yy-YY category left out, the others under /zz/', function () use ($languageLinks, $root) {
-                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($languageLinks, $root): bool {
-                        $links = $languageLinks('zz-ZZ');
+                // Category links below the menu item, in tree order, with the
+                // given prefix per category key ('' = no prefix, null = left out).
+                $expected = static function (array $prefixes) use ($root): array {
+                    $paths = [
+                        'a' => 'osmapcat-a', 'foreign' => 'osmapcat-foreign', 'parent' => 'osmapcat-parent',
+                        'child' => 'osmapcat-parent/osmapcat-child', 'grandchild' => 'osmapcat-parent/osmapcat-child/osmapcat-grandchild',
+                        'menu' => 'osmapcat-menu',
+                    ];
+                    $links = [];
 
-                        return !in_array($root . '/zz/shop/osmapcat-foreign', $links, true)
-                            && !in_array($root . '/yy/shop/osmapcat-foreign', $links, true)
-                            && in_array($root . '/zz/shop/osmapcat-a', $links, true)
-                            && count($links) === 6;
-                    }));
+                    foreach ($paths as $key => $path) {
+                        $prefix = array_key_exists($key, $prefixes) ? $prefixes[$key] : $prefixes['*'];
+
+                        if ($prefix !== null) {
+                            $links[] = $root . '/' . $prefix . 'shop/' . $path;
+                        }
+                    }
+
+                    return $links;
+                };
+
+                $this->test('Language filter on, menu item zz-ZZ: yy-YY category left out, the others under /zz/', function () use ($languageLinks, $expected) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage(
+                        'yy-YY',
+                        'yy',
+                        fn () => $this->expectLinks($languageLinks('zz-ZZ'), $expected(['*' => 'zz/', 'foreign' => null]))
+                    ));
                 });
 
-                $this->test("Language filter on, menu item '*': yy-YY category under /yy/, '*' categories under the default language", function () use ($languageLinks, $root) {
-                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($languageLinks, $root): bool {
-                        $links = $languageLinks('*');
-
-                        return in_array($root . '/yy/shop/osmapcat-foreign', $links, true)
-                            && in_array($root . '/zz/shop/osmapcat-a', $links, true)
-                            && count($links) === 6;
-                    }));
+                $this->test("Language filter on, menu item '*': yy-YY category under /yy/, '*' categories under the default language", function () use ($languageLinks, $expected) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage(
+                        'yy-YY',
+                        'yy',
+                        fn () => $this->expectLinks($languageLinks('*'), $expected(['*' => 'zz/', 'foreign' => 'yy/']))
+                    ));
                 });
 
-                $this->test('"Remove URL Language Code": default-language category URLs carry no prefix', function () use ($languageLinks, $root) {
-                    return $this->withLanguageSetup(true, true, fn () => in_array($root . '/shop/osmapcat-a', $languageLinks('zz-ZZ'), true));
+                $this->test('"Remove URL Language Code", menu item in the default language: no prefix, yy-YY category left out', function () use ($languageLinks, $expected) {
+                    return $this->withLanguageSetup(true, true, fn () => $this->withLanguage(
+                        'yy-YY',
+                        'yy',
+                        fn () => $this->expectLinks($languageLinks('zz-ZZ'), $expected(['*' => '', 'foreign' => null]))
+                    ));
                 });
 
-                $this->test('Language filter off: no category is left out for its language', function () use ($languageLinks, $root) {
-                    return $this->withLanguageSetup(false, false, function () use ($languageLinks, $root): bool {
-                        $links = $languageLinks('zz-ZZ');
-
-                        return in_array($root . '/zz/shop/osmapcat-foreign', $links, true) && count($links) === 6;
-                    });
+                $this->test('Language filter off: no category is left out for its language', function () use ($languageLinks, $expected) {
+                    return $this->withLanguageSetup(false, false, fn () => $this->withLanguage(
+                        'yy-YY',
+                        'yy',
+                        fn () => $this->expectLinks($languageLinks('zz-ZZ'), $expected(['*' => 'zz/']))
+                    ));
                 });
 
                 return true;
