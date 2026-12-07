@@ -64,7 +64,7 @@ final class Attribution
         . '|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}/';
 
     /**
-     * The notations {@see self::decodeLayer()} opens. In a layer that is still encoded they stand for
+     * The notations {@see self::decodeStep()} opens. In a layer that is still encoded they stand for
      * one character each and are no digits of the value: «%32%30%32%36» is the year 2026, not eight
      * digits. {@see self::personal()} reads each of them as one letter there and sees what they
      * stand for in the next layer.
@@ -81,6 +81,12 @@ final class Attribution
 
     /** How many layers of encoding {@see self::personal()} opens before it gives up and reports personal data. */
     private const DECODE_ROUNDS = 5;
+
+    /** The kinds of notation {@see self::decodeStep()} opens. */
+    private const DECODE_STEPS = 4;
+
+    /** How many texts {@see self::personalLayers()} reaches from one value before it gives up and reports personal data. */
+    private const DECODE_TEXTS = 64;
 
     /** The longest campaign value of the non-personal aggregate, in characters. */
     public const AGGREGATE_LENGTH = 100;
@@ -605,7 +611,7 @@ final class Attribution
      * encoding. A link can carry both encoded, and the receiving system or its reader decodes them:
      * «%40» for «@», «%30» to «%39» for digits, «%20» or «+» between them, in upper or lower case,
      * mixed with plain characters, and encoded again («%2540»). The value is therefore checked as it
-     * stands and after each layer of decoding ({@see self::decodeLayer()}), until decoding changes
+     * stands and after each step of decoding ({@see self::decodeStep()}), until decoding changes
      * nothing. A value still encoded after {@see self::DECODE_ROUNDS} layers is no campaign name or
      * path anyone wrote by hand: it counts as personal, so in doubt more is redacted, never less.
      * The same holds for half a surrogate pair and for a check that cannot be carried out.
@@ -624,39 +630,72 @@ final class Attribution
         return self::personalLayers($value, true) || self::personalLayers($value, false);
     }
 
-    /** {@see self::personal()} for one reading of the value: with its spaces or without them. */
+    /**
+     * {@see self::personal()} for one reading of the value: with its spaces or without them.
+     *
+     * The notations are opened one kind at a time ({@see self::decodeStep()}) and in every order,
+     * because the order decides what a mixed value becomes: in «&#49%32;» the reference «&#49» is a
+     * «1» when it is opened first and part of «&#4932;» when the percent-encoding is. Every text
+     * that can be reached is checked. A value that needs more than {@see self::DECODE_ROUNDS} steps
+     * or yields more than {@see self::DECODE_TEXTS} texts counts as personal.
+     */
     private static function personalLayers(string $value, bool $spaces): bool
     {
-        $value = self::bare($value, $spaces);
+        $first = self::bare($value, $spaces);
 
-        for ($round = 0; ; $round++) {
-            if ($value === null || self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
-                return true;
-            }
-
-            $half = false;
-            $opened = self::bare(self::decodeLayer($value, $half), $spaces);
-
-            // The opened layer is checked before the references no decoder knows are dropped from it:
-            // «&0991234567;» is such a reference and a telephone number.
-            if ($half || $opened === null || self::personalText(preg_replace(self::ESCAPES, 'x', $opened) ?? $opened)) {
-                return true;
-            }
-
-            $decoded = self::withoutUnknownReferences($opened);
-
-            if ($decoded === $value) {
-                return self::personalText($value);
-            }
-
-            if ($round === self::DECODE_ROUNDS) {
-                return true;
-            }
-
-            $value = $decoded;
+        if ($first === null) {
+            return true;
         }
-    }
 
+        $depth = [$first => 0];
+        $queue = [$first];
+
+        while ($queue !== []) {
+            $value = (string) array_shift($queue);
+            $settled = true;
+
+            if (self::personalText(preg_replace(self::ESCAPES, 'x', $value) ?? $value)) {
+                return true;
+            }
+
+            for ($step = 0; $step < self::DECODE_STEPS; $step++) {
+                $half = false;
+                $opened = self::bare(self::decodeStep($value, $step, $half), $spaces);
+
+                // The opened text is checked before the references no decoder knows are dropped from
+                // it: «&0991234567;» is such a reference and a telephone number.
+                if ($half || $opened === null || self::personalText(preg_replace(self::ESCAPES, 'x', $opened) ?? $opened)) {
+                    return true;
+                }
+
+                $decoded = self::withoutUnknownReferences($opened);
+
+                if ($decoded === $value) {
+                    continue;
+                }
+
+                $settled = false;
+
+                if (isset($depth[$decoded])) {
+                    continue;
+                }
+
+                if ($depth[$value] === self::DECODE_ROUNDS || \count($depth) === self::DECODE_TEXTS) {
+                    return true;
+                }
+
+                $depth[$decoded] = $depth[$value] + 1;
+                $queue[] = $decoded;
+            }
+
+            // Nothing is encoded any more: what looked like a notation is none and is read as it stands.
+            if ($settled && self::personalText($value)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     /**
      * A text without what an address, a number or a notation of an encoding can be split by: bytes
      * that are no valid UTF-8 (decoding can produce them, the valid characters around them stay),
@@ -673,15 +712,20 @@ final class Attribution
     }
 
     /**
-     * One layer of encoding opened: percent-encoding, the escapes «%uXXXX», «\uXXXX», «\u{X}» and
-     * «\xXX», and HTML character references. Two escapes that are a pair of UTF-16 surrogates are
-     * one character (the digits beyond the basic plane are written that way). Half a pair is no
-     * character: $half reports it, because its other half may still be behind another encoding.
-     * Numeric references are opened here, with or without their semicolon and for every code point:
-     * PHP's own decoder leaves those of control characters as they are, which would keep
-     * «099&#10;123» apart. A code point that does not exist yields nothing.
+     * One kind of notation opened, by its number below {@see self::DECODE_STEPS}:
+     *
+     * 0. the escapes «%uXXXX», «\uXXXX», «\u{X}» and «\xXX». Two escapes that are a pair of UTF-16
+     *    surrogates are one character (the digits beyond the basic plane are written that way).
+     * 1. percent-encoding.
+     * 2. numeric character references, with or without their semicolon and for every code point:
+     *    PHP's own decoder leaves those of control characters as they are, which would keep
+     *    «099&#10;123» apart.
+     * 3. named character references.
+     *
+     * A code point that does not exist yields nothing. Half a surrogate pair is no character:
+     * $half reports it, because its other half may still be behind another encoding.
      */
-    private static function decodeLayer(string $value, bool &$half): string
+    private static function decodeStep(string $value, int $step, bool &$half): string
     {
         $character = static function (string $digits, int $base) use (&$half): string {
             $digits = ltrim($digits, '0');
@@ -691,23 +735,33 @@ final class Attribution
 
             return $character === false ? '' : $character;
         };
-        $value = preg_replace_callback(
-            '/(?:%u|\\\\u)(d[89ab][0-9a-f]{2})(?:%u|\\\\u)(d[c-f][0-9a-f]{2})|\\\\u\{0*([0-9a-f]{1,6})\}|(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
-            static function (array $match) use ($character): string {
-                if ($match[1] !== '') {
-                    return $character(dechex(0x10000 + ((hexdec($match[1]) - 0xD800) << 10) + hexdec($match[2]) - 0xDC00), 16);
-                }
 
-                return $character(($match[3] ?? '') . ($match[4] ?? '') . ($match[5] ?? ''), 16);
-            },
-            $value
-        ) ?? $value;
-        $value = rawurldecode($value);
-        $value = preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
-            static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
-        return html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if ($step === 0) {
+            return preg_replace_callback(
+                '/(?:%u|\\\\u)(d[89ab][0-9a-f]{2})(?:%u|\\\\u)(d[c-f][0-9a-f]{2})|\\\\u\{0*([0-9a-f]{1,6})\}|(?:%u|\\\\u)([0-9a-f]{4})|\\\\x([0-9a-f]{2})/i',
+                static function (array $match) use ($character): string {
+                    if ($match[1] !== '') {
+                        return $character(dechex(0x10000 + ((hexdec($match[1]) - 0xD800) << 10) + hexdec($match[2]) - 0xDC00), 16);
+                    }
+
+                    return $character(($match[3] ?? '') . ($match[4] ?? '') . ($match[5] ?? ''), 16);
+                },
+                $value
+            ) ?? $value;
+        }
+
+        if ($step === 1) {
+            return rawurldecode($value);
+        }
+
+        if ($step === 2) {
+            return preg_replace_callback('/&#(?:x([0-9a-f]+)|([0-9]+));?/i',
+                static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
+        }
+
+        // The numeric references are kept from PHP's decoder: step 2 opens them, completely.
+        return str_replace("\u{E000}", '&#', html_entity_decode(str_replace('&#', "\u{E000}", $value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
-
     /**
      * A decoded layer without the named references no decoder knows: such a reference can split a
      * notation («%4&zzz;0»). A reference the decoding has laid open («&amp;commat;» is now
