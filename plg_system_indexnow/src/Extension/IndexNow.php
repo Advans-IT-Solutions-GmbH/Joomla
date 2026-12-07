@@ -216,7 +216,9 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
     /**
      * URLs of public articles and, if enabled, of their shop products. Each article is routed through a menu
      * item a guest can open (guestMenuItem()), never through the editor's view levels, and its robots value is
-     * resolved as core does: article, then that menu item, then the global configuration.
+     * resolved as core does: article, then that menu item, then the global configuration. That route and that
+     * robots value decide the URL of the article only: a product page has its own route and its own robots
+     * value (productLinks()), so every article that is public stays a candidate for its products.
      *
      * @param  int[]  $ids
      *
@@ -232,7 +234,8 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
         $public = [];
 
         foreach ($this->publicArticles($ids) as $row) {
-            $item = $this->guestMenuItem($row);
+            $public[(int) $row->id] = $row;
+            $item                   = $this->guestMenuItem($row);
 
             if ($item === null || !Rules::mayIndex(Rules::effectiveRobots($row->robots, $item->robots, $this->globalRobots()))) {
                 continue;
@@ -244,8 +247,7 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
                 continue;
             }
 
-            $public[(int) $row->id] = $row;
-            $link                   = 'index.php?option=com_content&view=article&id=' . (int) $row->id . '&catid=' . (int) $row->catid
+            $link = 'index.php?option=com_content&view=article&id=' . (int) $row->id . '&catid=' . (int) $row->catid
                 . ($row->language !== '*' && $row->language !== '' ? '&lang=' . rawurlencode((string) $row->language) : '')
                 . '&Itemid=' . (int) $item->id;
             $urls[] = $this->siteUrl($link);
@@ -267,7 +269,8 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
      * (Rules::productMenuItem()): the shop router picks the menu item itself, by the view levels of the user
      * who saves, so an explicit Itemid alone would not keep a restricted or noindex route out.
      *
-     * @param  object[]  $articles  rows of articles that are public now, by id (robots, language)
+     * @param  object[]  $articles  rows of articles that are public now, by id (robots, language), whether or
+     *                              not the URL of the article itself is reported
      *
      * @return string[]
      */
@@ -591,11 +594,16 @@ final class IndexNow extends CMSPlugin implements SubscriberInterface
      * public or its visibility cannot be established (Rules::menuTarget()). Supported: articles, contacts,
      * categories of both (with the robots value of the category itself), and J2Store or J2Commerce products
      * together with their article (Rules::productRobots() says whether the article's robots value counts). A
-     * view without a record of its own: the menu item decides.
+     * view without a record of its own: the menu item decides. A menu item outlives its component: of a
+     * component that is disabled or no longer installed Joomla serves no page, so its target is not public.
      */
     private function menuTargetRobots(string $link): ?string
     {
         $target = Rules::menuTarget($link);
+
+        if ($target['kind'] !== 'unknown' && !ComponentHelper::isEnabled($target['option'])) {
+            return null;
+        }
 
         switch ($target['kind']) {
             case 'none':

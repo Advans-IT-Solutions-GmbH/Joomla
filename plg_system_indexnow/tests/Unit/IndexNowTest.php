@@ -533,6 +533,44 @@ final class IndexNowTest extends TestCase
         $this->assertStringContainsString("get('robots', '')", $ext);
     }
 
+    public function testEveryPublicArticleStaysACandidateForItsProducts(): void
+    {
+        $ext  = self::plugin('src/Extension/IndexNow.php');
+        $body = substr($ext, (int) strpos($ext, 'private function articleUrls('), 2200);
+        $keep = strpos($body, '$public[(int) $row->id] = $row;');
+        $skip = strpos($body, 'continue;');
+
+        // Recorded before the first check that only decides the URL of the article itself.
+        $this->assertNotFalse($keep);
+        $this->assertNotFalse($skip);
+        $this->assertLessThan($skip, $keep);
+        $this->assertSame(1, substr_count($body, '$public[(int) $row->id] = $row;'));
+
+        // The product is then judged by its own route: J2Commerce 6 ignores the noindex of the article.
+        $list = [['id' => 7, 'link' => 'index.php?option=com_j2commerce&view=products', 'public' => true, 'robots' => '', 'language' => '*']];
+        $this->assertSame(7, I::productMenuItem('com_j2commerce', 3, $list, 'noindex, follow', '', '*'));
+        $list[0]['link'] = 'index.php?option=com_j2store&view=products';
+        $this->assertNull(I::productMenuItem('com_j2store', 3, $list, 'noindex, follow', '', '*'));
+        $this->assertSame(7, I::productMenuItem('com_j2store', 3, $list, '', '', '*'));
+    }
+
+    public function testAMenuItemOfADisabledComponentIsNotPublic(): void
+    {
+        $ext  = self::plugin('src/Extension/IndexNow.php');
+        $body = substr($ext, (int) strpos($ext, 'private function menuTargetRobots('), 600);
+
+        $this->assertStringContainsString("if (\$target['kind'] !== 'unknown' && !ComponentHelper::isEnabled(\$target['option'])) {\n            return null;", str_replace("\r\n", "\n", $body));
+        $this->assertLessThan(strpos($body, 'switch ($target['), strpos($body, 'ComponentHelper::isEnabled('));
+
+        // Every target that is checked names its component, so the check never asks for an empty one.
+        foreach (['index.php?option=com_j2store&view=products', 'index.php?option=com_j2commerce&view=categories',
+            'index.php?option=com_contact&view=featured', 'index.php?option=com_content&view=article&id=4'] as $link) {
+            $target = I::menuTarget($link);
+            $this->assertNotSame('unknown', $target['kind']);
+            $this->assertNotSame('', $target['option']);
+        }
+    }
+
     public function testTheRequestOriginIsCheckedAndTheOldKeyFileGoesOnlyAfterTheSave(): void
     {
         $ext = self::plugin('src/Extension/IndexNow.php');
