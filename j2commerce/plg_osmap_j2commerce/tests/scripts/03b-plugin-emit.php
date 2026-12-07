@@ -757,19 +757,23 @@ class PluginEmitTest
      * One fixture product per category that holds one in withCategoryTree(),
      * plus one directly in the root category.
      *
-     * @param  array<string, int> $ids
+     * $overrides changes fields of the product of a category key, e.g.
+     * ['a' => ['featured' => 1]].
+     *
+     * @param  array<string, int>                  $ids
+     * @param  array<string, array<string, mixed>> $overrides
      * @return object[]
      */
-    private function categoryTreeProducts(array $ids): array
+    private function categoryTreeProducts(array $ids, array $overrides = []): array
     {
         $products = [];
         $number   = 9100;
 
         foreach (['root', 'a', 'unpublished', 'restricted', 'foreign', 'grandchild', 'menu', 'hiddenchild'] as $key) {
-            $products[] = (object) [
+            $products[] = (object) array_merge([
                 'id' => ++$number, 'title' => 'Product ' . $key, 'alias' => 'product-' . $key, 'modified' => null,
-                'catid' => $ids[$key], 'language' => '*',
-            ];
+                'catid' => $ids[$key], 'language' => '*', 'featured' => 0,
+            ], $overrides[$key] ?? []);
         }
 
         return $products;
@@ -981,6 +985,64 @@ class PluginEmitTest
 
                     return $categoryLinks($this->collect($routed, $item, $on)->nodes);
                 };
+
+                // The shop's own list filters decide whether a category page
+                // shows a product: featured products only when the menu item
+                // says so, and with the language filter on only products in
+                // the language of the page or in "All".
+                $keysFor = function (array $overrides, array $menuParams, ?string $wildcard) use ($ids, $on, $uids): array {
+                    $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids, $overrides), true, null, $wildcard);
+                    $found  = [];
+                    $this->withMenuItem('*', function (int $menuId) use (&$found, $routed, $ids, $on, $uids): bool {
+                        $item     = $this->makeParent($routed, 'view=products&catid=' . $ids['root'], 'shop');
+                        $item->id = $menuId;
+                        $found    = $uids($this->collect($routed, $item, $on)->nodes);
+
+                        return true;
+                    }, ['params' => json_encode($menuParams)]);
+
+                    $keys = [];
+                    foreach (array_flip($ids) as $id => $key) {
+                        if (in_array('j2commerce.category.' . $id, $found, true)) {
+                            $keys[] = $key;
+                        }
+                    }
+
+                    return $keys;
+                };
+                $allKeys = ['a', 'foreign', 'parent', 'child', 'grandchild', 'menu'];
+
+                $this->test('Featured-only menu item: only categories whose page lists a featured product', function () use ($keysFor) {
+                    return $this->expectLinks(
+                        $keysFor(['a' => ['featured' => 1], 'grandchild' => ['featured' => 1]], ['show_feature_only' => 1], ''),
+                        ['a', 'parent', 'child', 'grandchild']
+                    );
+                });
+
+                $this->test('Menu item without the featured-only option: featured or not makes no difference', function () use ($keysFor, $allKeys) {
+                    return $this->expectLinks($keysFor(['a' => ['featured' => 1]], ['show_feature_only' => 0], ''), $allKeys);
+                });
+
+                $this->test('Language filter on: a category whose only products are in another language than its page gets no node', function () use ($keysFor) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', fn () => $this->expectLinks(
+                        $keysFor(['menu' => ['language' => 'yy-YY'], 'grandchild' => ['language' => 'yy-YY']], [], null),
+                        ['a', 'foreign']
+                    )));
+                });
+
+                $this->test('Language filter on: a product in the language of the page counts', function () use ($keysFor, $allKeys) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', fn () => $this->expectLinks(
+                        $keysFor(['menu' => ['language' => 'zz-ZZ'], 'foreign' => ['language' => 'yy-YY']], [], null),
+                        $allKeys
+                    )));
+                });
+
+                $this->test('Language filter off: the language of a product does not matter', function () use ($keysFor, $allKeys) {
+                    return $this->withLanguageSetup(false, false, fn () => $this->withLanguage('yy-YY', 'yy', fn () => $this->expectLinks(
+                        $keysFor(['menu' => ['language' => 'yy-YY'], 'grandchild' => ['language' => 'yy-YY']], [], null),
+                        $allKeys
+                    )));
+                });
 
                 // Category links below the menu item, in tree order, with the
                 // given prefix per category key ('' = no prefix, null = left out).

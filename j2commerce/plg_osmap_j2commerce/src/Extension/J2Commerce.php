@@ -856,7 +856,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      *   - it and every ancestor are published and readable by a guest,
      *   - its page lists at least one product the plugin emits: one of its own
      *     or one of a subcategory within the depth the shop includes in a
-     *     category list (menu item option "show_subcategory_content"),
+     *     category list (menu item option "show_subcategory_content"). The
+     *     shop's own list filters count: only featured products when the menu
+     *     item says so ("show_feature_only"), and with the language filter on
+     *     only products in the language of the page or in "All",
      *   - no published menu item of the shop points at exactly this category
      *     (then that menu item is its address and is in the sitemap already),
      *   - with the language filter on, its language is "All" or the language
@@ -877,18 +880,27 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        // Categories that hold a product of this menu item. The rows are kept
+        $menuParams   = $this->menuParams((int) ($parent->id ?? 0));
+        $levels       = max(0, (int) $menuParams->get('show_subcategory_content', 3));
+        $featuredOnly = (int) $menuParams->get('show_feature_only', 0) === 1;
+
+        // What the category lists are built from: per category that holds a
+        // product of this menu item, the languages of its products (featured
+        // ones only when the menu item lists nothing else). The rows are kept
         // for the product nodes that follow, so the query runs once.
         $this->productRows = $this->loadProducts($rootCat);
-        $stocked           = [];
+        $holders           = [];
         foreach ($this->productRows as $product) {
             $catid = (int) ($product->catid ?? 0);
-            if (isset($categories[$catid])) {
-                $stocked[$catid] = $categories[$catid];
+            if (!isset($categories[$catid]) || ($featuredOnly && (int) ($product->featured ?? 0) !== 1)) {
+                continue;
             }
+
+            $productLanguage = (string) ($product->language ?? '');
+            $holders[$catid][$productLanguage === '' ? '*' : $productLanguage] = true;
         }
 
-        if ($stocked === []) {
+        if ($holders === []) {
             return;
         }
 
@@ -897,12 +909,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $parentLanguage = $this->menuLanguage((int) ($parent->id ?? 0));
         }
         $menuIsConcrete = $parentLanguage !== '' && $parentLanguage !== '*';
-        $filterOn       = $this->languageRouting()['filter'];
-        $levels         = max(0, (int) $this->menuParams((int) ($parent->id ?? 0))->get('show_subcategory_content', 3));
+        $routing        = $this->languageRouting();
+        $filterOn       = $routing['filter'];
         $ownMenuItems   = $this->categoriesWithOwnMenuItem();
 
         foreach ($categories as $id => $category) {
-            if (isset($ownMenuItems[$id]) || !$this->categoryListsProduct($category, $stocked, $levels)) {
+            if (isset($ownMenuItems[$id])) {
                 continue;
             }
 
@@ -910,6 +922,17 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $isConcrete = $language !== '' && $language !== '*';
 
             if ($filterOn && $menuIsConcrete && $isConcrete && $language !== $parentLanguage) {
+                continue;
+            }
+
+            // The language the page is served in decides which products its
+            // list shows; without the language filter the list is not filtered.
+            $pageLanguage = null;
+            if ($filterOn) {
+                $pageLanguage = $menuIsConcrete ? $parentLanguage : ($isConcrete ? $language : $routing['default']);
+            }
+
+            if (!$this->categoryListsProduct($category, $categories, $holders, $levels, $pageLanguage)) {
                 continue;
             }
 
@@ -940,17 +963,27 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
     /**
      * Whether the product list of a category shows a product: one of its own,
-     * or one of a subcategory at most $levels levels below it.
+     * or one of a subcategory at most $levels levels below it, in the language
+     * of the page or in "All" ($pageLanguage null = every language).
      *
-     * @param object[] $stocked categories that hold a product
+     * @param array<int, object>               $categories category rows by id
+     * @param array<int, array<string, true>>  $holders    product languages by category id
      */
-    private function categoryListsProduct(object $category, array $stocked, int $levels): bool
-    {
-        foreach ($stocked as $holder) {
+    private function categoryListsProduct(
+        object $category,
+        array $categories,
+        array $holders,
+        int $levels,
+        ?string $pageLanguage
+    ): bool {
+        foreach ($holders as $catid => $languages) {
+            $holder = $categories[$catid];
+
             if (
                 (int) $holder->lft >= (int) $category->lft
                 && (int) $holder->rgt <= (int) $category->rgt
                 && (int) $holder->level <= (int) $category->level + $levels
+                && ($pageLanguage === null || isset($languages['*']) || isset($languages[$pageLanguage]))
             ) {
                 return true;
             }
@@ -1087,6 +1120,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $db->quoteName('a.modified'),
                 $db->quoteName('a.catid'),
                 $db->quoteName('a.language'),
+                $db->quoteName('a.featured'),
             ])
             ->from($db->quoteName('#__content', 'a'))
             ->join(

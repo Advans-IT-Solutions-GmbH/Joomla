@@ -279,6 +279,9 @@ A category gets a node when all of this holds:
   item option `show_subcategory_content`, default 3 levels, 0 = own products
   only). A parent category without products of its own is therefore listed when
   its page shows products of its subcategories, and left out when it does not.
+  The shop's own list filters count: with the menu item option
+  `show_feature_only` only featured products, and with the language filter
+  enabled only products in the language of the page or in *All*.
   Empty categories are never listed.
 - No published, guest-readable menu item of the shop points at exactly this
   category (`view=products&catid=<id>` or `view=categories&id=<id>`). The router
