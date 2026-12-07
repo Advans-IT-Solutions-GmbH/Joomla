@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<updates>
+    <update>
+        <name>IndexNow</name>
+        <description>Submits public URLs of new and changed pages to an IndexNow endpoint</description>
+        <element>indexnow</element>
+        <type>plugin</type>
+        <folder>system</folder>
+        <client>site</client>
+        <version>0.2.1</version>
+        <infourl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/tree/main/plg_system_indexnow</infourl>
+        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/system-indexnow-v0.2.1/changelog.xml</changelogurl>
+        <downloads>
+            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/system-indexnow-v0.2.1/plg_system_indexnow_0.2.1.zip</downloadurl>
+        </downloads>
+        <sha256>1e62d7e881ff83ee7bf3c72b088183898c46a21019b69dc59e393b7c3d954a7d</sha256>
+        <tags>
+            <tag>stable</tag>
+        </tags>
+        <targetplatform name="joomla" version="(5\.[4-9]|6\.[0-9])" />
+        <php_minimum>8.1</php_minimum>
+    </update>
+</updates>

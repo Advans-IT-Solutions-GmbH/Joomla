@@ -188,7 +188,7 @@ The campaign statistics without personal data (`Service\CampaignStats`): primary
 `booking_id` (unique), then the day of booking (UTC), `eventtype_id`, `eventtype_title` (at booking time),
 `utm_source`, `utm_medium`, `utm_campaign`, `referrer_host` (each at most 100 characters, from the
 last touch, else the first, binary collation so case variants stay separate campaigns, a value that
-looks like an e-mail address or a telephone number stored as `(redacted)`) and `state`. No name, address, URL, click ID, IP address or device.
+looks like an e-mail address or a telephone number, also encoded, stored as `(redacted)`: `Attribution::campaignValue()`) and `state`. No name, address, URL, click ID, IP address or device.
 Written in the booking's own transaction (create, state change), only for bookings with a
 record of their origin. The erasure (also the delete mode) moves the row in its own transaction into
 `#__appointments_campaign_totals` (`CampaignStats::erased()`) and deletes it. The export adds both
@@ -237,7 +237,7 @@ Custom booking form fields per event type.
 | `label`, `description` | `VARCHAR(255)` / `TEXT` | |
 | `options` | `JSON NULL` | for the choice types |
 | `max_length` | `SMALLINT UNSIGNED NOT NULL DEFAULT 0` | most characters of a `text`/`textarea` answer, 0 = the type limit (255/8000, `BookingInput::maxLength()`); added by `script.php` on update |
-| `prefill_key` | `VARCHAR(16) NOT NULL DEFAULT ''` | value of the prefill link (address fragment of the booking page) a `text`/`textarea` field takes: `company`, `title` or `''`; one field per value and event type (`FieldTable::check()`), other types are reset to `''`; added by `script.php` on update |
+| `prefill_key` | `VARCHAR(16) NOT NULL DEFAULT ''` | value of the prefill link (address fragment of the booking page) a `text`/`textarea` field takes: `company`, `title` or `''`; one field per value and event type (`FieldTable::check()` for the form, `store()` and `publish()` under a lock on the event type row for saves at the same moment and for fields taken out of the trash), other types are reset to `''`; added by `script.php` on update |
 | `required` | `TINYINT(1) NOT NULL DEFAULT 0` | |
 | `ordering` | `INT NOT NULL DEFAULT 0` | |
 | `published` | `TINYINT(1) NOT NULL DEFAULT 1` | |

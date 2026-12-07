@@ -134,10 +134,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     private array $menuLanguageCache = [];
 
     /**
-     * Memoised language a language-neutral ('*') URL is served under, see
-     * wildcardLanguage(). Null until resolved.
+     * Memoised state of Joomla's language routing, see languageRouting(). Null
+     * until resolved.
+     *
+     * @var array{filter: bool, removeDefaultPrefix: bool, default: string}|null
      */
-    private ?string $wildcardLanguageCache = null;
+    private ?array $languageRoutingCache = null;
 
     public static function getSubscribedEvents(): array
     {
@@ -166,10 +168,11 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * Resolves the language SEF prefix (e.g. 'de/') for a menu item language.
      *
      * Returns '' for the "all languages" wildcard ('*'), an empty/absent
-     * language, or when no published #__languages row matches. Callers resolve
-     * a wildcard to a concrete language first (resolveUrlLanguage()), because
-     * with the language filter on a '*' item is served under the default
-     * language's prefix.
+     * language, or when no published #__languages row matches. Callers pass
+     * the language through resolveUrlLanguage() first: it resolves a wildcard
+     * to a concrete language, because with the language filter on a '*' item
+     * is served under the default language's prefix, and it returns '' for the
+     * default language when the filter drops that prefix.
      */
     private function getLanguageSef(?string $language): string
     {
@@ -204,21 +207,22 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * The language a language-neutral ('*') URL is served under.
+     * What decides the language prefix of a SEF URL: whether
+     * plg_system_languagefilter is enabled, whether its "Remove URL Language
+     * Code" option drops the prefix of the default language, and the site
+     * default language. Without the filter (or when it cannot be read) the
+     * other two values are not used.
      *
-     * With plg_system_languagefilter enabled Joomla serves a '*' item under the
-     * site default language, so its SEF URL carries that language's prefix
-     * (e.g. '/de/'), unless the filter's "Remove URL Language Code" option drops
-     * the prefix of the default language. Without the filter there is no
-     * prefix at all. Returns the default language code, or '' for "no prefix".
+     * @return array{filter: bool, removeDefaultPrefix: bool, default: string}
      */
-    protected function wildcardLanguage(): string
+    private function languageRouting(): array
     {
-        if ($this->wildcardLanguageCache !== null) {
-            return $this->wildcardLanguageCache;
+        if ($this->languageRoutingCache !== null) {
+            return $this->languageRoutingCache;
         }
 
-        $db = $this->getDb();
+        $off = ['filter' => false, 'removeDefaultPrefix' => false, 'default' => ''];
+        $db  = $this->getDb();
 
         try {
             $filter = $db->setQuery(
@@ -231,10 +235,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                     ->setLimit(1)
             )->loadObject();
 
-            if (!$filter || (int) $filter->enabled !== 1
-                || (int) (new Registry($filter->params ?? ''))->get('remove_default_prefix', 0) === 1
-            ) {
-                return $this->wildcardLanguageCache = '';
+            if (!$filter || (int) $filter->enabled !== 1) {
+                return $this->languageRoutingCache = $off;
             }
 
             $languages = $db->setQuery(
@@ -248,28 +250,63 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         } catch (\Throwable $e) {
             $this->logQueryError($e);
 
-            return $this->wildcardLanguageCache = '';
+            return $this->languageRoutingCache = $off;
         }
 
-        return $this->wildcardLanguageCache = (string) (new Registry($languages ?? ''))->get('site', 'en-GB');
+        return $this->languageRoutingCache = [
+            'filter'              => true,
+            'removeDefaultPrefix' => (int) (new Registry($filter->params ?? ''))->get('remove_default_prefix', 0) === 1,
+            'default'             => (string) (new Registry($languages ?? ''))->get('site', 'en-GB'),
+        ];
+    }
+
+    /**
+     * The language a language-neutral ('*') URL is served under.
+     *
+     * With plg_system_languagefilter enabled Joomla serves a '*' item under the
+     * site default language, so its SEF URL carries that language's prefix
+     * (e.g. '/de/'), unless the filter's "Remove URL Language Code" option drops
+     * the prefix of the default language. Without the filter there is no
+     * prefix at all. Returns the default language code, or '' for "no prefix".
+     */
+    protected function wildcardLanguage(): string
+    {
+        $routing = $this->languageRouting();
+
+        return $routing['filter'] && !$routing['removeDefaultPrefix'] ? $routing['default'] : '';
+    }
+
+    /**
+     * The language whose URLs carry no prefix although the language filter is
+     * on: the site default language while the filter's "Remove URL Language
+     * Code" option is set. Returns '' when every language keeps its prefix.
+     */
+    protected function unprefixedLanguage(): string
+    {
+        $routing = $this->languageRouting();
+
+        return $routing['filter'] && $routing['removeDefaultPrefix'] ? $routing['default'] : '';
     }
 
     /**
      * Picks the language whose SEF prefix a sitemap URL carries: the first
      * concrete one of the given candidates (e.g. menu item, then product
-     * article), else the language a '*' item is served under.
+     * article), else the language a '*' item is served under. Returns '' for
+     * "no prefix". That is also the answer for a concrete candidate that is
+     * the default language while the language filter drops its prefix: the
+     * prefix policy applies to the selected language, whichever way it was
+     * selected, as in Joomla's own language router.
      */
     private function resolveUrlLanguage(?string ...$candidates): string
     {
         foreach ($candidates as $language) {
             if ($language !== null && $language !== '' && $language !== '*') {
-                return $language;
+                return $language === $this->unprefixedLanguage() ? '' : $language;
             }
         }
 
         return $this->wildcardLanguage();
     }
-
     /**
      * The language of a menu item as stored in #__menu. OSMap's collector does
      * not copy the column onto the Item it passes to getTree(), so the parent's
@@ -868,7 +905,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         // router (which skips published=-2 items). The prefix is taken from the
         // hidden child's own language (its SEF path carries no language segment);
         // a '*' child is served under the default language when the language
-        // filter is on.
+        // filter is on. The default language has no prefix when the filter
+        // removes it.
         $prefix = $this->getLanguageSef($this->resolveUrlLanguage($item->language ?? ''));
         $link   = rtrim(Uri::root(), '/') . '/' . $prefix . ltrim($item->path, '/');
 
@@ -917,7 +955,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         // #__menu when OSMap's Item carries none), else from the product
         // article's own concrete language. When both are '*' the URL is served
         // under the site default language if the language filter is on, and
-        // without a prefix if it is off.
+        // without a prefix if it is off. The default language has no prefix
+        // when the filter removes it, however it was selected.
         // Joomla aliases are guaranteed URL-safe by JFilterOutput::stringURLSafe() — no
         // percent-encoding needed. rawurlencode() would produce %XX sequences that Joomla's
         // SEF router does not expect and cannot resolve.

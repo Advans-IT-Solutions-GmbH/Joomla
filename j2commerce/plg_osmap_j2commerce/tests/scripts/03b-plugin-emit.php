@@ -574,6 +574,109 @@ class PluginEmitTest
             // default-language fallback only applies to '*'.
             return $this->withLanguageSetup(true, false, fn () => $this->expectLinks($linkFor('zz-ZZ'), [$root . '/zz/shop/item']));
         });
+
+        // "Remove URL Language Code" drops the prefix of the default language
+        // however that language was selected: from the product article, from
+        // the menu item OSMap passes, or from #__menu when OSMap's Item carries
+        // no language. Another language keeps its prefix.
+        $linkUnder = function (string $productLanguage, string $parentLanguage, int $parentId = 0) {
+            $plugin = $this->makeRoutingPlugin(
+                [(object) ['id' => 81, 'title' => 'Item', 'alias' => 'item', 'modified' => null, 'catid' => 8, 'language' => $productLanguage]],
+                true,
+                [8 => 'shop'],
+                null
+            );
+            $parent           = $this->makeParent($plugin, 'view=products&catid=8', 'shop');
+            $parent->language = $parentLanguage;
+            $parent->id       = $parentId;
+
+            return array_map(static fn (object $node): string => (string) $node->link, $this->collect($plugin, $parent)->nodes);
+        };
+
+        $this->test('Default-language product with "Remove URL Language Code": no prefix (/shop/item)', function () use ($linkUnder, $root) {
+            return $this->withLanguageSetup(true, true, fn () => $this->expectLinks($linkUnder('zz-ZZ', '*'), [$root . '/shop/item']));
+        });
+
+        $this->test("'*' product beneath a default-language menu item with \"Remove URL Language Code\": no prefix", function () use ($linkUnder, $root) {
+            return $this->withLanguageSetup(true, true, fn () => $this->expectLinks($linkUnder('*', 'zz-ZZ'), [$root . '/shop/item']));
+        });
+
+        $this->test("'*' product beneath a default-language menu item read from #__menu with \"Remove URL Language Code\": no prefix", function () use ($linkUnder, $root) {
+            return $this->withLanguageSetup(true, true, fn () => $this->withMenuItem(
+                'zz-ZZ',
+                fn (int $menuId) => $this->expectLinks($linkUnder('*', '', $menuId), [$root . '/shop/item'])
+            ));
+        });
+
+        $this->test("'*' product beneath a default-language menu item read from #__menu, prefix kept: /zz/shop/item", function () use ($linkUnder, $root) {
+            return $this->withLanguageSetup(true, false, fn () => $this->withMenuItem(
+                'zz-ZZ',
+                fn (int $menuId) => $this->expectLinks($linkUnder('*', '', $menuId), [$root . '/zz/shop/item'])
+            ));
+        });
+
+        $this->test('Another language keeps its prefix with "Remove URL Language Code" (/yy/shop/item)', function () use ($linkUnder, $root) {
+            return $this->withLanguageSetup(true, true, fn () => $this->withLanguage(
+                'yy-YY',
+                'yy',
+                fn () => $this->expectLinks($linkUnder('yy-YY', '*'), [$root . '/yy/shop/item'])
+                    && $this->expectLinks($linkUnder('*', 'yy-YY'), [$root . '/yy/shop/item'])
+            ));
+        });
+    }
+
+    /**
+     * Runs $fn with one more throwaway published content language, then
+     * removes it.
+     */
+    private function withLanguage(string $code, string $sef, callable $fn): bool
+    {
+        $db     = $this->db;
+        $q      = fn () => method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+        $delete = function () use ($db, $q, $code): void {
+            $db->setQuery($q()->delete($db->quoteName('#__languages'))->where($db->quoteName('lang_code') . ' = ' . $db->quote($code)))->execute();
+        };
+
+        try {
+            $delete();
+            $row = (object) [
+                'lang_code' => $code, 'title' => 'Test ' . $sef, 'title_native' => 'Test ' . $sef, 'sef' => $sef,
+                'image' => '', 'description' => '', 'metakey' => '', 'metadesc' => '', 'sitename' => '',
+                'published' => 1, 'access' => 1, 'ordering' => 98,
+            ];
+            $db->insertObject('#__languages', $row);
+
+            return (bool) $fn();
+        } finally {
+            $delete();
+        }
+    }
+
+    /**
+     * Runs $fn with the id of a throwaway site menu item of the given language
+     * that has no children, then removes it. The row only has to exist in
+     * #__menu: the plugin reads its language there.
+     */
+    private function withMenuItem(string $language, callable $fn): bool
+    {
+        $db  = $this->db;
+        $row = (object) [
+            'menutype' => 'mainmenu', 'title' => 'OSMap language fixture', 'alias' => 'osmap-language-' . bin2hex(random_bytes(4)), 'note' => '',
+            'path' => 'osmap-language-fixture', 'link' => 'index.php?option=com_content&view=featured', 'type' => 'component', 'published' => 0,
+            'parent_id' => 1, 'level' => 1, 'component_id' => 0, 'browserNav' => 0, 'access' => 1, 'img' => '', 'template_style_id' => 0,
+            'params' => '{}', 'lft' => 0, 'rgt' => 0, 'home' => 0, 'language' => $language, 'client_id' => 0,
+        ];
+
+        try {
+            $db->insertObject('#__menu', $row, 'id');
+
+            return (int) $row->id > 0 && (bool) $fn((int) $row->id);
+        } finally {
+            if (!empty($row->id)) {
+                $q = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+                $db->setQuery($q->delete($db->quoteName('#__menu'))->where($db->quoteName('id') . ' = ' . (int) $row->id))->execute();
+            }
+        }
     }
 
     private function testJ2CommerceNewFullList(): void

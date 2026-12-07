@@ -108,10 +108,16 @@ while IFS= read -r -d '' copy; do
     INSTALLER_COPIES=$((INSTALLER_COPIES + 1))
 done < <(find "$LANGUAGE_WORK" -type d -name advansinstaller -print0)
 
-if [ "$INSTALLER_COPIES" -eq 0 ] && [ -f "$LANGUAGE_WORK/script.php" ] && grep -q 'advansinstaller/load.php' "$LANGUAGE_WORK/script.php"; then
-    echo -e "${RED}Error: script.php loads the shared installer, but the package does not contain it${NC}"
-    exit 1
-fi
+# A script.php loads the copy next to it (__DIR__ . '/advansinstaller/load.php') before Joomla
+# copies any file. That copy has to be in the archive: a complete copy elsewhere, such as the one
+# a component installs into its administrator folder, cannot stand in for it, so the number of
+# copies says nothing here. The loop above has already proved every copy complete.
+while IFS= read -r -d '' script; do
+    if grep -q 'advansinstaller/load.php' "$script" && [ ! -f "$(dirname "$script")/advansinstaller/load.php" ]; then
+        echo -e "${RED}Error: ${script#"$LANGUAGE_WORK/"} loads the shared installer, but the package has no copy next to it${NC}"
+        exit 1
+    fi
+done < <(find "$LANGUAGE_WORK" -type f -name script.php -print0)
 
 echo "Verified $INSTALLER_COPIES complete shared installer copies"
 

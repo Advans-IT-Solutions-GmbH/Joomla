@@ -365,6 +365,91 @@ try {
     $sealedClaims = $claims((string) $sealedBooking['conference_url'], 'fixture-signing-secret');
     $check($sealedBooking['conference_state'] === 'ok' && $sealedClaims && $sealedClaims['room'] === $sealedBooking['conference_room'],
         'A booking JWT verifies with the secret opened from its sealed option value');
+
+    // The real options form, submitted as a browser submits it: every enabled control of the form, a
+    // radio button or checkbox only when checked, a single select without a selected option with
+    // its first one, and nothing of the row templates of repeatable fields.
+    $saveOptions = static function (array $changes) use ($admin): string {
+        $document = new DOMDocument();
+        @$document->loadHTML('<?xml encoding="UTF-8">'
+            . $admin->request('/administrator/index.php?option=com_config&view=component&component=com_appointments'));
+        $xpath = new DOMXPath($document);
+        $pairs = [];
+
+        foreach ($xpath->query('//form[@name="adminForm"]//*[(self::input or self::select or self::textarea)'
+            . ' and @name and not(@disabled) and not(ancestor::template)]') as $control) {
+            $name = $control->getAttribute('name');
+            $type = strtolower($control->getAttribute('type'));
+
+            if ($control->nodeName === 'select') {
+                $options = $xpath->query('.//option', $control);
+                $value = static fn (DOMElement $option): string => $option->hasAttribute('value') ? $option->getAttribute('value') : $option->textContent;
+                $selected = [];
+
+                foreach ($options as $option) {
+                    if ($option->hasAttribute('selected')) {
+                        $selected[] = $value($option);
+                    }
+                }
+
+                if ($selected === [] && !$control->hasAttribute('multiple') && $options->length > 0) {
+                    $selected[] = $value($options->item(0));
+                }
+
+                foreach ($control->hasAttribute('multiple') ? $selected : array_slice($selected, -1) as $one) {
+                    $pairs[] = [$name, $one];
+                }
+            } elseif ($control->nodeName === 'textarea') {
+                $pairs[] = [$name, $control->textContent];
+            } elseif (in_array($type, ['radio', 'checkbox'], true)) {
+                if ($control->hasAttribute('checked')) {
+                    $pairs[] = [$name, $control->hasAttribute('value') ? $control->getAttribute('value') : 'on'];
+                }
+            } elseif (!in_array($type, ['submit', 'button', 'reset', 'image', 'file'], true)) {
+                $pairs[] = [$name, $control->getAttribute('value')];
+            }
+        }
+
+        parse_str(implode('&', array_map(static fn (array $pair): string => rawurlencode($pair[0]) . '=' . rawurlencode($pair[1]), $pairs)), $data);
+        $data['jform'] = array_replace(is_array($data['jform'] ?? null) ? $data['jform'] : [], $changes);
+        $data['task'] = 'component.apply';
+
+        return $admin->request('/administrator/index.php?option=com_config', $data);
+    };
+    $storedParams = static fn (): string => (string) $db->query("SELECT params FROM {$prefix}extensions WHERE type='component' AND element='com_appointments'")->fetch_assoc()['params'];
+    $jitsi = [
+        'conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com',
+        'conference_jitsi_auth' => 'jwt', 'conference_jitsi_jwt_app_id' => 'fixture-app', 'conference_jitsi_jwt_audience' => 'jitsi',
+        'conference_jitsi_jwt_issuer' => '', 'conference_jitsi_jwt_subject' => '',
+        'conference_jitsi_host_lead_minutes' => 40, 'conference_jitsi_grace_minutes' => 20,
+    ];
+
+    // An empty submit of the options seals a clear secret from a version before sealing.
+    $settings($jitsi + ['conference_jitsi_jwt_secret' => 'legacy-clear-fixture']);
+    $saveOptions([]);
+    $migrated = (string) (json_decode($storedParams(), true)['conference_jitsi_jwt_secret'] ?? '');
+    $check($admin->status === 200 && OptionSecretCipher::sealed($migrated)
+        && $cipher->open('conference_jitsi_jwt_secret', $migrated) === 'legacy-clear-fixture',
+        'An empty submit of the options form seals a clear JWT signing secret from before sealing');
+
+    // A clear secret from before sealing had no length bound. Sealed it is about four thirds as long:
+    // one that fitted the parameter column (65535 bytes) in clear may no longer fit sealed. The save
+    // then keeps it as it is and says so, instead of a refused save or cut-off parameters.
+    $filler = str_repeat('legacy-clear-filler-', 2450);
+    $settings($jitsi + ['conference_jitsi_jwt_secret' => $filler]);
+    $page = $saveOptions(['max_guests' => '7']);
+    $json = $storedParams();
+    $kept = json_decode($json, true);
+    $check($admin->status === 200 && is_array($kept) && strlen($json) <= 65535
+        && ($kept['conference_jitsi_jwt_secret'] ?? null) === $filler && (string) ($kept['max_guests'] ?? '') === '7',
+        'A clear JWT signing secret whose sealed form would not fit the parameter column is kept unchanged while the other options are saved');
+    $check(str_contains($page, 'the options would exceed the 65535 bytes') && !str_contains($page, 'legacy-clear-filler-'),
+        'The options page tells the operator that the secret was not stored encrypted, without rendering it');
+    $saveOptions(['conference_jitsi_jwt_secret' => 'fixture-replacement-secret']);
+    $replaced = (string) (json_decode($storedParams(), true)['conference_jitsi_jwt_secret'] ?? '');
+    $check(OptionSecretCipher::sealed($replaced) && $cipher->open('conference_jitsi_jwt_secret', $replaced) === 'fixture-replacement-secret'
+        && !str_contains($storedParams(), 'legacy-clear-filler-'),
+        'A new secret entered in the form replaces the overlong clear one, sealed');
 } catch (Throwable $error) {
     // Exception text may contain URLs, JWTs or database credentials.
     echo 'FAIL Conferencing acceptance did not complete: ' . get_class($error)

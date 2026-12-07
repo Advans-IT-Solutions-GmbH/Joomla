@@ -9,7 +9,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'media', 'com_appointments', 'js', 'booking.js'), 'utf8');
 
-function load({ hash = '', storage = new Map(), storageThrows = false } = {}) {
+function load({ hash = '', storage = new Map(), storageThrows = false, setItemThrows = false, removeItemThrows = false } = {}) {
     let factory = null;
     const history = [];
     // The page's own instance runs while the script is evaluated; the fragment is set afterwards
@@ -20,8 +20,18 @@ function load({ hash = '', storage = new Map(), storageThrows = false } = {}) {
     };
     const sessionStorage = {
         getItem: (key) => (storage.has(key) ? storage.get(key) : null),
-        setItem: (key, value) => storage.set(key, String(value)),
-        removeItem: (key) => storage.delete(key),
+        setItem: (key, value) => {
+            if (setItemThrows) {
+                throw new Error('QuotaExceededError');
+            }
+            storage.set(key, String(value));
+        },
+        removeItem: (key) => {
+            if (removeItemThrows) {
+                throw new Error('SecurityError');
+            }
+            storage.delete(key);
+        },
     };
     class Event {
         constructor(type) { this.type = type; }
@@ -300,4 +310,166 @@ test('works for the page itself when the session storage is blocked', () => {
     const name = element('input', { id: 'booking-first_name', type: 'text' });
     prefill.apply(root('3', form([name])));
     assert.equal(name.value, 'Anna');
+});
+
+test('keeps the values of the link for the page when the session storage refuses the write', () => {
+    // Reads still work and an older link is stored: its values must not replace the new ones.
+    const storage = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Older' } })]]);
+    const { prefill, window } = load({ hash: '#first_name=Anna&last_name=Muster', storage, setItemThrows: true });
+    prefill.capture();
+    assert.equal(window.location.hash, '');
+    prefill.init([root('3', null)]);
+    assert.equal(prefill.read().values.first_name, 'Anna');
+    assert.equal(storage.has('com_appointments.prefill'), false, 'The older entry that could not be replaced is removed');
+
+    const fields = [element('input', { id: 'booking-first_name', type: 'text' }), element('input', { id: 'booking-last_name', type: 'text' })];
+    prefill.apply(root('3', form(fields)));
+    assert.equal(fields[0].value, 'Anna');
+    assert.equal(fields[1].value, 'Muster');
+
+    // The marker of a sent booking stays with the page as well.
+    prefill.submitted();
+    assert.equal(prefill.read().submitted, true);
+});
+
+test('keeps the values of the link when the storage refuses the write and the removal', () => {
+    const storage = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Older' } })]]);
+    const { prefill } = load({ hash: '#first_name=Anna', storage, setItemThrows: true, removeItemThrows: true });
+    prefill.capture();
+    prefill.init([root('3', null)]);
+    const name = element('input', { id: 'booking-first_name', type: 'text' });
+    prefill.apply(root('3', form([name])));
+    assert.equal(name.value, 'Anna', 'The stale stored entry is never read on this page');
+});
+
+test('a deleted entry stays deleted for the page when the storage refuses the removal', () => {
+    const storage = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Anna' }, submitted: true })]]);
+    // The confirmation: no booking step on the page, so the values of the sent booking are deleted.
+    const { prefill } = load({ storage, removeItemThrows: true });
+    prefill.capture();
+    prefill.init([]);
+    assert.equal(prefill.read(), null);
+    const name = element('input', { id: 'booking-first_name', type: 'text' });
+    prefill.apply(root('3', form([name])));
+    assert.equal(name.value, '', 'A deleted entry fills nothing, although the storage still holds it');
+
+    // A link without an event type on the page is dropped, also against a stored older entry.
+    const dropped = load({ hash: '#first_name=Berta', storage, removeItemThrows: true });
+    dropped.prefill.capture();
+    dropped.prefill.init([]);
+    assert.equal(dropped.prefill.read(), null);
+});
+
+test('a page restored after the confirmation fills nothing', () => {
+    // The storage works: the confirmation deletes the values, and the restored booking page sees that.
+    const storage = new Map();
+    const booking = load({ hash: '#first_name=Anna', storage });
+    booking.prefill.capture();
+    booking.prefill.init([root('3', null)]);
+    booking.prefill.submitted();
+    const confirmed = load({ storage });
+    confirmed.prefill.capture();
+    confirmed.prefill.init([]);
+    booking.prefill.restored();
+    assert.equal(booking.prefill.read(), null);
+    const name = element('input', { id: 'booking-first_name', type: 'text' });
+    booking.prefill.apply(root('3', form([name])));
+    assert.equal(name.value, '', 'The details of the completed booking do not come back');
+
+    // The storage refuses writes: the page's own copy of a sent booking is dropped on restoration.
+    const refusing = load({ hash: '#first_name=Anna', setItemThrows: true });
+    refusing.prefill.capture();
+    refusing.prefill.init([root('3', null)]);
+    refusing.prefill.restored();
+    assert.equal(refusing.prefill.read().values.first_name, 'Anna', 'Before a booking is sent the values stay');
+    refusing.prefill.submitted();
+    refusing.prefill.restored();
+    assert.equal(refusing.prefill.read(), null);
+
+    // The same without any session storage.
+    const blocked = load({ hash: '#first_name=Anna', storageThrows: true });
+    blocked.prefill.capture();
+    blocked.prefill.init([root('3', null)]);
+    blocked.prefill.submitted();
+    blocked.prefill.restored();
+    assert.equal(blocked.prefill.read(), null);
+});
+
+test('a page restored after a confirmation that could not delete the values fills nothing', () => {
+    // The booking page writes to the storage; the confirmation reads it, but its removal is refused.
+    const storage = new Map();
+    const booking = load({ hash: '#first_name=Anna', storage });
+    booking.prefill.capture();
+    booking.prefill.init([root('3', null)]);
+    booking.prefill.submitted();
+    const confirmed = load({ storage, removeItemThrows: true });
+    confirmed.prefill.capture();
+    confirmed.prefill.init([]);
+    assert.equal(JSON.parse(storage.get('com_appointments.prefill')).submitted, true, 'The storage still holds the sent booking');
+
+    booking.prefill.restored();
+    assert.equal(booking.prefill.read(), null);
+    assert.equal(storage.has('com_appointments.prefill'), false, 'The restored page deletes the entry of the sent booking');
+    const name = element('input', { id: 'booking-first_name', type: 'text' });
+    booking.prefill.apply(root('3', form([name])));
+    assert.equal(name.value, '', 'The details of the completed booking do not come back');
+
+    // The restored page cannot remove the entry either: it stays deleted for this page.
+    const stuck = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Anna' }, submitted: true })]]);
+    const refusing = load({ storage: stuck, removeItemThrows: true });
+    assert.equal(refusing.prefill.read().submitted, true);
+    refusing.prefill.restored();
+    assert.equal(refusing.prefill.read(), null);
+    assert.equal(stuck.has('com_appointments.prefill'), true);
+    const other = element('input', { id: 'booking-first_name', type: 'text' });
+    refusing.prefill.apply(root('3', form([other])));
+    assert.equal(other.value, '', 'A deleted entry fills nothing, although the storage still holds it');
+
+    // A newer entry that was not sent stays, in the storage and for the restored page.
+    const newer = new Map();
+    const earlier = load({ hash: '#first_name=Anna', storage: newer });
+    earlier.prefill.capture();
+    earlier.prefill.init([root('3', null)]);
+    earlier.prefill.submitted();
+    const later = load({ hash: '#first_name=Berta', storage: newer });
+    later.prefill.capture();
+    later.prefill.init([root('3', null)]);
+    earlier.prefill.restored();
+    assert.equal(earlier.prefill.read().values.first_name, 'Berta');
+    assert.equal(JSON.parse(newer.get('com_appointments.prefill')).values.first_name, 'Berta');
+
+    // A refused booking took the mark off: the restored earlier page keeps the values.
+    const kept = new Map();
+    const sent = load({ hash: '#first_name=Anna', storage: kept });
+    sent.prefill.capture();
+    sent.prefill.init([root('3', null)]);
+    sent.prefill.submitted();
+    const refused = load({ storage: kept });
+    refused.prefill.capture();
+    refused.prefill.init([root('3', null)]);
+    sent.prefill.restored();
+    assert.equal(sent.prefill.read().values.first_name, 'Anna');
+    assert.equal(kept.has('com_appointments.prefill'), true);
+
+    // The page's own copy is dropped alone: an entry another page stored since is not removed.
+    const shared = new Map();
+    const alone = load({ hash: '#first_name=Anna', storage: shared, setItemThrows: true });
+    alone.prefill.capture();
+    alone.prefill.init([root('3', null)]);
+    alone.prefill.submitted();
+    shared.set('com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Berta' } }));
+    alone.prefill.restored();
+    assert.equal(alone.prefill.read(), null);
+    assert.equal(JSON.parse(shared.get('com_appointments.prefill')).values.first_name, 'Berta');
+});
+
+test('reads the stored entry until the page writes', () => {
+    const storage = new Map([['com_appointments.prefill', JSON.stringify({ eventtype: '3', values: { first_name: 'Anna' } })]]);
+    const { prefill } = load({ storage });
+    prefill.capture();
+    prefill.init([root('3', null)]);
+    assert.equal(prefill.read().values.first_name, 'Anna');
+    storage.set('com_appointments.prefill', 'not json');
+    assert.equal(prefill.read(), null, 'An unreadable stored entry gives no values');
+    assert.match(source, /window\.addEventListener\('pageshow', \(event\) => \{\s+if \(event\.persisted\) \{\s+prefill\.restored\(\);/);
 });

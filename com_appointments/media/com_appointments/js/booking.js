@@ -71,7 +71,12 @@
         const valueLimit = 8000;
         const fragmentLimit = 32768;
         const blocked = ['website', 'consent', 'consent_version', 'booking[guests]', 'booking[start]', 'booking[timezone]', 'booking[clock]'];
+        // What this page wrote last (write()), and whether that write did not reach the session storage
+        // (blocked, full, refused). Only then the page reads its own copy: the storage may refuse a write
+        // while it still answers reads. A write that reached the storage is read from there, so what
+        // another page of the tab did since (the confirmation deleting the values) applies here too.
         let memory = null;
+        let own = false;
 
         const clean = (value) => {
             // Control characters become spaces; invisible format and direction marks (zero-width
@@ -182,21 +187,29 @@
             }
         };
         const read = () => {
+            if (own) {
+                // Also after a deletion: an entry that could not be removed from the storage is not read again.
+                return memory;
+            }
+
             try {
                 const store = storage();
-                const entry = store ? JSON.parse(store.getItem(storageKey) || 'null') : memory;
+                const entry = store ? JSON.parse(store.getItem(storageKey) || 'null') : null;
 
                 return entry && typeof entry === 'object' && typeof entry.eventtype === 'string'
                     && entry.values && typeof entry.values === 'object' ? entry : null;
             } catch (error) {
-                return memory;
+                return null;
             }
         };
         const write = (entry) => {
             memory = entry;
+            own = true;
+
+            let store = null;
 
             try {
-                const store = storage();
+                store = storage();
 
                 if (store) {
                     if (entry) {
@@ -204,9 +217,19 @@
                     } else {
                         store.removeItem(storageKey);
                     }
+
+                    own = false;
                 }
             } catch (error) {
-                // Without session storage the values last as long as this page.
+                // Without session storage the values last as long as this page. An older entry that
+                // could not be replaced must not come back on the next page.
+                try {
+                    if (store && entry) {
+                        store.removeItem(storageKey);
+                    }
+                } catch (ignored) {
+                    // Nothing more can be done; this page keeps reading its own copy.
+                }
             }
         };
 
@@ -350,11 +373,39 @@
             }
         };
 
-        return { parse, splitPhone, capture, init, apply, submitted, read };
+        /*
+         * The page comes back from the back/forward cache with the state it was left in. Values the
+         * storage holds are read again (read()). An entry still marked as sent is deleted: the page
+         * was left with that booking, and its booking page shown again after a refusal would have
+         * taken the mark off. So the confirmation was reached, or nothing settled the booking, and a
+         * confirmation whose deletion the storage refused leaves the entry behind. A newer entry
+         * without the mark stays. The page's own copy cannot learn what happened since and is dropped
+         * alone: the storage may hold a newer entry of another page by now.
+         */
+        const restored = () => {
+            const entry = read();
+
+            if (!entry || !entry.submitted) {
+                return;
+            }
+
+            if (own) {
+                memory = null;
+            } else {
+                write(null);
+            }
+        };
+
+        return { parse, splitPhone, capture, init, apply, submitted, read, restored };
     };
     const prefill = makePrefill(window, document);
 
     prefill.capture();
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) {
+            prefill.restored();
+        }
+    });
 
     // Every booking sent that no check stopped (the listeners of the page run first).
     document.addEventListener('submit', (event) => {

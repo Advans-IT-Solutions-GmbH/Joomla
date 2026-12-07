@@ -115,8 +115,10 @@ option, using only API features that every Close plan offers:
   Leads whose name equals the company apart from legal form (AG, GmbH, SA, Sàrl, Ltd, Inc …), case,
   punctuation and spacing when no person and no company domain matched; the Note names them as
   possible duplicates, like the Leads of an ambiguous step. Rescheduling and cancellation update the
-  Note, never the task. A task whose creation is uncertain is reconciled like a contact (`task_…`);
-  the Note follows only after the task.
+  Note, never the task. The last line of the task is the booking UID, as in the Note: it tells the
+  task of this booking from every other task on the same Lead and Contact. A task whose creation is
+  uncertain is reconciled like a contact (`task_…`), and only a task on the booking's Lead and
+  Contact whose text contains that UID as a value of its own is linked; the Note follows only after the task.
 - **The booking itself:** one **Note** on that Lead and Contact per booking, with status, start and end
   in the site time zone, event type, name, e-mail, phone, the configured answers with their field
   labels (with "All answers in the note" every answer of the form), campaign, source, the origin of
@@ -147,7 +149,7 @@ campaign. Each profile has:
 | API origin, key variable | The HTTPS origin and, optionally, the **name** of a server environment variable holding that organisation's API key. The variable applies to the profile's event types that have no key of their own (see below). The key itself is never stored in the options, screenshots or reports. Use one variable per organisation. |
 | Expected organisation ID | Optional `orga_…`. Before any personal data is sent, the worker reads the organisation of the configured key (`GET /api/v1/me/`, exactly one organisation required) and binds every transfer record to it. A key of another organisation blocks the affected records, and a configured expected ID that differs blocks the profile. |
 | Booking record | Note (all plans) or Custom Activity (plans with custom activities), with its type ID, field mapping and answer mapping. |
-| Answers in the note | Comma-separated local form field IDs whose answers the Note lists, together with the answers mapped in "Form answers in lead and contact fields". With "All answers in the note" the Note lists every answer of the form instead. Answers mapped in "Form answers in lead and contact fields", "Lead fields from answers", "Lead name" and "Contact title" also go into those Close fields, and a Custom Activity carries the answers of its answer mapping. No other answer is transferred. Guests, conference links, cancellation reasons, consent records and capability links are never sent. |
+| Answers in the note | Comma-separated local form field IDs whose answers the Note lists, together with the answers mapped in "Form answers in lead and contact fields" and in "Lead fields from answers". With "All answers in the note" the Note lists every answer of the form instead. Answers mapped in "Form answers in lead and contact fields", "Lead fields from answers", "Lead name" and "Contact title" also go into those Close fields, and a Custom Activity carries the answers of its answer mapping. No other answer is transferred. Guests, conference links, cancellation reasons, consent records and capability links are never sent. |
 | Campaign, source | Fixed texts written into every Note or Activity of the profile. |
 | Lead name, contact title | Comma-separated form field IDs, for example the company field of each event type. The first non-empty answer is used. On an existing Contact a new title replaces the present one, like a mapped answer. |
 | Lead fields from answers, fixed lead fields | JSON objects `{"<field ID>": "cf_…"}` and `{"cf_…": "<text>"}`. Every Lead field is fetched before any personal data, including the e-mail search, is sent; an unknown field blocks the transfer. Multi-value fields receive all selected options. Fixed values go to new Leads only; answers also fill the empty fields of an existing Lead. |
@@ -183,7 +185,8 @@ Close custom field, so every answer becomes filterable in Close:
 - `values` maps each answer to the exact choice in Close; an answer without a mapping is sent as
   given. A multi-value field receives every selected answer. A value that is no choice of a choices
   field is **left out** of the field and logged (`com_appointments`, profile key, booking ID and
-  field ID, never the value); the booking is transferred and its Note keeps the answer.
+  field ID, never the value); the booking is transferred and its Note keeps the answer. The same
+  holds for an answer of "Lead fields from answers".
 - New Leads and Contacts receive the values. On a Contact found by e-mail, telephone or name with
   company, and on its Lead, an **empty field is filled** and a **new, non-empty answer replaces** the value in Close (the person's
   latest statement); an empty answer never clears a value, and an unchanged answer writes nothing. A
@@ -209,6 +212,11 @@ booking carries its own origin to Close:
   origin leaves the website: no `utm_id`, click ID, full URL, query, IP address, browser language,
   device or User-Agent. Each value is cut to 255 characters, and a value that looks like an e-mail
   address or a telephone number is sent as `(redacted)`, the same rule as the campaign statistics.
+  The rule also holds for an encoded address or number (`%40` for `@`, percent-encoded digits,
+  encoded twice, character references): the value is decoded for the check, and one that is still
+  encoded after five layers is redacted too. A campaign value, landing page or referrer too long to
+  be stored whole (2048 characters) is checked whole before it is cut and stored as `(redacted)`
+  when it carries one, so the cut never keeps the start of an address or number.
 - **Origin channel:** `email` (a campaign whose source or medium names e-mail or newsletter, a
   Mailchimp ID, or a webmail referrer), `google` (a Google referrer, a Google click ID or source),
   `bing`, `linkedin` (also `lnkd.in` and the LinkedIn click ID), `other_website` (any other referring
@@ -323,8 +331,10 @@ Before a non-idempotent POST, the worker commits an uncertain intent. A timeout,
 create response, process crash or local persistence failure after remote success leaves that intent
 uncertain. **UID/sequence is correlation, not a remote idempotency guarantee.** Do not blindly resend.
 After locating the existing remote object, a component administrator enters its Contact, Note or
-Activity ID on the dashboard: reconciliation only GETs it and checks the e-mail, or the Lead, Contact
-and booking UID, before linking it. Duplicate prevention across independent installations is not
+Activity ID, or the ID of the review task, on the dashboard: reconciliation only GETs it and checks
+the e-mail (Contact), or the Lead, Contact and booking UID (task, Note, Activity), before linking it. A
+review task created by a version up to 1.10.1 carries no UID; add the UID shown in the row to its
+text in Close before reconciling it. Duplicate prevention across independent installations is not
 guaranteed. The retry and reconciliation actions require a POST with a valid Joomla form token and
 component `core.admin` permission.
 
@@ -835,7 +845,9 @@ options page never shows the saved secret (it says only whether one is saved), a
 it, a new value replaces it and a checkbox deletes it. It is stored as a sodium secretbox with a key
 derived from the site secret for this purpose ("sealed:v1:" in the component parameters); an update
 of the package seals a secret that an earlier version stored in clear, and a clear value keeps
-working until then. Restrict component options and database backups; never log JWT-bearing join URLs. Room names use an HMAC of the booking identity,
+working until then. A clear secret so long that the options would no longer fit their database
+column (65535 bytes) once it is sealed stays as it is, and the update and every save of the options
+say so: enter a new secret of at most 1024 bytes. Restrict component options and database backups; never log JWT-bearing join URLs. Room names use an HMAC of the booking identity,
 not the public calendar UID. Only the host's message/calendar receives the moderator URL; guests
 and subscription feeds receive guest links. Calendar attachments and a mandatory joining footer
 are retained even with customised email templates.
@@ -1996,7 +2008,8 @@ an earlier visit are removed at the next page view.
 `#__appointments_campaign_stats`: booking ID, day of booking
 (UTC), event type and its title at that
 time, `utm_source`, `utm_medium`, `utm_campaign` and the referrer host of the last touch (else the
-first), each cut at 100 characters, a value that looks like an e-mail address or a telephone number (nine or more digits)
+first), each cut at 100 characters, a value that looks like an e-mail address or a telephone number (nine or more digits),
+also percent-encoded,
 replaced by `(redacted)`, compared exactly (`Launch` and `launch` are two campaigns), and the current state. No name, address, URL, click ID, IP
 address or device. The row is written in the booking's own transaction and follows its state.
 The erasure of the booking (also in the delete mode) moves it, in the same transaction, into
@@ -2532,6 +2545,8 @@ email, URL, single choice, multiple choice, checkbox and date. Enter choices one
 for the two choice types. Editing or deleting a field inherits its event type's permissions.
 A text or multiline text field can take a value of the prefill link: «Prefill link» is «Company»
 (`company`) or «Job title» (`title`), one field per value and event type. See «Prefill link» below.
+A field in the trash leaves its value to another field. It cannot be published or unpublished from
+the list again while another field of the event type holds that value: the list names that field.
 
 ### Prefill link
 
@@ -2561,7 +2576,13 @@ How it works (`media/com_appointments/js/booking.js`):
 - The values are kept in the session storage of the browser tab, bound to the event type of the
   page (`data-appointments-eventtype`). They last over step 1 (month, day, time, «Next»), whether
   the page changes in the background or by a normal link or form, and over a reload. Another tab
-  or another event type does not see them. A new prefill link replaces them.
+  or another event type does not see them. A new prefill link replaces them. When the browser
+  blocks the session storage or refuses the write (a full or disabled storage), the values last as
+  long as the page and are not read from the storage again: an older entry never replaces them. A
+  page the browser restores from its back/forward cache reads the storage again. Values still
+  marked as sent are deleted then, from the storage or, for such a copy of its own, from the page:
+  the details of a completed booking do not come back, also when the confirmation could not delete
+  them. Newer values that were not sent stay.
 - In step 2 they fill only fields that are still empty: a value the visitor typed or the server
   shows again after a refused booking is never replaced. Values are set as text (`.value`), never
   as markup, without control characters and invisible format or direction marks, at most 8000 characters and cut at the length of

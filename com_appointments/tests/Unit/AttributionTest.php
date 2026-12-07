@@ -3,6 +3,7 @@
 namespace Advans\Component\Appointments\Tests\Unit;
 
 use Advans\Component\Appointments\Administrator\Helper\Attribution;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class AttributionTest extends TestCase
@@ -109,7 +110,8 @@ final class AttributionTest extends TestCase
 
     public function testValuesAreCleanedCappedAndCredentialsLeaveTheUrls(): void
     {
-        self::assertSame('ab', Attribution::clean("a\x00\x7f\u{202E}\tb\r\n"), 'Control and format characters are stripped');
+        self::assertSame('ab', Attribution::clean("a\x00\x7f\u{202E}b\r\n"), 'Control and format characters are stripped');
+        self::assertSame('a b c d', Attribution::clean("\ta\tb\r\nc\u{2028}d\n"), 'A tab or a line break is a space, not closed up');
         self::assertSame('', Attribution::clean("\xC3\x28"), 'Invalid UTF-8 is dropped');
         self::assertSame('', Attribution::clean(['array']));
         self::assertSame(Attribution::MAX_LENGTH, mb_strlen(Attribution::clean(str_repeat('ä', 5000))));
@@ -432,11 +434,11 @@ final class AttributionTest extends TestCase
         $query = static function (string $term): string {
             $parts = [];
             foreach (Attribution::PARAMETERS as $name) {
-                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', 2000));
+                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', Attribution::MAX_LENGTH));
             }
             return '/lp?' . implode('&', $parts);
         };
-        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . '0991234567' . str_repeat('b', 1500);
+        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . '0991234567' . str_repeat('b', 1780);
         $big = Attribution::visit(null, $this->request($query($term), 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         $big = Attribution::visit($big, $this->request($query($term) . '&x=1', 'https://news.example.org/'), $this->at('2026-11-16 08:10:00'));
         $record = Attribution::record($big, $this->submit(), $this->at('2026-11-16 08:30:00'));
@@ -448,6 +450,291 @@ final class AttributionTest extends TestCase
             'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
         self::assertSame(Attribution::REDACTED, Attribution::campaign(Attribution::record($long, $this->submit(),
             $this->at('2026-11-16 08:30:00')))['utm_campaign'], 'The statistics check the value before cutting it');
+    }
+
+    /**
+     * Values a link can carry that show an e-mail address or a telephone number only once they are
+     * decoded: each must leave the record as `(redacted)`.
+     *
+     * @return  array<string, array{0: string}>
+     */
+    public static function encodedPersonalValues(): array
+    {
+        $digits = static fn (string $number, bool $upper): string => implode('', array_map(
+            static fn (string $char): string => '%' . ($upper ? strtoupper(bin2hex($char)) : bin2hex($char)), str_split($number)));
+        $nested = 'anna@example.org';
+
+        for ($layer = 0; $layer < 12; $layer++) {
+            $nested = rawurlencode($nested);
+        }
+
+        return [
+            'address, %40' => ['anna%40example.org'],
+            'address, every character encoded in lower case' => [strtolower($digits('anna@example.org', false))],
+            'address, every character encoded in upper case' => [$digits('anna@example.org', true)],
+            'address, encoded twice' => ['anna%2540example.org'],
+            'address, encoded three times' => ['anna%252540example.org'],
+            'address, mixed plain and encoded' => ['%61nna%40ex%61mple.org'],
+            'address, full-width at sign' => ['anna%EF%BC%A0example.org'],
+            'address, full-width at sign in lower case' => ['anna%ef%bc%a0example.org'],
+            'address, small at sign unencoded' => ["anna\u{FE6B}example.org"],
+            'address, %u0040' => ['anna%u0040example.org'],
+            'address, numeric character reference' => ['anna&#64;example.org'],
+            'address, hexadecimal character reference' => ['anna&#x40;example.org'],
+            'address, named character reference' => ['anna&commat;example.org'],
+            'address, character reference without semicolon' => ['anna&#64example.org'],
+            'address, hexadecimal character reference without semicolon' => ['anna&#x40.example.org'],
+            'address, encoded character reference' => ['anna%26%2364%3Bexample.org'],
+            'address, next to bytes that are no UTF-8' => ['anna%FF%40example.org'],
+            'address, character reference next to bytes that are no UTF-8' => ['anna%FF&#64;example.org'],
+            'address, encoded percent sign of its escape' => ['anna&#37;40example.org'],
+            'address, more layers than are opened' => [$nested],
+            'number, runs of encoded spaces' => ['099%20%20%20123%20%20%2045%20%20%2067'],
+            'number, encoded digits in lower case' => [$digits('0991234567', false)],
+            'number, encoded digits in upper case' => [$digits('+41991234567', true)],
+            'number, encoded digits encoded again' => [rawurlencode($digits('0991234567', true))],
+            'number, some digits encoded' => ['09%39123%34567'],
+            'number, encoded spaces' => ['099%20123%2045%2067'],
+            'number, plus signs for spaces' => ['099+123+45+67'],
+            'number, encoded hyphens in both cases' => ['099%2D123%2d45%2D67'],
+            'number, encoded plus and spaces' => ['%2B41%2099%20123%2045%2067'],
+            'number, mixed separators and encodings' => ['09%39 123%2045+67'],
+            'number, control characters between the digits' => ['099%0A123%0945%0D67'],
+            'number, no-break spaces between the digits' => ['099%C2%A0123%C2%A045%C2%A067'],
+            'number, digits of another script' => [rawurlencode("\u{0660}\u{0669}\u{0669}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}")],
+            'number, next to bytes that are no UTF-8' => ['%FF099%20123%2045%2067'],
+            'number, no-break spaces next to bytes that are no UTF-8' => ['%FF099%C2%A0123%C2%A045%C2%A067'],
+            'number, digits of another script next to bytes that are no UTF-8' => ['%FF' . rawurlencode("\u{0660}\u{0669}\u{0669}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}") . '%C0'],
+            'number, bytes that are no UTF-8 between the digits' => ['099%FF123%C3%2845%FE67'],
+            'address, full-width at sign next to bytes that are no UTF-8' => ['%C0anna%EF%BC%A0example.org%FF'],
+            'number, decimal references of control characters' => ['099&#1;123&#1;45&#1;67'],
+            'number, references of line break, tab and return' => ['099&#10;123&#9;45&#13;67'],
+            'number, hexadecimal references of control characters' => ['099&#x1;123&#xA;45&#x0D;67'],
+            'number, control references without semicolon' => ['099&#10 123&#9 45&#13 67'],
+            'number, percent-encoded control references' => ['099%26%231%3B123%26%2310%3B45%26%23x9%3B67'],
+            'number, control references encoded twice' => [rawurlencode('099%26%231%3B123%26%2310%3B45%26%23x9%3B67')],
+            'number, references of digits' => ['&#48;&#57;&#57;&#49;&#50;&#51;&#52;&#53;&#54;&#55;'],
+            'number, references of digits with leading zeros' => ['&#x0000030;&#00057;&#x39;123&#0000052;567'],
+            'number, references of code points that do not exist between the digits' => ['099&#0;123&#x110000;45&#xD800;67&#99999999999;89'],
+            'number, named references between the digits' => ['099&Tab;123&NewLine;45&nbsp;67'],
+            'number, unknown named references between the digits' => ['099&zzz;123&zzz;45&zzz;67'],
+            'number, spaces around hyphens' => ['099 - 123 - 45 - 67'],
+            'number, encoded spaces around dashes' => ['099%20%E2%80%93%20123%20%E2%80%93%2045%20%E2%80%93%2067'],
+            'number, full-width brackets and dots' => [rawurlencode("\u{FF08}099\u{FF09}123\u{FF0E}45\u{FF0E}67")],
+            'number, underscores and commas' => ['099_123,45:67'],
+            'number, full-width digits' => [rawurlencode("\u{FF10}\u{FF19}\u{FF19}\u{FF11}\u{FF12}\u{FF13}\u{FF14}\u{FF15}\u{FF16}\u{FF17}")],
+            'number, zero-width characters between the digits' => ['0%E2%80%8B9%E2%80%8B9%E2%80%8B1%E2%80%8B2%E2%80%8B3%E2%80%8B4%E2%80%8B5%E2%80%8B6'],
+            'number, mathematical digits as pairs of surrogate escapes' => [str_repeat('\uD835\uDFCE', 10)],
+            'number, mathematical digits as pairs of percent-u surrogate escapes' => [str_repeat('%uD835%uDFCF', 10)],
+            'number, mathematical digits as mixed pairs of surrogate escapes' => [str_repeat('%ud835\udfd0', 10)],
+            'number, surrogate pairs encoded again' => [rawurlencode(str_repeat('\uD835\uDFCE', 10))],
+            'number, mathematical digits as braced escapes' => [str_repeat('\u{1D7CE}', 10)],
+            'number, single surrogates between the digits' => ['099\uD835123\uDFCE45%uD83567'],
+            'number, braced escapes of digits' => ['\u{30}\u{39}\u{39}\u{31}\u{32}\u{33}\u{34}\u{35}\u{36}\u{37}'],
+            'address, escape split by a combining grapheme joiner' => ['anna%4%CD%8F0example.org'],
+            'address, escape split by a variation selector' => ['anna%4%EF%B8%8F0example.org'],
+            'address, escape split by a combining accent' => ['anna%4%CC%810example.org'],
+            'address, escape split by a filler that counts as a letter' => ['anna%4%E3%85%A40example.org'],
+            'number, digits split by variation selectors' => ['0%EF%B8%8F9%EF%B8%8F9%EF%B8%8F1%CD%8F2%CD%8F3%CD%8F4567'],
+            'address, braced escape with leading zeros' => ['anna\u{0000040}example.org'],
+            'address, braced escape with many leading zeros' => ['anna\u{' . str_repeat('0', 40) . '40}example.org'],
+            'number, braced escapes with leading zeros' => [str_repeat('\u{00000037}', 10)],
+            'address, named reference behind two references' => ['anna&amp;amp;commat;example.org'],
+            'address, named reference behind one reference' => ['anna&amp;commat;example.org'],
+            'address, named reference' => ['anna&commat;example.org'],
+            'address, named reference behind a percent-encoded reference' => ['anna%26amp%3Bcommat%3Bexample.org'],
+            'number, named references of digits behind a reference' => ['099&amp;Tab;123&amp;amp;nbsp;45&amp;zzz;67'],
+            'number, inside an encoded unknown reference' => ['%26%30%39%39%31%32%33%34%35%36%37%3B'],
+            'number, inside an unknown reference' => ['&0991234567;'],
+            'number, inside an unknown reference encoded twice' => ['%2526%2530%2539%2539%2531%2532%2533%2534%2535%2536%2537%253B'],
+            'number, split over two unknown references' => ['%2609912%3B%2634567%3B'],
+            'number, reference whose digits run into a percent escape' => ['099&#49%32;34567'],
+            'number, reference whose digits run into a backslash escape' => ['099&#49\u0032;34567'],
+            'address, percent escape whose digits come from a reference' => ['anna%4&#48;example.org'],
+            'address, percent escape whose digits come from a backslash escape' => ['anna%4\u0030example.org'],
+            'address, percent sign as a reference' => ['anna&#37;40example.org'],
+            'address, percent sign as a named reference' => ['anna&percnt;40example.org'],
+            'address, ampersand of a reference as a backslash escape' => ['anna\u0026#64;example.org'],
+            'number, reference ended by an encoded tab' => ['099&#49%09234567'],
+            'number, reference ended by an encoded line break' => ['099&#49%0A234567'],
+            'number, reference ended by the reference of a tab' => ['099&#49&#9;234567'],
+            'number, reference ended by a named tab' => ['099&#49&Tab;234567'],
+            'number, reference ended by an encoded space' => ['099&#49%20234567'],
+            'number, reference ended by a no-break space' => ['099&#49%C2%A0234567'],
+            'address, ampersand reference without semicolon' => ['anna&amp#64;example.org'],
+            'address, ampersand reference without semicolon before a percent escape' => ['anna&amp%2364;example.org'],
+            'number, reference ended by a raw tab' => ["099&#49\t234567"],
+            'number, reference ended by a raw line break' => ["099&#49\n234567"],
+            'number, reference ended by a raw return and line break' => ["099&#49\r\n234567"],
+            'number, reference ended by a raw line separator' => ["099&#49\u{2028}234567"],
+            'number, no-break spaces as references without semicolon' => ['099&nbsp123&nbsp45&nbsp67'],
+            'number, soft hyphens as references without semicolon' => ['099&shy123&shy45&shy67'],
+            'number, superscript digits as references without semicolon' => ['&sup1&sup2&sup3&sup1&sup2&sup3&sup1&sup2&sup3'],
+            'address, ampersand reference as the start of a longer word' => ['anna&ampamp;commat;example.org'],
+            'address, ampersand reference in capitals without semicolon' => ['anna&AMPcommat;example.org'],
+            'address, ampersand references without semicolon three deep' => ['anna&ampampamp#64;example.org'],
+            'number, complete references that begin like one without semicolon' => ['099&notin;123&notin;45&notin;67'],
+            'number, complete references that begin like the multiplication sign' => ['099&timesbar;123&timesbar;45&timesbar;67'],
+            'number, complete references that begin like the division sign' => ['099&divideontimes;123&divideontimes;45&divideontimes;67'],
+            'number, such a reference behind another reference' => ['099&amp;notin;123&amp;notin;45&amp;notin;67'],
+            'address, escape split by an encoded space' => ['anna%4%200example.org'],
+            'address, escape split by a space' => ['anna%4 0example.org'],
+            'address, escape split by an encoded no-break space' => ['anna%4%C2%A00example.org'],
+            'address, escape split by the reference of a space' => ['anna%4&#32;0example.org'],
+            'address, escape split by the named reference of a no-break space' => ['anna%4&nbsp;0example.org'],
+            'address, escape split by an unknown reference of one letter' => ['anna%4&z;0example.org'],
+            'address, escape split by an unknown reference of two letters' => ['anna%4&zz;0example.org'],
+            'address, escape split by an unknown reference of 32 characters' => ['anna%4&' . str_repeat('z', 32) . ';0example.org'],
+            'address, escape split by an unknown reference of 33 characters' => ['anna%4&' . str_repeat('z', 33) . ';0example.org'],
+            'address, escape split by an unknown reference of 200 characters' => ['anna%4&' . str_repeat('z', 200) . ';0example.org'],
+            'address, escape split by an unknown reference that begins with a digit' => ['anna%4&1z;0example.org'],
+            'number, escapes split by encoded spaces' => ['099%3%201%3%C2%A02%33%34%35%36%37'],
+            'address, escape split by a zero-width character' => ['anna%4%E2%80%8B0example.org'],
+            'address, escape split by a byte that is no UTF-8' => ['anna%4%FF0example.org'],
+            'address, escape split by an unknown reference' => ['anna%4&zzz;0example.org'],
+            'address, escape split by a control reference' => ['anna%4&#1;0example.org'],
+            'address, escape split twice over' => ['anna%2%E2%80%8B540example.org'],
+            'number, escapes split by a zero-width character' => ['099%3%E2%80%8B1%3%E2%80%8B2%33%34%35%36%37'],
+            'number, escapes split by a byte that is no UTF-8' => ['099%3%FF1%3%C02%33%34%35%36%37'],
+            'number, half a surrogate pair behind another encoding' => ['12345678\uD835%5CuDFCE'],
+            'number, half a surrogate pair alone' => ['12345678%uD835'],
+            'number, half a surrogate pair as a reference' => ['12345678&#xD835;&#57294;'],
+            'address, backslash escape of the at sign' => ['anna\u0040example.org'],
+            'address, hexadecimal backslash escape of the at sign' => ['anna\x40example.org'],
+            'address, reference with leading zeros' => ['anna&#x0000040;example.org'],
+        ];
+    }
+
+    #[DataProvider('encodedPersonalValues')]
+    public function testAnEncodedAddressOrNumberNeverLeavesTheRecord(string $value): void
+    {
+        $record = fn (string $uri): array => Attribution::record(Attribution::visit(null, $this->request($uri, 'https://www.linkedin.com/'),
+            $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame(Attribution::REDACTED, Attribution::campaignValue($value, 255));
+        self::assertSame(Attribution::REDACTED, Attribution::campaignValue($value, Attribution::AGGREGATE_LENGTH));
+        self::assertSame(Attribution::REDACTED, Attribution::campaignValue('spring-' . $value . '-sale', 255), 'Inside other text');
+
+        // The query string: the campaign parameters for the CRM and for the statistics.
+        $query = $record('/lp?utm_source=linkedin&utm_campaign=' . rawurlencode($value) . '&utm_term=' . rawurlencode('kept ' . $value));
+        self::assertSame(Attribution::clean($value), $query['last_touch']['parameters']['utm_campaign'], 'The encrypted record keeps what the link carried');
+        self::assertSame(['linkedin', Attribution::REDACTED, Attribution::REDACTED],
+            [Attribution::utm($query)['utm_source'], Attribution::utm($query)['utm_campaign'], Attribution::utm($query)['utm_term']]);
+        self::assertSame(Attribution::REDACTED, Attribution::campaign($query)['utm_campaign']);
+
+        // The path: the landing page for the CRM, of a campaign visit and of a direct one.
+        if (!str_contains($value, '&') && !str_contains($value, '#')) {
+            self::assertSame(Attribution::REDACTED, Attribution::origin($record('/user/' . $value . '/termin?utm_source=linkedin'))['landing']);
+            self::assertSame(Attribution::REDACTED, Attribution::origin(Attribution::record(Attribution::visit(null,
+                $this->request('/user/' . $value), $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00')))['landing']);
+        }
+    }
+
+    public function testAnEncodedValueWithoutAnAddressOrNumberStaysAsItWasStored(): void
+    {
+        foreach (['spring%20sale', 'caf%C3%A9', '50%25-off', '100%', 'a%2Bb', 'q&amp;a', 'launch-2026-11-16', 'webinar%2D20261116', '%32%30%32%36%31%31%31%36', 'launch%2D%32%30%32%36%2D11%2D16', '&#50&#48&#50&#54&#49&#49&#49&#54', '%u0032%u0030%u0032%u0036-11-16', 'sale\u0032\u0030\u0032\u0036', '%2532%2530%2532%2536%2531%2531',
+            '%u00E9t%u00E9', 'tom &amp; anna', '0', 'r%E9sum%E9'] as $value) {
+            self::assertSame($value, Attribution::campaignValue($value, 255), $value);
+        }
+
+        $record = Attribution::record(Attribution::visit(null, $this->request('/de/caf%C3%A9/erstgespr%c3%a4ch?utm_source=linkedin',
+            'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00'));
+        self::assertSame('/de/caf%C3%A9/erstgespr%c3%a4ch', Attribution::origin($record)['landing'], 'An ordinary encoded path is sent unchanged');
+    }
+
+    public function testAnOversizedRecordIsCheckedDecodedBeforeItIsCut(): void
+    {
+        $query = static function (string $term): string {
+            $parts = [];
+            foreach (Attribution::PARAMETERS as $name) {
+                $parts[] = $name . '=' . ($name === 'utm_term' ? rawurlencode($term) : str_repeat('v', Attribution::MAX_LENGTH));
+            }
+            return '/lp?' . implode('&', $parts);
+        };
+        // The address begins before the cut and its «@» is encoded: cutting alone would keep its start.
+        $term = str_repeat('a', Attribution::FIT_LENGTH - 8) . 'anna.muster%40example.org' . str_repeat('b', 1770);
+        $big = Attribution::visit(null, $this->request($query($term), 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $big = Attribution::visit($big, $this->request($query($term) . '&x=1', 'https://news.example.org/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($big, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame(Attribution::FIT_LENGTH, mb_strlen($record['last_touch']['parameters']['utm_source']), 'The record was cut to fit');
+        self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_term']);
+        self::assertSame(Attribution::REDACTED, $record['first_touch']['parameters']['utm_term']);
+        self::assertSame(Attribution::REDACTED, Attribution::utm($record)['utm_term']);
+    }
+
+    public function testATextTooLongToBeKeptIsCheckedWholeBeforeItIsCut(): void
+    {
+        $filler = str_repeat('a', Attribution::MAX_LENGTH - 4);
+
+        // The cut alone would keep «anna» or «0991» and drop the rest, which nothing recognises later.
+        foreach (['anna@example.org', 'anna%40example.org', 'anna%2540example.org', '0991234567', '099%20123%2045%2067', '%30%39%39%31%32%33%34%35%36%37'] as $personal) {
+            $state = Attribution::visit(null, $this->request('/lp?utm_campaign=' . $filler . $personal, 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_campaign'], $personal);
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url'], $personal);
+            self::assertSame(Attribution::REDACTED, Attribution::utm($record)['utm_campaign'], $personal);
+            self::assertStringNotContainsString('anna', (string) json_encode($record), $personal);
+            self::assertStringNotContainsString('099', (string) json_encode($record), $personal);
+
+            $path = Attribution::visit(null, $this->request('/' . $filler . $personal . '/termin', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($path, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url'], $personal);
+            self::assertSame(Attribution::REDACTED, Attribution::origin($record)['landing'], $personal);
+        }
+
+        // The host of a referrer is read whole and checked whole before it is cut to 255 characters.
+        foreach (['anna%40example.org', 'anna%2540example', '0991234567', '%30%39%39%31%32%33%34%35%36%37'] as $personal) {
+            $referrer = 'https://' . str_repeat('h', 251) . $personal . '.example.org/' . str_repeat('p', 3000);
+            self::assertSame(Attribution::REDACTED, Attribution::host($referrer), $personal);
+            $state = Attribution::visit(null, $this->request('/lp', $referrer), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+            self::assertStringNotContainsString('anna', (string) json_encode($record), $personal);
+            self::assertStringNotContainsString('099', (string) json_encode($record), $personal);
+            self::assertStringNotContainsString('anna', (string) json_encode(Attribution::origin($record)), $personal);
+            self::assertStringNotContainsString('099', (string) json_encode(Attribution::origin($record)), $personal);
+        }
+        self::assertSame(str_repeat('h', 255), Attribution::host('https://' . str_repeat('h', 300) . '/'), 'A long host without one is cut as before');
+        self::assertSame('news.example.org', Attribution::host('https://News.Example.org/' . str_repeat('p', 5000)), 'The host of a long URL is still read');
+
+        // A run of thousands of digits is found like any other number: the check does not give up on it.
+        foreach ([str_repeat('7', 10000), str_repeat('7-', 10000), str_repeat('%37', 10000)] as $digits) {
+            $state = Attribution::visit(null, $this->request('/lp?utm_campaign=' . $digits, 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+            $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['parameters']['utm_campaign']);
+            self::assertSame(Attribution::REDACTED, $record['last_touch']['landing_url']);
+            self::assertSame(Attribution::REDACTED, Attribution::campaignValue($digits, 255));
+        }
+
+        // A long text without an address or number is cut as before.
+        $state = Attribution::visit(null, $this->request('/lp?utm_campaign=' . $filler . 'spring-sale', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame($filler . 'spri', $record['last_touch']['parameters']['utm_campaign']);
+        self::assertSame(Attribution::MAX_LENGTH, mb_strlen($record['last_touch']['landing_url']));
+    }
+
+    public function testACampaignCalledZeroNamesTheSameVisitForTheParametersAndTheOrigin(): void
+    {
+        $state = Attribution::visit(null, $this->request('/first?utm_campaign=spring', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $state = Attribution::visit($state, $this->request('/second?utm_campaign=0', 'https://www.google.com/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+
+        self::assertSame('0', Attribution::utm($record)['utm_campaign']);
+        self::assertSame(['channel' => 'google', 'referrer' => 'google.com', 'landing' => '/second'], Attribution::origin($record),
+            'The origin is of the visit the parameters are of');
+        self::assertSame('spring', Attribution::utm($record, true)['utm_campaign']);
+        self::assertSame(['channel' => 'linkedin', 'referrer' => 'linkedin.com', 'landing' => '/first'], Attribution::origin($record, true));
+
+        // The other way round: the first visit carries only «0», the last one a name.
+        $state = Attribution::visit(null, $this->request('/first?utm_term=0', 'https://www.bing.com/'), $this->at('2026-11-16 08:00:00'));
+        $state = Attribution::visit($state, $this->request('/second?utm_campaign=autumn', 'https://www.google.com/'), $this->at('2026-11-16 08:10:00'));
+        $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
+        self::assertSame('0', Attribution::utm($record, true)['utm_term']);
+        self::assertSame(['channel' => 'bing', 'referrer' => 'bing.com', 'landing' => '/first'], Attribution::origin($record, true));
     }
 
     public function testLinesForTheHostAreLabelledAndLeaveOutEmptyValues(): void

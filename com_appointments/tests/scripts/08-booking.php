@@ -683,6 +683,85 @@ try {
             'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']);
         $replacement = $prefillRow($prefillTitle . '-replacement');
         $check($replacement !== null && $replacement['prefill_key'] === 'company', 'A trashed field leaves its prefill value to another field');
+
+        // Taking the trashed field out of the trash from the list runs no check(): it must not give
+        // the event type a second field for the value another field took meanwhile.
+        $companyId = (int) ($companyField['id'] ?? 0);
+        $replacementId = (int) ($replacement['id'] ?? 0);
+        $listTask = static function (string $task, array $ids) use ($admin): string {
+            $list = '/administrator/index.php?option=com_appointments&view=fields';
+
+            return $admin->request($list, ['task' => $task, 'cid' => $ids, 'boxchecked' => count($ids), $admin->token($admin->request($list)) => 1]);
+        };
+        $published = static fn (int $id): ?int => ($row = $db->query("SELECT published FROM {$prefix}appointments_fields WHERE id={$id}")->fetch_assoc())
+            ? (int) $row['published'] : null;
+        foreach (['fields.publish' => 'Publishing', 'fields.unpublish' => 'Unpublishing'] as $task => $action) {
+            $body = $listTask($task, [$companyId]);
+            $check($published($companyId) === -2 && $published($replacementId) === 1
+                && str_contains($body, 'The field with ID ' . $replacementId . ' of this event type already takes this value of the prefill link.'),
+                $action . ' a trashed field whose prefill value another field took is refused and names that field');
+        }
+        // Two trashed fields with the same value in one request: neither is restored.
+        $db->query("UPDATE {$prefix}appointments_fields SET published=-2 WHERE id={$replacementId}");
+        $body = $listTask('fields.publish', [$replacementId, $companyId]);
+        $check($published($companyId) === -2 && $published($replacementId) === -2
+            && str_contains($body, 'The field with ID ' . $companyId . ' of this event type already takes this value of the prefill link.'),
+            'Restoring two trashed fields with the same prefill value in one request restores neither');
+        // A value only trashed fields hold is free: one of them is restored, the trash of the other still works.
+        $listTask('fields.publish', [$companyId]);
+        $check($published($companyId) === 1 && $published($replacementId) === -2, 'A trashed field is restored when no other field holds its prefill value');
+        $listTask('fields.unpublish', [$companyId]);
+        $listTask('fields.trash', [$companyId]);
+        $check($published($companyId) === -2, 'A field that holds a prefill value can be unpublished and moved to the trash');
+        $listTask('fields.publish', [$companyId]);
+        $check($published($companyId) === 1, 'The field takes its prefill value back from the trash');
+
+        // Two saves at the same moment both pass the check of the form. The row of the event type is
+        // locked for the test and the write, so exactly one of them stores the value.
+        $second = new AppointmentsHttp('http://localhost', 'booking-admin-second');
+        $second->login();
+        $save = static function (AppointmentsHttp $client, string $label) use ($eventIds): array {
+            $token = $client->token($client->request('/administrator/index.php?option=com_appointments&task=field.add'));
+
+            return [$client, '/administrator/index.php?option=com_appointments&id=0', ['task' => 'field.save', $token => 1, 'jform' => [
+                'eventtype_id' => $eventIds[1], 'label' => $label, 'type' => 'text', 'prefill_key' => 'title',
+                'options' => '', 'required' => '0', 'published' => '1', 'ordering' => '0']]];
+        };
+        $saves = [$save($admin, $prefillTitle . '-race-a'), $save($second, $prefillTitle . '-race-b')];
+        $db->begin_transaction();
+        $db->query("SELECT id FROM {$prefix}appointments_eventtypes WHERE id={$eventIds[1]} FOR UPDATE");
+        $started = microtime(true);
+        $released = false;
+        $bothWaited = false;
+        try {
+            $bodies = AppointmentsHttp::parallel($saves, static function (int $running) use ($db, &$released, &$bothWaited, $started): void {
+                if ($released) {
+                    return;
+                }
+                $processes = $db->query('SHOW PROCESSLIST');
+                $waiting = 0;
+                while ($row = $processes->fetch_assoc()) {
+                    if ((int) $row['Id'] !== $db->thread_id && str_contains((string) $row['Info'], 'appointments_eventtypes')
+                        && str_contains((string) $row['Info'], 'FOR UPDATE')) {
+                        $waiting++;
+                    }
+                }
+                if ($waiting >= 2 || microtime(true) - $started > 12 || !$running) {
+                    $bothWaited = $waiting >= 2;
+                    $db->commit();
+                    $released = true;
+                }
+            });
+        } finally {
+            if (!$released) {
+                $db->rollback();
+            }
+        }
+        $raced = (int) $db->query("SELECT COUNT(*) AS n FROM {$prefix}appointments_fields WHERE eventtype_id={$eventIds[1]} AND prefill_key='title' AND published >= 0")->fetch_assoc()['n'];
+        $refused = count(array_filter($bodies, static fn ($html) => str_contains($html, 'of this event type already takes this value of the prefill link.')));
+        $check($bothWaited, 'Both saves wait for the row of the event type before they test the prefill value');
+        $check($raced === 1 && $refused === 1, 'Two saves of the same prefill value at the same moment: exactly one field stores it, the other save is refused');
+        $db->query("DELETE FROM {$prefix}appointments_fields WHERE label LIKE '" . $db->real_escape_string($prefillTitle) . "-race-%'");
         $db->query("DELETE FROM {$prefix}appointments_fields WHERE id=" . (int) ($replacement['id'] ?? 0));
         $db->query("UPDATE {$prefix}appointments_fields SET published=1 WHERE id=" . (int) ($companyField['id'] ?? 0));
         $admin->submit('field', ['eventtype_id' => $eventIds[1], 'label' => $prefillTitle . '-choice', 'type' => 'checkbox', 'prefill_key' => 'title',
