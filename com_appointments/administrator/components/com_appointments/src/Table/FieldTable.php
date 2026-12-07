@@ -91,6 +91,12 @@ class FieldTable extends Table
      * event type, tests again under that lock and writes in the same transaction, so only one of
      * two such saves stores the value. A field that already holds its value in the database (a
      * change of its order or label) makes no new holder and is stored without the test.
+     *
+     * Only the row of the event type is locked. The fields are read without a lock, after that lock
+     * was taken and as the first plain reads of the transaction, so they show what other saves have
+     * committed. A locking read of the fields would lock ranges of their index: two saves for
+     * different event types could then each hold a range the other inserts into, and one of them
+     * would fail without any conflict.
      */
     public function store($updateNulls = false)
     {
@@ -111,7 +117,7 @@ class FieldTable extends Table
                 return false;
             }
 
-            $taken = $this->holdsPrefill($prefill) ? 0 : $this->prefillTaken($prefill, true);
+            $taken = $this->holdsPrefill($prefill) ? 0 : $this->prefillTaken($prefill);
 
             if ($taken > 0) {
                 $db->transactionRollback();
@@ -143,7 +149,7 @@ class FieldTable extends Table
      * operator is told which field holds the value. The rows of the event types of the selected
      * fields are locked for the test and the write, in the order of their IDs like everywhere else,
      * so a save at the same moment cannot slip in between and bookings and fields of other event
-     * types are not held up. The selected fields are read again under these locks: when one of them
+     * types are not held up. The fields themselves are read without a lock (see store()). The selected fields are read again under these locks: when one of them
      * moved to another event type meanwhile, the locks are taken anew for the event types found, and
      * after two such rounds for all of them. A move into the trash needs no test.
      *
@@ -164,14 +170,14 @@ class FieldTable extends Table
         }
 
         $db = $this->getDatabase();
+        // Read before the transaction: inside it, the first plain read must come after the locks.
+        $eventtypes = $this->eventTypesOf($ids);
         $db->transactionStart();
 
         try {
-            $eventtypes = $this->eventTypesOf($ids, false);
-
             for ($round = 0; ; $round++) {
                 $this->lockEventTypes($round < 2 ? $eventtypes : null);
-                $current = $this->eventTypesOf($ids, true);
+                $current = $this->eventTypesOf($ids);
 
                 if ($round === 2 || array_diff($current, $eventtypes) === []) {
                     break;
@@ -190,7 +196,7 @@ class FieldTable extends Table
                     ->where($db->quoteName('eventtype_id') . ' IN (' . implode(',', $current) . ')')
                     ->where($db->quoteName('prefill_key') . ' <> ' . $db->quote(''))
                     ->order($db->quoteName('id'));
-                $rows = $db->setQuery((string) $query . ' FOR UPDATE')->loadAssocList() ?: [];
+                $rows = $db->setQuery($query)->loadAssocList() ?: [];
             }
 
             $holders = [];
@@ -232,10 +238,9 @@ class FieldTable extends Table
 
     /**
      * The ID of another field of the same event type that already takes this value of a prefill link,
-     * 0 for none. A field in the trash (published -2) no longer counts. $lock reads the committed
-     * rows inside a transaction (store()), not the transaction's earlier view of them.
+     * 0 for none. A field in the trash (published -2) no longer counts.
      */
-    private function prefillTaken(string $prefill, bool $lock = false): int
+    private function prefillTaken(string $prefill): int
     {
         $db = $this->getDatabase();
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
@@ -247,7 +252,7 @@ class FieldTable extends Table
             ->order($db->quoteName('id'))
             ->setLimit(1);
 
-        return (int) $db->setQuery($lock ? (string) $query . ' FOR UPDATE' : $query)->loadResult();
+        return (int) $db->setQuery($query)->loadResult();
     }
 
     /**
@@ -268,25 +273,24 @@ class FieldTable extends Table
             ->where($db->quoteName('prefill_key') . ' = ' . $db->quote($prefill))
             ->where($db->quoteName('published') . ' >= 0');
 
-        return (int) $db->setQuery((string) $query . ' FOR UPDATE')->loadResult() > 0;
+        return (int) $db->setQuery($query)->loadResult() > 0;
     }
 
     /**
-     * The IDs of the event types the given fields belong to, in ascending order. $lock reads the
-     * committed rows inside a transaction and keeps them until it ends (publish()).
+     * The IDs of the event types the given fields belong to, in ascending order.
      *
      * @param   int[]  $ids  IDs of fields, at least one.
      *
      * @return  int[]
      */
-    private function eventTypesOf(array $ids, bool $lock): array
+    private function eventTypesOf(array $ids): array
     {
         $db = $this->getDatabase();
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
         $query->select($db->quoteName('eventtype_id'))->from($db->quoteName('#__appointments_fields'))
             ->where($db->quoteName('id') . ' IN (' . implode(',', array_map('intval', $ids)) . ')')
             ->order($db->quoteName('id'));
-        $eventtypes = array_values(array_unique(array_map('intval', $db->setQuery($lock ? (string) $query . ' FOR UPDATE' : $query)->loadColumn() ?: [])));
+        $eventtypes = array_values(array_unique(array_map('intval', $db->setQuery($query)->loadColumn() ?: [])));
         sort($eventtypes);
 
         return $eventtypes;

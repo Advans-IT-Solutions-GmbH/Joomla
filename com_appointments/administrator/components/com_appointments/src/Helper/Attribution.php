@@ -125,7 +125,7 @@ final class Attribution
     private const TOUCH_FIELDS =['time_utc', 'landing_url', 'referrer', 'referrer_host'];
 
     /**
-     * Text without control or format characters (also bidirectional overrides), valid UTF-8,
+     * Text without control or format characters (also bidirectional overrides; a tab or line break is a space), valid UTF-8,
      * trimmed and cut to $max characters; anything that is no text is ''.
      */
     public static function clean(mixed $value, int $max = self::MAX_LENGTH): string
@@ -140,7 +140,10 @@ final class Attribution
             return '';
         }
 
-        $value = trim((string) preg_replace('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', '', $value));
+        // A tab or a line break separates like a space, also the digits after a character reference
+        // from the reference: it becomes a space and is not closed up.
+        $value = (string) preg_replace('/[\t\n\x0B\f\r\x{85}\p{Zl}\p{Zp}]+/u', ' ', $value);
+        $value = trim((string) preg_replace('/[\p{Cc}\p{Cf}]+/u', '', $value));
 
         return mb_substr($value, 0, $max);
     }
@@ -766,8 +769,26 @@ final class Attribution
                 static fn (array $match): string => $match[1] !== '' ? $character($match[1], 16) : $character($match[2] ?? '', 10), $value) ?? $value;
         }
 
-        // «&amp» is a reference without its semicolon too, as browsers read it.
-        $value = preg_replace('/&amp(?![a-z0-9;])/i', '&', $value) ?? $value;
+        // Browsers read the references of HTML 4 without their semicolon too, also at the start of a
+        // longer word («&nbsp123», «&ampamp;»): these are opened first, the longest name that fits.
+        static $legacy = null;
+
+        if ($legacy === null) {
+            $names = ['AMP', 'COPY', 'GT', 'LT', 'QUOT', 'REG'];
+
+            foreach (get_html_translation_table(HTML_ENTITIES, ENT_QUOTES | ENT_HTML401, 'UTF-8') as $entity) {
+                if (preg_match('/\A&([a-z][a-z0-9]*);\z/i', $entity, $name) === 1
+                    && html_entity_decode('&' . $name[1] . ';', ENT_QUOTES | ENT_HTML401, 'ISO-8859-1') !== '&' . $name[1] . ';') {
+                    $names[] = $name[1];
+                }
+            }
+
+            usort($names, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
+            $legacy = '/&(' . implode('|', $names) . ')(?!;)/';
+        }
+
+        $value = preg_replace_callback($legacy,
+            static fn (array $match): string => html_entity_decode('&' . $match[1] . ';', ENT_QUOTES | ENT_HTML5, 'UTF-8'), $value) ?? $value;
 
         // The numeric references are kept from PHP's decoder: step 2 opens them, completely.
         return str_replace("\u{E000}", '&#', html_entity_decode(str_replace('&#', "\u{E000}", $value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));

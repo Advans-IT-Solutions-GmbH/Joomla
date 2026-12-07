@@ -110,7 +110,8 @@ final class AttributionTest extends TestCase
 
     public function testValuesAreCleanedCappedAndCredentialsLeaveTheUrls(): void
     {
-        self::assertSame('ab', Attribution::clean("a\x00\x7f\u{202E}\tb\r\n"), 'Control and format characters are stripped');
+        self::assertSame('ab', Attribution::clean("a\x00\x7f\u{202E}b\r\n"), 'Control and format characters are stripped');
+        self::assertSame('a b c d', Attribution::clean("\ta\tb\r\nc\u{2028}d\n"), 'A tab or a line break is a space, not closed up');
         self::assertSame('', Attribution::clean("\xC3\x28"), 'Invalid UTF-8 is dropped');
         self::assertSame('', Attribution::clean(['array']));
         self::assertSame(Attribution::MAX_LENGTH, mb_strlen(Attribution::clean(str_repeat('ä', 5000))));
@@ -562,6 +563,16 @@ final class AttributionTest extends TestCase
             'number, reference ended by a no-break space' => ['099&#49%C2%A0234567'],
             'address, ampersand reference without semicolon' => ['anna&amp#64;example.org'],
             'address, ampersand reference without semicolon before a percent escape' => ['anna&amp%2364;example.org'],
+            'number, reference ended by a raw tab' => ["099&#49\t234567"],
+            'number, reference ended by a raw line break' => ["099&#49\n234567"],
+            'number, reference ended by a raw return and line break' => ["099&#49\r\n234567"],
+            'number, reference ended by a raw line separator' => ["099&#49\u{2028}234567"],
+            'number, no-break spaces as references without semicolon' => ['099&nbsp123&nbsp45&nbsp67'],
+            'number, soft hyphens as references without semicolon' => ['099&shy123&shy45&shy67'],
+            'number, superscript digits as references without semicolon' => ['&sup1&sup2&sup3&sup1&sup2&sup3&sup1&sup2&sup3'],
+            'address, ampersand reference as the start of a longer word' => ['anna&ampamp;commat;example.org'],
+            'address, ampersand reference in capitals without semicolon' => ['anna&AMPcommat;example.org'],
+            'address, ampersand references without semicolon three deep' => ['anna&ampampamp#64;example.org'],
             'address, escape split by an encoded space' => ['anna%4%200example.org'],
             'address, escape split by a space' => ['anna%4 0example.org'],
             'address, escape split by an encoded no-break space' => ['anna%4%C2%A00example.org'],
@@ -602,7 +613,7 @@ final class AttributionTest extends TestCase
 
         // The query string: the campaign parameters for the CRM and for the statistics.
         $query = $record('/lp?utm_source=linkedin&utm_campaign=' . rawurlencode($value) . '&utm_term=' . rawurlencode('kept ' . $value));
-        self::assertSame($value, $query['last_touch']['parameters']['utm_campaign'], 'The encrypted record keeps what the link carried');
+        self::assertSame(Attribution::clean($value), $query['last_touch']['parameters']['utm_campaign'], 'The encrypted record keeps what the link carried');
         self::assertSame(['linkedin', Attribution::REDACTED, Attribution::REDACTED],
             [Attribution::utm($query)['utm_source'], Attribution::utm($query)['utm_campaign'], Attribution::utm($query)['utm_term']]);
         self::assertSame(Attribution::REDACTED, Attribution::campaign($query)['utm_campaign']);
