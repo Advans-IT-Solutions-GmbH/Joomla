@@ -468,7 +468,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * and the driver's null-date sentinel ('0000-00-00 00:00:00' on J4/J5) as
      * "no limit".
      */
-    private function applyPublicationWindow(\Joomla\Database\QueryInterface $query): void
+    private function applyPublicationWindow(\Joomla\Database\QueryInterface $query, string $prefix = 'a.'): void
     {
         $db  = $this->getDb();
         $now = $db->quote(Factory::getDate()->toSql());
@@ -487,11 +487,11 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         };
 
         $query->where(
-            '(' . $nullDateClause('a.publish_up')
-            . ' OR ' . $db->quoteName('a.publish_up') . ' <= ' . $now . ')'
+            '(' . $nullDateClause($prefix . 'publish_up')
+            . ' OR ' . $db->quoteName($prefix . 'publish_up') . ' <= ' . $now . ')'
         )->where(
-            '(' . $nullDateClause('a.publish_down')
-            . ' OR ' . $db->quoteName('a.publish_down') . ' >= ' . $now . ')'
+            '(' . $nullDateClause($prefix . 'publish_down')
+            . ' OR ' . $db->quoteName($prefix . 'publish_down') . ' >= ' . $now . ')'
         );
     }
 
@@ -1312,7 +1312,8 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * The published, guest-readable menu items of the shop that address
+     * The published, guest-readable menu items of the shop, within their
+     * publication dates, that address
      * category pages, in menu order: product lists of one category, by
      * category id, and category lists, each with the category it is rooted at
      * as rootCategory (1 when it has none). Their stored options fill the
@@ -1340,6 +1341,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             ->where($db->quoteName('link') . ' LIKE ' . $db->quote('index.php?option=' . $this->component . '&%'))
             ->whereIn($db->quoteName('access'), $this->guestViewLevels())
             ->order($db->quoteName('lft') . ' ASC');
+
+        // Joomla's site menu leaves out a menu item before its start date and
+        // after its end date (SiteMenu::load()), so the router never sees it.
+        $this->applyPublicationWindow($query, '');
 
         $menus = ['products' => [], 'categories' => []];
 

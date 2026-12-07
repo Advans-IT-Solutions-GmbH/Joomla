@@ -1262,6 +1262,27 @@ class PluginEmitTest
                     return $this->expectLinks($links, [$root . '/osmapcat-anc/osmapcat-child']);
                 });
 
+                // Joomla's site menu holds a menu item only between its start
+                // and end date, so the router does not see it outside of them.
+                $this->test('Menu item of the category before its start date or after its end date: it does not address the category', function () use ($withMenus, $linksOf, $otherMenu, $plugin, $on, $root) {
+                    $run = function (array $dates) use ($withMenus, $linksOf, $otherMenu, $plugin, $on): array {
+                        $links = [];
+                        $withMenus([$otherMenu($dates)], function () use (&$links, $linksOf, $plugin, $on): bool {
+                            $links = $linksOf($plugin, ['menu'], $on);
+
+                            return true;
+                        });
+
+                        return $links;
+                    };
+                    $shop = [$root . '/shop/osmapcat-menu'];
+
+                    return $this->expectLinks($run([]), [$root . '/osmapcat-own-page'])
+                        && $this->expectLinks($run(['publish_up' => Factory::getDate('+1 day')->toSql()]), $shop)
+                        && $this->expectLinks($run(['publish_down' => Factory::getDate('-1 day')->toSql()]), $shop)
+                        && $this->expectLinks($run(['publish_up' => Factory::getDate('-1 day')->toSql(), 'publish_down' => Factory::getDate('+1 day')->toSql()]), [$root . '/osmapcat-own-page']);
+                });
+
                 // Without a menu item of its own and without a category list
                 // menu item, the router leaves the choice to Joomla's
                 // MenuRules: the product list menu item of the nearest parent
