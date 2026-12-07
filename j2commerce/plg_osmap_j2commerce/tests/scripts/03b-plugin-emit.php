@@ -1119,6 +1119,15 @@ class PluginEmitTest
                     });
                 });
 
+                // A home menu item has no path segment of its own in a URL,
+                // although OSMap passes its stored path.
+                $this->test('List menu item is the home page: category address without the stored menu path', function () use ($plugin, $parent, $on, $categoryLinks, $root) {
+                    $home       = $parent();
+                    $home->home = true;
+
+                    return in_array($root . '/osmapcat-a', $categoryLinks($this->collect($plugin, $home, $on)->nodes), true);
+                });
+
                 // Competing category list menu items. The shop router addresses
                 // a category by the first category list menu item, in menu
                 // order, that is rooted at the category or one of its parents

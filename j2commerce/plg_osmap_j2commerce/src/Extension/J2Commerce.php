@@ -884,6 +884,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $categories = [];
         foreach ($this->loadCategories($this->urlRootCategory) as $category) {
             $categories[(int) $category->id] = $category;
+
+            // The paths come with the batch, so no category costs a query of
+            // its own further down.
+            $this->categoryPathCache[(int) $category->id] ??= trim((string) ($category->path ?? ''), '/');
         }
 
         if ($categories === []) {
@@ -985,7 +989,9 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 // else the category's own, else the language a '*' URL is
                 // served under.
                 $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
-                $basePath = trim(rtrim($parent->path ?? '', '/') . '/' . $path, '/');
+                // A home menu item has no path segment of its own in a URL,
+                // whatever its stored path says.
+                $basePath = trim((!empty($parent->home) ? '' : rtrim($parent->path ?? '', '/')) . '/' . $path, '/');
             }
 
             $collector->printNode((object) [
@@ -1224,6 +1230,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $db->quoteName('c.id'),
                 $db->quoteName('c.title'),
                 $db->quoteName('c.parent_id'),
+                $db->quoteName('c.path'),
                 $db->quoteName('c.lft'),
                 $db->quoteName('c.rgt'),
                 $db->quoteName('c.level'),
