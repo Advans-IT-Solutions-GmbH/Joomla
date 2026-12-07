@@ -418,7 +418,7 @@ class SitemapHttpSefTest
     {
         echo "\n--- Category pages over HTTP (plugin option category_nodes) ---\n";
 
-        osmap_boot_application();
+        $this->bootSiteApplication();
 
         $db       = $this->db;
         $restore  = [];
@@ -742,6 +742,40 @@ class SitemapHttpSefTest
                 'variant_id' => $variantId, 'quantity' => 10,
             ]);
         }
+    }
+
+    /**
+     * A site application for this CLI process, which Joomla's table classes
+     * need for the nested-set rebuilds. Built the way the fixture script of
+     * this stack builds it (docker-entrypoint-j6.sh).
+     */
+    private function bootSiteApplication(): void
+    {
+        try {
+            if (Factory::getApplication() !== null) {
+                return;
+            }
+        } catch (\Throwable $e) {
+            // None yet.
+        }
+
+        $container = Factory::getContainer();
+        $input     = null;
+
+        foreach (['Joomla\\CMS\\Input\\Input', 'Joomla\\Input\\Input'] as $inputClass) {
+            try {
+                if ($container->has($inputClass)) {
+                    $input = $container->get($inputClass);
+                    break;
+                }
+            } catch (\Throwable $e) {
+                // Try the next candidate.
+            }
+        }
+
+        $app = new \Joomla\CMS\Application\SiteApplication($input, $container->get('config'), null, $container);
+        $app->setDispatcher($container->get(\Joomla\Event\DispatcherInterface::class));
+        Factory::$application = $app;
     }
 
     private function query()
