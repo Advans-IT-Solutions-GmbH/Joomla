@@ -413,6 +413,8 @@ class SitemapHttpSefTest
      *   └── Osmapcat Root
      *       ├── Osmapcat A        one product
      *       ├── Osmapcat Empty    no product
+     *       ├── Osmapcat Clash    one product; a product in the root category
+     *       │                     has the same alias
      *       └── Osmapcat B        no product of its own
      *           └── Osmapcat B1   one product
      *
@@ -480,6 +482,7 @@ class SitemapHttpSefTest
                 'empty' => ['root', 'Osmapcat Empty'],
                 'b'     => ['root', 'Osmapcat B'],
                 'b1'    => ['b', 'Osmapcat B1'],
+                'clash' => ['root', 'Osmapcat Clash'],
             ] as $key => [$parentKey, $title]) {
                 $cat[$key] = $this->seed($seeded, '#__categories', 'id', [
                     'parent_id' => $parentKey === null ? 1 : $cat[$parentKey], 'extension' => 'com_content',
@@ -501,7 +504,13 @@ class SitemapHttpSefTest
             };
             $rebuildCategories();
 
-            $titles = ['a' => 'Osmapcat Product One', 'b1' => 'Osmapcat Product Two'];
+            // "Osmapcat Clash" is a category with a product, and a product of
+            // the same alias lies directly in the root category: the shop
+            // reads that address as the product.
+            $titles = [
+                'a' => 'Osmapcat Product One', 'b1' => 'Osmapcat Product Two',
+                'clash' => 'Osmapcat Product Three', 'root' => 'Osmapcat Clash',
+            ];
             foreach ($titles as $key => $title) {
                 $this->seedProduct($seeded, $title, $cat[$key]);
             }
@@ -573,6 +582,18 @@ class SitemapHttpSefTest
             $this->test('Option on: the empty category is not listed', fn () => $this->findUrls($on, 'osmapcat-empty') === []);
 
             $this->test('Option on: the shop menu item itself is listed once', fn () => count(array_keys($on, $shop, true)) === 1);
+
+            $clash         = $shop . '/osmapcat-clash';
+            $clashResponse = $this->httpResponse($clash);
+            echo "  (info) {$clash}: {$clashResponse['status']}\n";
+
+            $this->test('Category with the alias of a product in the category above: the address stays the product, listed once', function () use ($on, $off, $clash) {
+                return count(array_keys($on, $clash, true)) === 1 && count(array_keys($off, $clash, true)) === 1;
+            });
+
+            $this->test('That address shows the product, not the product list of the category', function () use ($clashResponse, $titles) {
+                return $clashResponse['status'] === 200 && !str_contains($clashResponse['body'], $titles['clash']);
+            });
 
             foreach ($expected as $key => $url) {
                 $this->assertCategoryPage("Category {$key}", $url, $lists[$key], $cat[$key], $prefix, $root);

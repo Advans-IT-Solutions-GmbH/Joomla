@@ -302,7 +302,16 @@ A category gets a node when all of this holds:
   nothing below it holds a product). That menu may not be part of
   the sitemap; when it is, OSMap keeps one entry per address. A category that a
   menu item in the same menu as the shop menu item points at exactly gets no
-  node, because OSMap lists that menu item already.
+  node when that menu item is for all languages or in the language of the shop
+  menu item, because OSMap lists that menu item already.
+- Below a category list menu item the shop shows the category list of a
+  category instead of its product list when the menu item is rooted at exactly
+  that category or the category's own options ask for it. Such a page counts
+  as empty when no subcategory holds a product and, with the display mode
+  *categories only*, whatever products the category itself holds.
+- Below a product list menu item a product in the category above with the
+  alias of a category takes that address in the shop. Such a category gets no
+  node.
 - With the language filter enabled, the category's language is *All* or the
   language of the menu item.
 

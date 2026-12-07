@@ -920,6 +920,19 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         parse_str((string) parse_url((string) ($parent->link ?? ''), PHP_URL_QUERY), $parentQuery);
         $parentIsProductList = ($parentQuery['view'] ?? '') === 'products';
 
+        // Which categories have a subcategory, and the product aliases per
+        // category: both decide below what a category address leads to.
+        $hasChild       = [];
+        $productAliases = [];
+
+        foreach ($categories as $category) {
+            $hasChild[(int) $category->parent_id] = true;
+        }
+
+        foreach ($this->productRows as $product) {
+            $productAliases[(int) ($product->catid ?? 0)][(string) ($product->alias ?? '')] = true;
+        }
+
         foreach ($categories as $id => $category) {
             $language   = (string) ($category->language ?? '');
             $isConcrete = $language !== '' && $language !== '*';
@@ -954,7 +967,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $menuItem = $destination['menu'];
                 $suffix   = $destination['suffix'];
 
-                if ($suffix === '' && $currentMenu !== '' && (string) $menuItem->menutype === $currentMenu) {
+                // OSMap lists that menu item itself while it walks this menu,
+                // but only menu items for all languages and those in the
+                // language of the walk. A menu item in another language than
+                // the list menu item may not be part of the walk: the
+                // category keeps its node then, and OSMap keeps one entry per
+                // address when the menu item is listed too.
+                if (
+                    $suffix === '' && $currentMenu !== '' && (string) $menuItem->menutype === $currentMenu
+                    && in_array((string) $menuItem->language, ['', '*', $parentLanguage], true)
+                ) {
                     continue;
                 }
 
@@ -969,17 +991,43 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $levels       = max(0, (int) $pageParams->get('show_subcategory_content', 3));
             $featuredOnly = (int) $pageParams->get('show_feature_only', 0) === 1;
 
-            // A category list menu item rooted at exactly this category shows
-            // its category list, not a product list: the product list options
-            // do not apply. It counts as empty when nothing below it holds a
-            // product.
-            if ($menuItem !== null && $suffix === '' && isset($menuItem->rootCategory)) {
-                $levels       = PHP_INT_MAX;
-                $featuredOnly = false;
-            }
+            $listedFor = function (int $levels, bool $featuredOnly, int $from = 0) use (&$listedBy, $categories, $id): array {
+                $key = $levels . '|' . (int) $featuredOnly . '|' . $from;
+                $listedBy[$key] ??= $this->listedLanguages($categories, $levels, $featuredOnly, $from);
 
-            $listedBy[$levels . '|' . (int) $featuredOnly] ??= $this->listedLanguages($categories, $levels, $featuredOnly);
-            $listed = $listedBy[$levels . '|' . (int) $featuredOnly][$id] ?? [];
+                return $listedBy[$key][$id] ?? [];
+            };
+
+            // Below a category list menu item the shop shows the category list
+            // of a category instead of its product list when the menu item is
+            // rooted at exactly that category, or when the category's own
+            // options ask for it (Router::parse(), "The category's own View
+            // Type wins"). That page shows cards of the subcategories that
+            // hold products, and the category's own products unless its
+            // display mode is "categories only"; the product list options do
+            // not apply (Categories\HtmlView, tmpl/categories/default.php).
+            $categoryOptions = new Registry((string) ($category->params ?? ''));
+            $viewType        = (string) $categoryOptions->get('category_view_type', '');
+            $categoryMode    = (string) $categoryOptions->get('subcategory_display_mode', '');
+            $belowCategories = $menuItem !== null ? isset($menuItem->rootCategory) : !$parentIsProductList;
+
+            if (
+                $belowCategories
+                && (($menuItem !== null && $suffix === '')
+                    || $viewType === 'categories'
+                    || ($viewType === '' && $categoryMode !== '' && $categoryMode !== 'products'))
+            ) {
+                $mode      = $categoryMode !== '' ? $categoryMode : (string) $pageParams->get('subcategory_display_mode', 'products');
+                $showEmpty = $categoryOptions->get('show_empty_categories', '');
+                $showEmpty = (int) ($showEmpty !== '' && $showEmpty !== null ? $showEmpty : $pageParams->get('show_empty_categories', 0)) === 1;
+                $listed    = $listedFor(PHP_INT_MAX, false, 1) + ($mode === 'products' ? $listedFor(0, false) : []);
+
+                if ($showEmpty && isset($hasChild[$id])) {
+                    $listed['*'] = true;
+                }
+            } else {
+                $listed = $listedFor($levels, $featuredOnly);
+            }
 
             if ($listed === [] || ($pageLanguage !== null && !isset($listed['*']) && !isset($listed[$pageLanguage]))) {
                 continue;
@@ -992,6 +1040,15 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $path = $this->relativeCategoryPath((object) ['catid' => $id]);
 
                 if ($path === '') {
+                    continue;
+                }
+
+                // Below a product list menu item the router reads the last
+                // segment as a product of the category above first
+                // (Router::parse(), "Products menu with catid"). A product
+                // there with the alias of this category takes the address, so
+                // it does not lead to the category.
+                if ($parentIsProductList && isset($productAliases[(int) $category->parent_id][basename($path)])) {
                     continue;
                 }
 
@@ -1022,13 +1079,14 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * The languages of the products each category page lists, by category id:
      * a product counts for its own category and for as many ancestors as the
      * shop includes subcategories in a list, featured products only when the
-     * list shows nothing else. One pass over the products.
+     * list shows nothing else. $from = 1 leaves out the category's own
+     * products. One pass over the products.
      *
      * @param array<int, object> $categories by id, with parent_id
      *
      * @return array<int, array<string, true>>
      */
-    private function listedLanguages(array $categories, int $levels, bool $featuredOnly): array
+    private function listedLanguages(array $categories, int $levels, bool $featuredOnly, int $from = 0): array
     {
         $listed = [];
 
@@ -1043,7 +1101,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             $node = $categories[$catid];
             for ($up = 0; $node !== null && $up <= $levels; $up++) {
-                $listed[(int) $node->id][$productLanguage] = true;
+                if ($up >= $from) {
+                    $listed[(int) $node->id][$productLanguage] = true;
+                }
+
                 $node = $categories[(int) $node->parent_id] ?? null;
             }
         }
@@ -1249,6 +1310,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 $db->quoteName('c.title'),
                 $db->quoteName('c.parent_id'),
                 $db->quoteName('c.path'),
+                $db->quoteName('c.params'),
                 $db->quoteName('c.lft'),
                 $db->quoteName('c.rgt'),
                 $db->quoteName('c.level'),

@@ -1192,6 +1192,81 @@ class PluginEmitTest
                     return $this->expectLinks($links, [$root . '/osmapcat-anc']);
                 });
 
+                // A category list page shows cards of the subcategories that
+                // hold products, and its own products unless its display mode
+                // is "categories only".
+                $this->test('Category list menu item of exactly a category without subcategories, display mode "categories only": its page shows nothing, no node', function () use ($withMenus, $linksOf, $plugin, $on, $option, $ids, $root) {
+                    $leaf  = ['link' => $option . '&view=categories&id=' . $ids['a'], 'path' => 'osmapcat-leaf', 'lft' => -1];
+                    $links = [];
+                    $withMenus([array_merge($leaf, ['params' => json_encode(['subcategory_display_mode' => 'categories'])])], function () use (&$links, $linksOf, $plugin, $on): bool {
+                        $links = $linksOf($plugin, ['a'], $on);
+
+                        return true;
+                    });
+                    $default = [];
+                    $withMenus([$leaf], function () use (&$default, $linksOf, $plugin, $on): bool {
+                        $default = $linksOf($plugin, ['a'], $on);
+
+                        return true;
+                    });
+
+                    return $this->expectLinks($links, []) && $this->expectLinks($default, [$root . '/osmapcat-leaf']);
+                });
+
+                $this->test('Category whose own options ask for the category list, below a category list menu item with depth 0: the subcategory cards keep it', function () use ($withMenus, $linksOf, $parentMenu, $plugin, $on, $ids, $root) {
+                    $db = $this->db;
+                    $q  = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+                    $db->setQuery(
+                        $q->update($db->quoteName('#__categories'))
+                            ->set($db->quoteName('params') . ' = ' . $db->quote(json_encode(['category_view_type' => 'categories'])))
+                            ->where($db->quoteName('id') . ' = ' . (int) $ids['child'])
+                    )->execute();
+
+                    $links = [];
+
+                    try {
+                        $withMenus([array_merge($parentMenu, ['params' => json_encode(['show_subcategory_content' => 0])])], function () use (&$links, $linksOf, $plugin, $on): bool {
+                            $links = $linksOf($plugin, ['child'], $on);
+
+                            return true;
+                        });
+                    } finally {
+                        $q = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
+                        $db->setQuery(
+                            $q->update($db->quoteName('#__categories'))
+                                ->set($db->quoteName('params') . ' = ' . $db->quote('{}'))
+                                ->where($db->quoteName('id') . ' = ' . (int) $ids['child'])
+                        )->execute();
+                    }
+
+                    return $this->expectLinks($links, [$root . '/osmapcat-anc/osmapcat-child']);
+                });
+
+                // Below a product list menu item the shop reads the last URL
+                // segment as a product of the category above first.
+                $this->test('Product in the category above with the alias of a category: the address is the product, no category node', function () use ($keysFor) {
+                    return $this->expectLinks(
+                        $keysFor(['root' => ['alias' => 'osmapcat-a']], [], ''),
+                        ['foreign', 'parent', 'child', 'grandchild', 'menu']
+                    );
+                });
+
+                // OSMap lists a menu item itself only when it is for all
+                // languages or in the language of the walk.
+                $this->test('Menu item of the category in the same menu but in another language than the list menu item: the node stays, with the address of that menu item', function () use ($linksOf, $ids, $on, $option, $root) {
+                    return $this->withLanguageSetup(true, false, fn () => $this->withLanguage('yy-YY', 'yy', function () use ($linksOf, $ids, $on, $option, $root): bool {
+                        $links = [];
+                        $this->withMenuItem('yy-YY', function () use (&$links, $linksOf, $ids, $on): bool {
+                            $routed = $this->makeRoutingPlugin($this->categoryTreeProducts($ids), true, null, null);
+                            $links  = $linksOf($routed, ['foreign'], $on);
+
+                            return true;
+                        }, ['link' => $option . '&view=products&catid=' . $ids['foreign'], 'published' => 1, 'path' => 'osmapcat-own-yy']);
+
+                        return $this->expectLinks($links, [$root . '/yy/osmapcat-own-yy']);
+                    }));
+                });
+
                 $this->test('Category list menu item without a category, earlier in menu order than the one of a parent category: it is the address', function () use ($withMenus, $linksOf, $parentMenu, $rootMenu, $plugin, $on, $root) {
                     $links = [];
                     $withMenus([$parentMenu, $rootMenu], function () use (&$links, $linksOf, $plugin, $on): bool {
