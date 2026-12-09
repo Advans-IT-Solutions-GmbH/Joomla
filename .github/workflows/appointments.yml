@@ -1014,6 +1014,10 @@ jobs:
             -e PREFILL_SITE=/var/www/html \
             -e PREFILL_BASE_URL=http://localhost:8081 \
             com_appointments_j6_test php /tmp/prefill-fixture.php > "$RUNNER_TEMP/captcha-draft-fixture.json"
+          # The web server's OPcache can serve the old configuration.php for a moment after
+          # config:set. Wait until the booking page loads the captcha's script.
+          page="$(jq -r '.baseURL + .path' "$RUNNER_TEMP/captcha-draft-fixture.json")"
+          timeout 60 bash -c "until curl -fsS '$page' | grep -q advans-test-captcha; do sleep 2; done"
       - name: A captcha step is exchanged in place and keeps the typed details in the page only
         env:
           CAPTCHA_DRAFT_FIXTURE: ${{ runner.temp }}/captcha-draft-fixture.json
