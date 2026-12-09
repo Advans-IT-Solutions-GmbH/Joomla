@@ -47,12 +47,15 @@ $app->getDispatcher()->addListener('onMailBeforeRendering', static function () u
 $registry = $container->get(CaptchaRegistry::class);
 $registry->initRegistry();
 $registry->add(new PrivacyTestCaptchaProvider());
+// The page sets its title on the document, which a CLI application has not created.
+$app->loadDocument($container->get(\Joomla\CMS\Document\FactoryInterface::class)->createDocument('html'));
 $plugin = $app->bootPlugin('privacyrequests', 'system');
 privacyAssert($plugin instanceof \Advans\Plugin\System\PrivacyRequests\Extension\PrivacyRequests, 'The installed plugin boots');
 
 $inputProperty = new ReflectionProperty(\Joomla\Application\AbstractWebApplication::class, 'input');
 $page = static function (string $method, array $post = []) use ($app, $plugin, $inputProperty): string {
     $_SERVER['REQUEST_METHOD'] = $method;
+    $_SERVER['REMOTE_ADDR'] = '192.0.2.44';
     $_POST = $method === 'POST' ? $post : [];
     $_GET = [];
     $_REQUEST = $_POST;
