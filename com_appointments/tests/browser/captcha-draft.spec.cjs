@@ -23,8 +23,14 @@ async function chooseTime(page, which) {
     }
     const slots = page.locator('label.com-appointments-slot-time');
     await expect(slots.first()).toBeVisible();
-    await (which === 'first' ? slots.first() : slots.last()).click();
-    await page.locator('.com-appointments-slot-next:visible').first().click();
+    // DOM clicks: after a whole-page load Chromium does not report these controls as stable for a
+    // while (the step scrolls into view); the same handlers of booking.js run.
+    const slot = which === 'first' ? slots.first() : slots.last();
+    await expect(slot).toBeVisible();
+    await slot.evaluate((label) => label.click());
+    const next = page.locator('.com-appointments-slot-next:visible').first();
+    await expect(next).toBeEnabled();
+    await next.evaluate((button) => button.click());
     await expect(page.locator('#appointment-details-form')).toBeVisible();
     await expect(page.locator('#appointment-details-form [data-appointments-captcha]')).toHaveCount(1);
 }
