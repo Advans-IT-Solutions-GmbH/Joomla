@@ -1089,6 +1089,49 @@
             });
         };
 
+        /*
+         * A step with a captcha opens as a whole page (loadStep), which ends this page and its kept
+         * values. They go along in the session storage of this tab, bound to the event type, and
+         * the next booking page takes them back once (resume) and removes them. Only what remember()
+         * keeps: no captcha answer, no hidden field, nothing in the address.
+         */
+        const carryKey = 'com_appointments.booking.carry';
+        const eventtype = root.getAttribute('data-appointments-eventtype') || '';
+        const carry = () => {
+            if (kept.size === 0 || eventtype === '') {
+                return;
+            }
+
+            try {
+                window.sessionStorage.setItem(carryKey, JSON.stringify({ eventtype, values: Array.from(kept) }));
+            } catch (error) {
+                // Without session storage the values end with this page, as before.
+            }
+        };
+        const resume = () => {
+            let entry = null;
+
+            try {
+                entry = JSON.parse(window.sessionStorage.getItem(carryKey) || 'null');
+                window.sessionStorage.removeItem(carryKey);
+            } catch (error) {
+                return;
+            }
+
+            if (!entry || entry.eventtype !== eventtype || !Array.isArray(entry.values)) {
+                return;
+            }
+
+            kept.clear();
+            entry.values.forEach((pair) => {
+                if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
+                    && (typeof pair[1] === 'string' || typeof pair[1] === 'boolean')) {
+                    kept.set(pair[0], pair[1]);
+                }
+            });
+            restore();
+        };
+
         const restore = () => {
             const form = root.querySelector('#appointment-details-form');
 
@@ -1253,6 +1296,7 @@
                     // script its captcha plugin adds to the page head, which an exchanged step
                     // does not bring along.
                     if (fresh.querySelector('[data-appointments-captcha]')) {
+                        carry();
                         window.location.assign(address);
 
                         return;
@@ -1403,6 +1447,7 @@
         });
 
         window.history.replaceState({ appointments: true }, '', window.location.href);
+        resume();
         enhanceView();
 
         // The visitor's own zone, unless the address already names one (a chosen zone, a day
