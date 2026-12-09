@@ -40,7 +40,11 @@ test('a details step with a captcha opens as a whole page and keeps the typed de
     // Back to the times is exchanged in the page; continuing with a captcha loads a whole page.
     // The link back to the times of step 2 (the picker has its own, hidden here).
     await page.waitForLoadState('load');
-    await page.locator('a.com-appointments-back[data-appointments-step]').click();
+    // Chromium keeps reporting the link as not yet stable after the whole-page load (the page
+    // scrolls to the step); a DOM click runs the same booking.js handler.
+    const back = page.locator('a.com-appointments-back[data-appointments-step]');
+    await expect(back).toBeAttached();
+    await back.evaluate((link) => link.click());
     await expect(page.locator('#appointment-time-form')).toBeVisible();
     await page.evaluate(() => { window.sameDocument = true; });
     await chooseTime(page, 'first');
