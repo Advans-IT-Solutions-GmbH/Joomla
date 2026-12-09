@@ -11,6 +11,7 @@ namespace Advans\Plugin\System\PrivacyRequests\Extension;
 use Advans\Plugin\System\PrivacyRequests\Service\Admission;
 use Advans\Plugin\System\PrivacyRequests\Service\GuestRequests;
 use Advans\Plugin\System\PrivacyRequests\Service\OperationLock;
+use Joomla\CMS\Captcha\Captcha;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
@@ -87,6 +88,10 @@ final class PrivacyRequests extends CMSPlugin implements SubscriberInterface
             $token = trim($input->post->getString('confirm_token', ''));
             if ((string) $input->post->get(Session::getFormToken(), '', 'alnum') === '') {
                 $message = Text::_('JINVALID_TOKEN_NOTICE');
+            } elseif (!$this->captchaPassed()) {
+                // Checked before admission: an unsolved captcha neither counts against the limits
+                // nor sends a mail, and the page does not reveal whether the address is valid.
+                $message = Text::_('PLG_SYSTEM_PRIVACYREQUESTS_CAPTCHA_FAILED');
             } elseif (!GuestRequests::validAddress($email)) {
                 $message = Text::_('PLG_SYSTEM_PRIVACYREQUESTS_INVALID_EMAIL');
             } else {
@@ -377,11 +382,78 @@ CSS;
             . $escape(Text::_('JGLOBAL_EMAIL')) . '</label> <input type="email" name="email" id="privacy-email" required maxlength="100" autocomplete="email" value="'
             . $escape($email) . '"></p><p><label for="privacy-token">' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_TOKEN'))
             . '</label> <input name="confirm_token" id="privacy-token" autocomplete="off" maxlength="64" value="' . $escape($token) . '"></p>'
+            . $this->captchaField()
             . '<input type="hidden" name="' . Session::getFormToken() . '" value="1">'
             . '<button name="operation" value="request" type="submit">' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_REQUEST')) . '</button> '
             . '<button name="operation" value="confirm" type="submit">' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_CONFIRM')) . '</button>'
             . '</form>' . $this->contactLink()
             . '<p>' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_LIMITS')) . '</p></section>';
+    }
+
+    /**
+     * The captcha chosen under Global Configuration → Default Captcha, or null when none is set.
+     * The page has no captcha option of its own: with an empty setting it behaves as before.
+     *
+     * @throws \RuntimeException when the configured captcha plugin cannot be loaded
+     */
+    private function captcha(): ?Captcha
+    {
+        $name = (string) $this->getApplication()->get('captcha', '');
+
+        if ($name === '' || $name === '0') {
+            return null;
+        }
+
+        return Captcha::getInstance($name, ['namespace' => 'plg_system_privacyrequests']);
+    }
+
+    /**
+     * Whether the posted captcha answer is valid. Without a configured captcha there is nothing
+     * to check. A captcha that cannot load, or a provider that throws, fails closed.
+     */
+    private function captchaPassed(): bool
+    {
+        try {
+            $captcha = $this->captcha();
+
+            return $captcha === null
+                || (bool) $captcha->checkAnswer($this->getApplication()->getInput()->post->getString('captcha', ''));
+        } catch (\Throwable $e) {
+            Log::add('Privacy request captcha could not be checked (' . get_class($e) . ').', Log::WARNING, 'plg_system_privacyrequests');
+
+            return false;
+        }
+    }
+
+    /**
+     * The captcha widget with its visible name: the group is labelled by the text above it, so a
+     * screen reader announces the widget as the security check of this form. A configured captcha
+     * that renders nothing (plugin missing or disabled) says so; the server then refuses the form.
+     */
+    private function captchaField(): string
+    {
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+
+        try {
+            $captcha = $this->captcha();
+
+            if ($captcha === null) {
+                return '';
+            }
+
+            $widget = (string) $captcha->display('captcha', 'privacy-captcha', 'privacy-requests-captcha-widget');
+        } catch (\Throwable $e) {
+            Log::add('Privacy request captcha could not be displayed (' . get_class($e) . ').', Log::WARNING, 'plg_system_privacyrequests');
+            $widget = '';
+        }
+
+        if ($widget === '') {
+            return '<p role="alert">' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_CAPTCHA_UNAVAILABLE')) . '</p>';
+        }
+
+        return '<div class="privacy-requests-captcha" role="group" aria-labelledby="privacy-captcha-label">'
+            . '<p id="privacy-captcha-label">' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_CAPTCHA_LABEL')) . '</p>'
+            . $widget . '</div>';
     }
 
     private function contactLink(): string
