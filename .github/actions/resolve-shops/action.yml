@@ -32,7 +32,9 @@ runs:
     # - J2Commerce 6 publishes no tags or releases. The newest *aligned* commit of upstream `main`
     #   is the latest version: aligned means upstream's own build_package.php accepts it (highest
     #   SQL update base not above the manifest <version>, .github/scripts/check-sql-alignment.php).
-    #   Only first-parent commits count (states that `main` itself had), within the last 50.
+    #   Only first-parent commits count (states that `main` itself had), within the last 300.
+    #   When the tip itself is not usable, the newest aligned state is tested and reported as a
+    #   fallback (log line, `::warning` annotation, step summary).
     # - J2Store 4: the latest release of j2commerce/j2cart, major 4 only, the com_j2store asset,
     #   with the sha256 digest the release API reports. The test images verify the download
     #   against it with `sha256sum -c`.
@@ -52,16 +54,30 @@ runs:
         rm -rf "$work"
         git init -q "$work"
         git -C "$work" remote add origin https://github.com/j2commerce/j2commerce.git
-        # Recent history gives room when the tip is momentarily misaligned (a new SQL update
-        # landed before the manifest bump).
-        git -C "$work" fetch -q --depth=50 origin main
+        # FALLBACK WINDOW. The tip is not always aligned: upstream lands a new SQL update before
+        # the manifest bump, and that gap can last weeks (since 2026-11-19 main has carried
+        # 6.7.0-*.sql under a 6.6.6 manifest; on 2026-12-08 the last aligned commit dropped out
+        # of the former 50-commit window and the lanes went red). The resolver therefore walks up
+        # to MAX_COMMITS first-parent commits and takes the NEWEST aligned one at or above the
+        # floor. Not a pin: as soon as upstream main is aligned again, the tip itself is chosen.
+        # On 2026-12-09, 300 commits reached back to 2026-09-20, about two and a half months of
+        # upstream main. Beyond that the gap is no longer a passing state and the run fails
+        # on purpose.
+        MAX_COMMITS=300
+        git -C "$work" fetch -q --depth="$MAX_COMMITS" origin main
         git -C "$work" checkout -q FETCH_HEAD
+        tip=$(git -C "$work" rev-parse HEAD)
         manifest="administrator/components/com_j2commerce/j2commerce.xml"
         sqldir="administrator/components/com_j2commerce/sql/updates/mysql"
         resolved=""
         resolved_ver=""
+        resolved_pos=0
+        pos=-1
         # --first-parent: only states that main itself had, never a commit inside a merged branch.
-        for sha in $(git -C "$work" rev-list --first-parent --max-count=50 HEAD); do
+        for sha in $(git -C "$work" rev-list --first-parent --max-count="$MAX_COMMITS" HEAD); do
+          # Position on the first-parent line, 0 is the tip. First statement, so every
+          # `continue` below still counts the commit.
+          pos=$((pos + 1))
           git -C "$work" show "$sha:$manifest" > "$RUNNER_TEMP/j2c6-manifest.xml" 2>/dev/null || continue
           ver=$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' "$RUNNER_TEMP/j2c6-manifest.xml" | head -1)
           ver=$(printf '%s' "$ver" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)
@@ -82,14 +98,49 @@ runs:
           fi
           resolved="$sha"
           resolved_ver="$ver"
-          echo "J2Commerce 6: $sha (manifest $ver, floor $MIN_VER)"
+          resolved_pos=$pos
+          echo "Aligned J2Commerce 6 commit: $sha (manifest $ver, floor $MIN_VER)"
           break
         done
         if ! printf '%s' "$resolved" | grep -qE '^[0-9a-f]{40}$'; then
-          echo "ERROR: no commit in the last 50 of j2commerce/j2commerce main is 6.x, aligned and >= $MIN_VER." >&2
+          echo "ERROR: no J2Commerce 6 commit in the last $MAX_COMMITS commits of main is both aligned and >= $MIN_VER." >&2
+          echo "       Check upstream: either every recent state is misaligned (a new SQL update landed" >&2
+          echo "       before the manifest bump), or main fell back below $MIN_VER. Do NOT lower the floor" >&2
+          echo "       to get a green lane." >&2
           exit 1
         fi
         echo "j2c6_ref=$resolved" >> "$GITHUB_OUTPUT"
+        # REPORT. Whether the lanes test the upstream tip or a fallback state must be visible
+        # without reading the whole log: a log line, a warning annotation on the run and a table
+        # in the step summary, each with SHA, commit date and manifest version.
+        resolved_date=$(git -C "$work" show -s --format=%cI "$resolved")
+        tip_date=$(git -C "$work" show -s --format=%cI "$tip")
+        tip_ver=$(git -C "$work" show "$tip:$manifest" 2>/dev/null | sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' | head -1 || true)
+        tip_sql=$(git -C "$work" ls-tree -r --name-only "$tip" "$sqldir" 2>/dev/null | grep -E '\.sql$' \
+          | php -r '$h="";foreach(file("php://stdin",FILE_IGNORE_NEW_LINES) as $f){$v=pathinfo($f,PATHINFO_FILENAME);if($h===""||version_compare($v,$h,">"))$h=$v;}echo $h;' || true)
+        {
+          echo "### J2Commerce 6 in this run"
+          echo
+          echo "| | Commit | Commit date | Manifest version |"
+          echo "|---|---|---|---|"
+          echo "| Upstream \`main\` tip | \`$tip\` | $tip_date | ${tip_ver:-?} (highest SQL update ${tip_sql:-none}) |"
+          echo "| Tested | \`$resolved\` | $resolved_date | $resolved_ver |"
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$resolved" = "$tip" ]; then
+          echo "J2Commerce 6: testing the upstream main tip $resolved ($resolved_date, manifest $resolved_ver)."
+          echo "The upstream \`main\` tip is aligned and is tested as is." >> "$GITHUB_STEP_SUMMARY"
+        else
+          msg="FALLBACK: the upstream main tip $tip (manifest ${tip_ver:-?}, highest SQL update ${tip_sql:-none}) is not usable (not aligned, or below the $MIN_VER floor). Testing the newest aligned state instead: $resolved from $resolved_date, manifest $resolved_ver, $resolved_pos first-parent commits behind the tip."
+          echo "$msg"
+          echo "::warning title=J2Commerce 6 fallback state::$msg"
+          {
+            echo "**Fallback state.** The upstream \`main\` tip is not usable: not aligned (its highest SQL update exceeds the manifest version, so upstream's own build would abort), or below the $MIN_VER floor."
+            echo "The lanes test the newest aligned state at or above the $MIN_VER floor, $resolved_pos first-parent commits behind the tip."
+            echo "As soon as upstream \`main\` is aligned again, the tip itself is tested."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
 
         # The newest published 4.x release, not `releases/latest`: that is the newest release of any
         # major, and a 5.x release would hide a newer 4.x one. Drafts and pre-releases never count.
@@ -117,6 +168,6 @@ runs:
         echo "j2store_sha256=$SHA256" >> "$GITHUB_OUTPUT"
         {
           echo "### Shop releases under test"
-          echo "- J2Commerce 6: \`$resolved\` (manifest $resolved_ver, newest aligned commit of \`main\`)"
+          echo "- J2Commerce 6: \`$resolved\` (manifest $resolved_ver, newest aligned first-parent commit of \`main\`, see above)"
           echo "- J2Store 4: $TAG (\`$(basename "$URL")\`, sha256 \`$SHA256\`)"
         } >> "$GITHUB_STEP_SUMMARY"
