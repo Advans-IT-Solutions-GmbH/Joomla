@@ -50,6 +50,22 @@ and remind forms of com_users before the account is looked up, so the answer to 
 nothing about the account. The script forwards the answer of the captcha widget. Like com_users,
 the reminder has no limit of its own beyond that captcha.
 
+A **login form with a captcha** is not sent through the plugin. Like the login task of com_users,
+the plugin's login checks no captcha, so the browser submits such a form to the task it names
+(for example the captcha-checked `myprofile.login` of J2Commerce 6 with its option
+`myprofile_login_captcha`), which verifies the answer. The script recognises the captcha by its
+answer field (`captcha`, `jform[captcha]`, reCAPTCHA, hCaptcha, Turnstile) or the `altcha-widget`
+element of Joomla's proof-of-work captcha. A template can also hand a login form over explicitly
+with `data-joomlaajaxforms-native="1"`, for example while its configured captcha cannot render.
+On a page with such a login form the script leaves Joomla's system messages where they are instead
+of moving them into the error box of the guest order form (`#guest-login-error`), because a message
+may now belong to the login.
+Checking a captcha in `handleLogin()` instead was rejected: the endpoint would then need its own
+idea of which captcha a form carries, and a site whose login form shows no captcha would refuse
+every AJAX login. After a failed registration, reset or reminder the script resets an ALTCHA
+widget (`reset()`) for the next attempt, as it does for the other widgets.
+`tests/login-captcha.test.cjs` (Node, step of the job `Validate Package`) covers the handover.
+
 The profile save uses the profile form and model of com_users: the password rules of the Users
 options, the name filter, unique e-mail address, the fields of profile plugins and the account
 parameters apply unchanged, and a new password ends the other sessions of the account. Passwords
