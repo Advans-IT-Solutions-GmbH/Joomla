@@ -20,8 +20,9 @@ defined('_JEXEC') or die;
  * the chosen time and the way back to the times of its day.
  *
  * One field per row, each as wide as the form: first name, last name, e-mail, the telephone
- * for telephone appointments, the custom fields, the further guests and, with a checkbox
- * option of "Privacy", the checkbox. Every required field carries the same mark after its
+ * for telephone appointments, the custom fields, the further guests, the captcha of the Global
+ * Configuration (Default Captcha, when one is chosen) and, with a checkbox option of "Privacy",
+ * the checkbox. Every required field carries the same mark after its
  * label (decorative: the control itself is required, and a required group of checkboxes
  * names the requirement in its legend for screen readers).
  *
@@ -206,6 +207,18 @@ $textField = function (string $key, string $label, string $type, string $autocom
                     <?php echo $error('guests', $this->maxGuests); ?>
                 </div>
             </details>
+        <?php endif; ?>
+        <?php if ($this->captchaHtml !== null) : ?>
+            <?php // The Default Captcha of the Global Configuration. The group is named by its visible
+                  // label, so assistive technology announces the widget as this form's security check. ?>
+            <div class="com-appointments-field com-appointments-captcha" role="group" aria-labelledby="booking-captcha-label" data-appointments-captcha>
+                <div id="booking-captcha-label" class="form-label"><?php echo Text::_('COM_APPOINTMENTS_BOOKING_CAPTCHA_LABEL'); ?></div>
+                <?php if ($this->captchaHtml === '') : ?>
+                    <p class="com-appointments-captcha-unavailable" role="alert"><?php echo Text::_('COM_APPOINTMENTS_BOOKING_CAPTCHA_UNAVAILABLE'); ?></p>
+                <?php else : ?>
+                    <?php echo $this->captchaHtml; ?>
+                <?php endif; ?>
+            </div>
         <?php endif; ?>
         <div class="com-appointments-honeypot" aria-hidden="true">
             <label for="booking-website"><?php echo Text::_('COM_APPOINTMENTS_BOOKING_WEBSITE'); ?></label>

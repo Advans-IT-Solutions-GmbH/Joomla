@@ -590,7 +590,9 @@ a missing required task switched on, without ever changing an existing one (see
   last name (two required fields), the email address, the telephone number for telephone
   appointments, optional guests up to the configured maximum and configured custom fields. A privacy
   notice (optionally an acknowledgement or consent checkbox), a honeypot, a session-bound signed render time and a short-lived keyed rate
-  limit protect submission without an external CAPTCHA.
+  limit protect submission without an external CAPTCHA. If a captcha is selected under **System →
+  Global Configuration → Site → Default Captcha**, the details step also shows it (see
+  [Spam protection (captcha)](#spam-protection-captcha)).
 - **Booking integrity and approval.** Pending and confirmed appointments both hold their slot.
   Submission serialises on the host row, rechecks the exact slot against current availability,
   and retains the database's unique active-slot constraint. The administrator can approve a
@@ -821,6 +823,27 @@ The confirmation, the signed pages and their receipts carry the `Itemid` of the 
 booking page (see *Links in e-mails* above). The mails of the internet calendars link «My
 calendars» with the `Itemid` of its menu item, so create that menu item before inviting users
 (see [Internet calendars](#internet-calendars), «Setting up»).
+
+### Spam protection (captcha)
+
+The booking form has no captcha option of its own. It uses the captcha selected under **System →
+Global Configuration → Site → Default Captcha** through Joomla's captcha API
+(`Captcha::getInstance()`, `display()`, `checkAnswer()`, helper `BookingCaptcha`), for example
+Joomla's proof-of-work captcha. With no selection the form behaves exactly as before.
+
+- The details step shows the widget above the send button, in a group labelled **Security check**
+  (`role="group"` with `aria-labelledby`). The date-and-time step loads no captcha.
+- With the booking script, choosing a time opens a details step that carries a captcha as a whole
+  page instead of exchanging the step in place, because the widget needs the script its captcha
+  plugin adds to the page head.
+- `BookingController::submit()` checks the answer after the rate limit and the form signature,
+  before any field: an unsolved or wrong answer stores nothing, sends no mail and returns to the
+  details with the entries kept and a page-level message.
+- A selected captcha plugin that is missing or disabled fails closed: the form says the security
+  check cannot be loaded and every booking is refused.
+- Rescheduling, cancelling and erasing through signed links have no captcha.
+
+The suite `tests/scripts/24-captcha.php` covers this with a synthetic captcha plugin.
 
 ### Video conferencing
 Select a provider in **Options → Video conferencing**, then set the event's location to **Video

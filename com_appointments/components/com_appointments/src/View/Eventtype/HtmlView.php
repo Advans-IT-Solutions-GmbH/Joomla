@@ -16,6 +16,7 @@ use Joomla\CMS\Router\Route;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\MVC\View\HtmlView as BaseHtmlView;
+use Advans\Component\Appointments\Administrator\Helper\BookingCaptcha;
 use Advans\Component\Appointments\Administrator\Helper\BookingInput;
 use Advans\Component\Appointments\Administrator\Helper\ConsentMode;
 use Advans\Component\Appointments\Administrator\Helper\FormGuard;
@@ -122,6 +123,11 @@ class HtmlView extends BaseHtmlView
     protected string $consentMode = 'notice';
     /** Version of the checkbox label shown (ConsentMode::version), '' without a checkbox; the controller compares it. */
     protected string $consentVersion = '';
+    /**
+     * The widget of the Default Captcha on the details step: null without a configured captcha,
+     * '' when the configured one renders nothing (the form then says so and the server refuses it).
+     */
+    protected ?string $captchaHtml = null;
 
     public function display($tpl = null)
     {
@@ -144,6 +150,12 @@ class HtmlView extends BaseHtmlView
             (int) $this->item->id, $this->renderedAt, Session::getFormToken()
         );
         $this->privacyLink = PrivacyLink::resolve($this->params);
+
+        // Only the details step has the form; the date-and-time step loads no captcha.
+        if ($this->step === 'details') {
+            $this->captchaHtml = BookingCaptcha::display((string) $app->get('captcha', ''), 'booking-captcha');
+        }
+
         // Progressive enhancement only: without the script every step is a normal link or form.
         $this->useAppointmentsAssets(true);
         $this->getDocument()->setMetaData('robots', 'noindex,nofollow');

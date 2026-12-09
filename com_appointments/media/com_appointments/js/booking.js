@@ -1249,6 +1249,15 @@
                         throw new Error('Unexpected response');
                     }
 
+                    // A step with a captcha is opened as a whole page: the widget needs the
+                    // script its captcha plugin adds to the page head, which an exchanged step
+                    // does not bring along.
+                    if (fresh.querySelector('[data-appointments-captcha]')) {
+                        window.location.assign(address);
+
+                        return;
+                    }
+
                     const adopted = document.importNode(fresh, true);
 
                     view().replaceWith(adopted);
