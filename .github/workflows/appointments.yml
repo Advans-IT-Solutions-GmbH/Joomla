@@ -1002,6 +1002,29 @@ jobs:
           cp com_appointments/tests/browser/prefill.config.cjs com_appointments/tests/browser/prefill.spec.cjs shared/tests/browser/
           cd shared/tests/browser
           npx playwright test -c prefill.config.cjs
+      # After the prefill checks: from here on the site has a Default Captcha, so the details step
+      # opens as a whole page. Two fresh event types, a synthetic captcha (no external service).
+      - name: Select a synthetic Default Captcha and create two event types
+        run: |
+          docker cp com_appointments/tests/browser/captcha-fixture.php com_appointments_j6_test:/tmp/captcha-fixture.php
+          docker exec -e CAPTCHA_TEST=1 -e CAPTCHA_SITE=/var/www/html \
+            com_appointments_j6_test php /tmp/captcha-fixture.php
+          docker exec com_appointments_j6_test php /var/www/html/cli/joomla.php config:set captcha=advanstestcaptcha
+          for name in first second; do
+            docker exec -e PREFILL_TEST=1 \
+              -e PREFILL_SITE=/var/www/html \
+              -e PREFILL_BASE_URL=http://localhost:8081 \
+              com_appointments_j6_test php /tmp/prefill-fixture.php > "$RUNNER_TEMP/captcha-$name.json"
+          done
+          jq -n --slurpfile a "$RUNNER_TEMP/captcha-first.json" --slurpfile b "$RUNNER_TEMP/captcha-second.json" \
+            '{baseURL: $a[0].baseURL, first: $a[0], second: $b[0]}' > "$RUNNER_TEMP/captcha-draft-fixture.json"
+      - name: Details typed before a captcha step survive the whole-page load
+        env:
+          CAPTCHA_DRAFT_FIXTURE: ${{ runner.temp }}/captcha-draft-fixture.json
+        run: |
+          cp com_appointments/tests/browser/captcha-draft.config.cjs com_appointments/tests/browser/captcha-draft.spec.cjs shared/tests/browser/
+          cd shared/tests/browser
+          npx playwright test -c captcha-draft.config.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
@@ -1013,7 +1036,7 @@ jobs:
         working-directory: com_appointments/tests
         run: |
           docker compose -f docker-compose.joomla6.yml down -v
-          rm -f "$RUNNER_TEMP/prefill-fixture.json"
+          rm -f "$RUNNER_TEMP/prefill-fixture.json" "$RUNNER_TEMP"/captcha-*.json
   # Result of this workflow. Deliberately not named "Collect Results": that
   # required check is produced only by collect-results.yml.
   backend-update:
