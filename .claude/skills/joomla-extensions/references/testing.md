@@ -55,11 +55,18 @@ run with the composite action `.github/actions/resolve-shops` and hands them to 
 releases under test".
 
 - **J2Commerce 6** publishes no tags or releases. The action takes the newest first-parent commit
-  among the last 50 of `j2commerce/j2commerce` `main` that is *aligned*, which means upstream's own
+  among the last 300 of `j2commerce/j2commerce` `main` that is *aligned*, which means upstream's own
   `build_package.php` accepts it (highest SQL update base not above the manifest `<version>`, checked
   by `.github/scripts/check-sql-alignment.php`), and whose manifest version is at least 6.6.1. The
   result must be a full 40-character SHA; if no commit qualifies, the run fails. The Joomla 6 jobs
-  read it from `J2C6_REF`.
+  read it from `J2C6_REF`. The window is 300, not 50, because upstream can stay misaligned for
+  weeks (a new SQL update lands long before the manifest bump; since 2026-11-19 `main` carries
+  6.7.0 SQL under a 6.6.6 manifest). When the tip is not usable, the action tests the newest
+  aligned state and says so: a `FALLBACK:` log line, a `::warning` annotation "J2Commerce 6
+  fallback state" and a table in the job summary with tip and tested commit (SHA, commit date,
+  manifest version, distance from the tip). This is a fallback, not a pin: once upstream `main` is
+  aligned again, the tip is tested. Do not lower the 6.6.1 floor to get a green run.
+  `.github/scripts/test-resolve-shops.py` (Infrastructure Tests) checks these contracts offline.
 - **J2Store 4:** the latest release of `j2commerce/j2cart`, major 4 only, asset `com_j2store*.zip`
   under `https://github.com/j2commerce/j2cart/releases/download/`, with the sha256 digest the release
   API reports (a release without a digest fails the run). The Joomla 5 images receive both as the

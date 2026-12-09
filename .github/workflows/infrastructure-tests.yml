@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/scripts/**'
       - '.github/actions/retain-release-package/**'
+      - '.github/actions/resolve-shops/**'
       - '.github/workflows/**'
       - 'shared/build/**'
       - 'shared/installer/**'
@@ -25,6 +26,7 @@ on:
     paths:
       - '.github/scripts/**'
       - '.github/actions/retain-release-package/**'
+      - '.github/actions/resolve-shops/**'
       - '.github/workflows/**'
       - 'shared/build/**'
       - 'shared/installer/**'
@@ -61,6 +63,8 @@ jobs:
         run: python3 .github/scripts/test-create-verified-commit.py
       - name: Test release package retention verification
         run: python3 .github/scripts/test-retain-release-package.py
+      - name: Test the J2Commerce 6 resolver fallback contract
+        run: python3 .github/scripts/test-resolve-shops.py
       - name: Test required workflow gate with fixture API responses
         run: bash .github/scripts/test-collect-results.sh
       - name: Test mandatory package verification and reproducible archives
