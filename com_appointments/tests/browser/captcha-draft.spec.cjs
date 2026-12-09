@@ -47,7 +47,9 @@ test('a details step with a captcha opens as a whole page and keeps the typed de
     await back.evaluate((link) => link.click());
     await expect(page.locator('#appointment-time-form')).toBeVisible();
     await page.evaluate(() => { window.sameDocument = true; });
-    await chooseTime(page, 'first');
+    // The last time again, as prefill.spec.cjs does: the first time of the day can be inside
+    // the minimum notice by now and is then not offered as a usable choice.
+    await chooseTime(page, 'last');
 
     expect(await page.evaluate(() => window.sameDocument === true)).toBe(false);
     await expect(page.locator('#booking-first_name')).toHaveValue('Draft');
