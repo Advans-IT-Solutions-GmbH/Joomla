@@ -1113,8 +1113,10 @@
             return !parts.some((element) => [element].concat(Array.from(element.querySelectorAll('*'))).some((node) => {
                 const name = node.localName;
 
+                // A hidden answer field is no widget: a provider that pairs it with a placeholder
+                // its script renders on page load still needs the whole page.
                 return (name.includes('-') && window.customElements && window.customElements.get(name) !== undefined)
-                    || ['input', 'select', 'textarea'].includes(name);
+                    || (['input', 'select', 'textarea'].includes(name) && node.type !== 'hidden');
             }));
         };
 
