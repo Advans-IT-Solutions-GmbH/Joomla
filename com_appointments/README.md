@@ -832,10 +832,14 @@ Global Configuration → Site → Default Captcha** through Joomla's captcha API
 Joomla's proof-of-work captcha. With no selection the form behaves exactly as before.
 
 - The details step shows the widget above the send button, in a group labelled **Security check**
-  (`role="group"` with `aria-labelledby`). The date-and-time step loads no captcha.
-- With the booking script, choosing a time opens a details step that carries a captcha as a whole
-  page instead of exchanging the step in place, because the widget needs the script its captcha
-  plugin adds to the page head.
+  (`role="group"` with `aria-labelledby`). The date-and-time step shows no widget, but loads the
+  captcha's scripts (`BookingCaptcha::assets()`).
+- With the booking script the details step is exchanged in place as without a captcha: a widget
+  that is a custom element, such as Joomla's proof-of-work captcha, starts by itself, and the
+  details typed before going back for another time stay in the page. Nothing of them is written
+  to the browser's storage. Only a widget that its script renders when the page loads (an empty
+  placeholder element, no form field) opens the details step as a whole page; details typed
+  before are then not kept.
 - `BookingController::submit()` checks the answer after the rate limit and the form signature,
   before any field: an unsolved or wrong answer stores nothing, sends no mail and returns to the
   details with the entries kept and a page-level message.

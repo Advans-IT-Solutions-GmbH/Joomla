@@ -61,6 +61,17 @@ final class BookingCaptcha
     }
 
     /**
+     * The scripts and styles of the configured captcha in the head of a booking page without the
+     * form (the date-and-time step). The script exchanges the steps in place: the details step it
+     * adopts then finds the widget's script already loaded, so a widget that is a custom element
+     * (such as Joomla's proof-of-work captcha) starts by itself. The markup is discarded.
+     */
+    public static function assets(string $name): void
+    {
+        self::display($name, 'booking-captcha');
+    }
+
+    /**
      * Whether the posted answer is valid. Without a configured captcha there is nothing to check;
      * a captcha that cannot load, or a provider that throws, fails closed.
      */

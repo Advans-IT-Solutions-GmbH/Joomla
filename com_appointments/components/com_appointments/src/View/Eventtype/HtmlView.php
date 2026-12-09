@@ -151,9 +151,12 @@ class HtmlView extends BaseHtmlView
         );
         $this->privacyLink = PrivacyLink::resolve($this->params);
 
-        // Only the details step has the form; the date-and-time step loads no captcha.
+        // Only the details step shows the widget. The date-and-time step loads the captcha's
+        // scripts without it, so the script can exchange the step in place (booking.js loadStep).
         if ($this->step === 'details') {
             $this->captchaHtml = BookingCaptcha::display((string) $app->get('captcha', ''), 'booking-captcha');
+        } else {
+            BookingCaptcha::assets((string) $app->get('captcha', ''));
         }
 
         // Progressive enhancement only: without the script every step is a normal link or form.

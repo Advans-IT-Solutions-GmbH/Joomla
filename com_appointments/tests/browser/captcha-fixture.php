@@ -1,9 +1,10 @@
 <?php
 /**
  * Disposable, mail-disabled test sites only. Places a synthetic captcha plugin (registered through
- * onCaptchaSetup, a hidden field, no external service) on the test site for captcha-draft.spec.cjs.
- * The workflow then selects it as the Default Captcha (config:set captcha=advanstestcaptcha). The
- * same provider as tests/scripts/24-captcha.php. Nothing is read from the site but its configuration.
+ * onCaptchaSetup; no external service) on the test site for captcha-draft.spec.cjs. Like Joomla's
+ * proof-of-work captcha its widget is a custom element whose script only display() adds to the page
+ * head. The workflow then selects it as the Default Captcha (config:set captcha=advanstestcaptcha).
+ * The same answer check as tests/scripts/24-captcha.php. Nothing is read from the site but its configuration.
  */
 declare(strict_types=1);
 
@@ -30,6 +31,7 @@ file_put_contents($dir . '/provider.php', <<<'PHP'
 defined('_JEXEC') or die;
 
 use Joomla\CMS\Captcha\CaptchaProviderInterface;
+use Joomla\CMS\Factory;
 use Joomla\CMS\Event\Captcha\CaptchaSetupEvent;
 use Joomla\CMS\Extension\PluginInterface;
 use Joomla\CMS\Form\FormField;
@@ -47,10 +49,21 @@ if (!class_exists('AdvansTestCaptchaProvider', false)) {
             return 'advanstestcaptcha';
         }
 
+        // Like Joomla's proof-of-work captcha: a custom element whose script only reaches the page
+        // head through display(). It adds the answer field when it starts.
         public function display(string $name = '', array $attributes = []): string
         {
-            return '<input type="hidden" data-advans-test-captcha name="' . htmlspecialchars($name, ENT_QUOTES)
-                . '" id="' . htmlspecialchars((string) ($attributes['id'] ?? $name), ENT_QUOTES) . '">';
+            Factory::getApplication()->getDocument()->getWebAssetManager()->addInlineScript(
+                "if (!customElements.get('advans-test-captcha')) { customElements.define('advans-test-captcha', class extends HTMLElement {"
+                . " connectedCallback() { if (this.querySelector('input')) { return; }"
+                . " const input = document.createElement('input'); input.type = 'hidden';"
+                . " input.name = this.dataset.name; input.id = this.dataset.inputId;"
+                . " this.appendChild(input); this.setAttribute('data-started', ''); } }); }"
+            );
+
+            return '<advans-test-captcha data-name="' . htmlspecialchars($name, ENT_QUOTES)
+                . '" data-input-id="' . htmlspecialchars((string) ($attributes['id'] ?? $name), ENT_QUOTES)
+                . '"></advans-test-captcha>';
         }
 
         public function checkAnswer(?string $code = null): bool

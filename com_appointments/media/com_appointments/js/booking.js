@@ -1090,46 +1090,32 @@
         };
 
         /*
-         * A step with a captcha opens as a whole page (loadStep), which ends this page and its kept
-         * values. They go along in the session storage of this tab, bound to the event type, and
-         * the next booking page takes them back once (resume) and removes them. Only what remember()
-         * keeps: no captcha answer, no hidden field, nothing in the address.
+         * Whether a fetched step must open as a whole page because of its captcha. The server loads
+         * the captcha's scripts on every booking page (BookingCaptcha::assets), so a widget that is
+         * a custom element defined on this page (Joomla's proof-of-work captcha) or a plain form
+         * field starts in the exchanged step by itself. A widget that its script only renders
+         * when the page loads (an empty placeholder element) needs the whole page.
          */
-        const carryKey = 'com_appointments.booking.carry';
-        const eventtype = root.getAttribute('data-appointments-eventtype') || '';
-        const carry = () => {
-            if (kept.size === 0 || eventtype === '') {
-                return;
+        const needsWholePage = (step) => {
+            const group = step.querySelector('[data-appointments-captcha]');
+
+            if (!group) {
+                return false;
             }
 
-            try {
-                window.sessionStorage.setItem(carryKey, JSON.stringify({ eventtype, values: Array.from(kept) }));
-            } catch (error) {
-                // Without session storage the values end with this page, as before.
-            }
-        };
-        const resume = () => {
-            let entry = null;
+            const parts = Array.from(group.children).filter((element) => element.id !== 'booking-captcha-label'
+                && !element.classList.contains('com-appointments-captcha-unavailable'));
 
-            try {
-                entry = JSON.parse(window.sessionStorage.getItem(carryKey) || 'null');
-                window.sessionStorage.removeItem(carryKey);
-            } catch (error) {
-                return;
+            if (parts.length === 0) {
+                return false;
             }
 
-            if (!entry || entry.eventtype !== eventtype || !Array.isArray(entry.values)) {
-                return;
-            }
+            return !parts.some((element) => [element].concat(Array.from(element.querySelectorAll('*'))).some((node) => {
+                const name = node.localName;
 
-            kept.clear();
-            entry.values.forEach((pair) => {
-                if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
-                    && (typeof pair[1] === 'string' || typeof pair[1] === 'boolean')) {
-                    kept.set(pair[0], pair[1]);
-                }
-            });
-            restore();
+                return (name.includes('-') && window.customElements && window.customElements.get(name) !== undefined)
+                    || ['input', 'select', 'textarea'].includes(name);
+            }));
         };
 
         const restore = () => {
@@ -1292,11 +1278,9 @@
                         throw new Error('Unexpected response');
                     }
 
-                    // A step with a captcha is opened as a whole page: the widget needs the
-                    // script its captcha plugin adds to the page head, which an exchanged step
-                    // does not bring along.
-                    if (fresh.querySelector('[data-appointments-captcha]')) {
-                        carry();
+                    // A captcha whose widget cannot start in an exchanged step: the whole page.
+                    // Nothing typed is stored for it; the details step is new then anyway.
+                    if (needsWholePage(fresh)) {
                         window.location.assign(address);
 
                         return;
@@ -1447,7 +1431,6 @@
         });
 
         window.history.replaceState({ appointments: true }, '', window.location.href);
-        resume();
         enhanceView();
 
         // The visitor's own zone, unless the address already names one (a chosen zone, a day
