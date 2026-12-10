@@ -641,7 +641,8 @@ class ConsentLoggingTest
 
         $session = $consented();
         $this->test('Render: after headers were sent the discard is pending (removed in memory, session not closed; onAfterRoute then ends the request)',
-            $discard($render, $session, $required, true) === J2CommercePrivacy::DISCARD_PENDING &&$session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
+            $discard($render, $session, $required, true) === J2CommercePrivacy::DISCARD_PENDING
+            && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
 
         $session = $consented();
         $this->test('Render: the form token in the X-CSRF-Token header is accepted like J2Commerce does',

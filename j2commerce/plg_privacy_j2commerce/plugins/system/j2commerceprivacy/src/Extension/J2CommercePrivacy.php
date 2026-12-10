@@ -279,6 +279,9 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
      * then stays in the stored session and a re-rendered step would still count as consented.
      * Closing the session here stores the removal; the controller's next session access starts the
      * session again from the stored data. The session is only written when a consent is present.
+     * Trade-off: that write stores the session as this request loaded it, so a selection another
+     * request saved in the milliseconds before can be overwritten (the overlap J2Commerce's
+     * releaseSession() avoids); it only happens on a re-render after a consent was given.
      *
      * Once headers were sent (output before routing), PHP could not start the closed session again
      * for the controller. The consent is then removed in memory only and DISCARD_PENDING is
@@ -458,6 +461,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
             try {
                 $discarded = self::discardBeforeRender($input, $app->getSession(), $privacyParams, Session::getFormToken());
             } catch (\Throwable $e) {
+                // Never break the step; at worst the shopper's own earlier tick for this cart stays.
                 $discarded = null;
                 Log::add('Consent could not be discarded before rendering the shipping & payment step: ' . $e->getMessage(), Log::WARNING, 'plg_system_j2commerceprivacy');
             }
