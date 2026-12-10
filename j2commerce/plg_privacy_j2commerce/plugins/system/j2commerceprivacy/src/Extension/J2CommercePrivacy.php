@@ -381,7 +381,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
             if ($decision === self::DECISION_RECORD && $cartId <= 0) {
                 $session->remove(self::SESSION_CONSENT);
 
-                return $required ? ['type' => self::RESPONSE_STEP_ERROR, 'message' => self::requiredMessage()] : null;
+                return $required ? ['type' => self::RESPONSE_STEP_ERROR, 'message' => self::pluginText()] : null;
             }
 
             if ($decision === self::DECISION_RECORD) {
@@ -393,7 +393,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
             $session->remove(self::SESSION_CONSENT);
 
             return $decision === self::DECISION_REJECT
-                ? ['type' => self::RESPONSE_STEP_ERROR, 'message' => self::requiredMessage()]
+                ? ['type' => self::RESPONSE_STEP_ERROR, 'message' => self::pluginText()]
                 : null;
         }
 
@@ -405,7 +405,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
         }
 
         if ($task === self::TASK_CONFIRM) {
-            return ['type' => self::RESPONSE_CONFIRM_ERROR, 'message' => self::requiredMessage()];
+            return ['type' => self::RESPONSE_CONFIRM_ERROR, 'message' => self::pluginText()];
         }
 
         // confirmPayment: off-site gateway returns arrive as GET without form data and are not refused.
@@ -418,7 +418,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
 
         return [
             'type'    => $isAjax ? self::RESPONSE_PAYMENT_ERROR : self::RESPONSE_REDIRECT,
-            'message' => self::requiredMessage(),
+            'message' => self::pluginText(),
         ];
     }
 
@@ -472,10 +472,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
                 // ending the request here lets Joomla store the removal. Loading the step again
                 // renders it, with the checkbox unticked.
                 Log::add('Shipping & payment step not rendered: output was sent before routing, the consent discard is stored when the request ends.', Log::WARNING, 'plg_system_j2commerceprivacy');
-                $this->sendAndClose(
-                    '<div class="alert alert-danger" role="alert">' . htmlspecialchars(self::requiredMessage(), ENT_QUOTES, 'UTF-8') . '</div>',
-                    'text/html'
-                );
+                $this->sendAndClose(self::pendingDiscardBody($privacyParams), 'text/html');
             }
 
             return;
@@ -718,14 +715,37 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
             || (bool) $input->post->get($formToken, '', 'alnum');
     }
 
-    private static function requiredMessage(): string
+    /**
+     * Body sent instead of the shipping & payment step when the discard is pending (DISCARD_PENDING).
+     *
+     * The consent alert only where the consent is required: an optional consent must not be
+     * announced as required, so the shopper then gets a neutral hint to reload the page, which
+     * renders the step with the checkbox unticked.
+     *
+     * @param   Registry  $privacyParams  Params of the privacy plugin
+     *
+     * @return  string  HTML alert: the consent alert when required, else the reload hint.
+     */
+    public static function pendingDiscardBody(Registry $privacyParams): string
+    {
+        if (!(int) $privacyParams->get('consent_required', 1)) {
+            return '<div class="alert alert-warning" role="alert">' . htmlspecialchars(self::pluginText('PLG_PRIVACY_J2COMMERCE_CONSENT_STEP_RELOAD'), ENT_QUOTES, 'UTF-8') . '</div>';
+        }
+
+        return '<div class="alert alert-danger" role="alert">' . htmlspecialchars(self::pluginText(), ENT_QUOTES, 'UTF-8') . '</div>';
+    }
+
+    /**
+     * A text of the privacy plugin in the current language (the consent error by default).
+     */
+    private static function pluginText(string $key = 'PLG_PRIVACY_J2COMMERCE_CONSENT_REQUIRED_ERROR'): string
     {
         $language = self::currentLanguage();
 
         $language->load('plg_privacy_j2commerce', JPATH_ADMINISTRATOR)
             || $language->load('plg_privacy_j2commerce', JPATH_PLUGINS . '/privacy/j2commerce');
 
-        return $language->_('PLG_PRIVACY_J2COMMERCE_CONSENT_REQUIRED_ERROR');
+        return $language->_($key);
     }
 
     private function sendAndClose(string $body, string $contentType): void
