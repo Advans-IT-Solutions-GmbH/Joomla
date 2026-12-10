@@ -145,10 +145,10 @@ The plugin reads `#__acym_mail` (`id`, `parent_id`, `language`, `type`) and `#__
 (`visible`, `active`, `sent`, `sending_params`); to render it uses AcyMailing's own classes, which read the
 archived copy in `#__acym_mail_archive` and run AcyMailing's content add-ons as for the original. It loads the mail as a test load, so unlike a normal `MailerHelper::load()` no
 archived copy is written to `#__acym_mail_archive`. It writes no AcyMailing data, changes no campaign, list or subscriber, sends
-nothing and stores nothing. Read errors are logged (exception class only) to
-`plg_system_acymarchive.php` and the request is left to AcyMailing. After a render error the guest gets
-a plain 404 from `com_ajax`; the error (class and code) is logged only while Joomla's debug mode is on,
-so a guest repeating a failing request cannot grow the log.
+nothing and stores nothing. After a read error the request is left to AcyMailing; after a render error
+the guest gets a plain 404 from `com_ajax`. Both are logged to `plg_system_acymarchive.php` (exception
+class, and code for render errors) only while Joomla's debug mode is on, so a guest repeating a failing
+request cannot grow the log.
 
 ## Limits
 

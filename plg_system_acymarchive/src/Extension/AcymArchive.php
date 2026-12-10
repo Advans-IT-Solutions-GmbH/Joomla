@@ -117,7 +117,10 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
                 $this->parentCampaigns($mailId)
             );
         } catch (\Throwable $e) {
-            $this->log('lookup failed: ' . \get_class($e), Log::WARNING);
+            // Any guest can repeat the request, so the log is written only while site debugging is on.
+            if (\defined('JDEBUG') && JDEBUG) {
+                $this->log('lookup failed: ' . \get_class($e), Log::WARNING);
+            }
 
             return;
         }
