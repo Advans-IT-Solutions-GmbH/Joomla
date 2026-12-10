@@ -90,8 +90,9 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
             'task'        => $this->cmd('task'),
             'layout'      => $this->cmd('layout'),
             'defaulttask' => $this->cmd('defaulttask'),
-            'id'          => $input->getString('id', null),
-            'userid'      => $input->getString('userid', null),
+            // Raw like AcyMailing reads them: the id through the int rule in positiveInt(), the key as given.
+            'id'          => $input->get('id', null, 'raw'),
+            'userid'      => $input->get('userid', null, 'raw'),
             'format'      => $input->getWord('format', null),
         ], $identity !== null && (bool) $identity->guest);
 
@@ -295,6 +296,8 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
                 $db->quoteName('m.parent_id'),
                 $db->quoteName('m.language'),
                 $db->quoteName('p.language', 'parent_language'),
+                $db->quoteName('m.type'),
+                $db->quoteName('p.type', 'parent_type'),
                 'CASE WHEN ' . $db->quoteName('p.id') . ' IS NULL THEN 0 ELSE 1 END AS ' . $db->quoteName('parent_found'),
             ])
             ->from($db->quoteName('#__acym_mail', 'm'))

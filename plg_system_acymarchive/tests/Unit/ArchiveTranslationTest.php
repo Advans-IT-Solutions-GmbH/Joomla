@@ -87,7 +87,9 @@ final class ArchiveTranslationTest extends TestCase
             'another controller'                  => [['ctrl' => 'frontusers']],
             'controller in capitals'              => [['ctrl' => 'ARCHIVE']],
             'controller in mixed case'            => [['ctrl' => 'aRCHIVE']],
-            'controller name as array'            => [['ctrl' => null, 'view' => null]],
+            'no controller name at all'           => [['ctrl' => null, 'view' => null]],
+            'subscriber key as array'             => [['userid' => ['1-abc']]],
+            'id as array'                         => [['id' => ['501']]],
             'empty ctrl wins over view'           => [['ctrl' => '', 'view' => 'archive']],
             'listing'                             => [['task' => 'listing']],
             'show archive'                        => [['task' => 'showArchive']],
@@ -167,6 +169,7 @@ final class ArchiveTranslationTest extends TestCase
             'language null'              => [self::translation(['language' => null])],
             'A/B version, parent language' => [self::translation(['language' => 'de-DE'])],
             'same language, other case'  => [self::translation(['language' => 'DE-de'])],
+            'other type than the parent' => [self::translation(['type' => 'notification', 'parent_type' => 'standard'])],
             'mail id missing'            => [self::translation(['id' => null])],
         ];
     }

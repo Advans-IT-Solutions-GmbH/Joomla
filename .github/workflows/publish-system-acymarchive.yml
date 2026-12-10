@@ -131,7 +131,7 @@ jobs:
             ## AcyMailing Archive Translations v${{ steps.version.outputs.new }}
 
             Lets visitors who are not logged in open the translated versions of AcyMailing
-            newsletters listed in the archive when the campaign of the original newsletter
+            newsletters listed in the archive when every campaign of the original newsletter
             is visible, active and sent, the rule by which AcyMailing shows the original. Reads only, writes and sends nothing.
 
             ### Changes

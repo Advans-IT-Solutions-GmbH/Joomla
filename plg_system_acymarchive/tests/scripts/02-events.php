@@ -138,7 +138,7 @@ try {
     acymarchiveAssert($request($archive + ['id' => '11']) === 'com_acym', 'Without AcyMailing the request stays with com_acym');
 
     // Synthetic AcyMailing tables and rows.
-    $db->setQuery('CREATE TABLE #__acym_mail (id INT NOT NULL PRIMARY KEY, parent_id INT NULL, language VARCHAR(10) NOT NULL DEFAULT \'\','
+    $db->setQuery('CREATE TABLE #__acym_mail (id INT NOT NULL PRIMARY KEY, parent_id INT NULL, language VARCHAR(10) NOT NULL DEFAULT \'\', type VARCHAR(30) NOT NULL DEFAULT \'standard\','
         . ' subject VARCHAR(255) NOT NULL DEFAULT \'\', body TEXT NULL)')->execute();
     $db->setQuery('CREATE TABLE #__acym_mail_archive (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, mail_id INT NOT NULL)')->execute();
     $db->setQuery('CREATE TABLE #__acym_campaign (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, mail_id INT NOT NULL,'

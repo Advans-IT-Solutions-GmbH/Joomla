@@ -52,7 +52,9 @@ final class ArchiveTranslation
         }
 
         // A subscriber key is AcyMailing's own way to open a mail online. The plugin never takes part in it.
-        if (trim((string) ($vars['userid'] ?? '')) !== '') {
+        $userId = $vars['userid'] ?? null;
+
+        if ($userId !== null && (!\is_scalar($userId) || trim((string) $userId) !== '')) {
             return 0;
         }
 
@@ -86,8 +88,8 @@ final class ArchiveTranslation
     /**
      * Whether a guest may view the mail online.
      *
-     * @param   ?array  $mail             The mail row: id, parent_id, language, parent_language, and
-     *                                    parent_found (1 when the parent mail row exists). Null when there is
+     * @param   ?array  $mail             The mail row: id, parent_id, language, parent_language, type,
+     *                                    parent_type, and parent_found (1 when the parent mail row exists). Null when there is
      *                                    no such mail.
      * @param   int     $ownCampaigns     Number of campaigns that send this mail itself.
      * @param   array   $parentCampaigns  The campaigns of the parent mail, each with visible, active and sent.
@@ -110,6 +112,11 @@ final class ArchiveTranslation
         $language = strtolower(trim((string) ($mail['language'] ?? '')));
 
         if ($language === '' || $language === strtolower(trim((string) ($mail['parent_language'] ?? '')))) {
+            return false;
+        }
+
+        // A translation is a copy of its parent and keeps its type (a newsletter stays a newsletter).
+        if ((string) ($mail['type'] ?? '') !== (string) ($mail['parent_type'] ?? '')) {
             return false;
         }
 
