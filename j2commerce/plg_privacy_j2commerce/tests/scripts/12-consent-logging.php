@@ -9,7 +9,9 @@
  *   - no e-mail address copied into the consent
  *   - system plugin: the checkbox is rendered through the J2Commerce event
  *     AfterDisplayShippingPayment; handleCheckoutRequest() for the shipping & payment step, the
- *     controller/task variant, confirm and confirmPayment; enforcement only from plugin options
+ *     controller/task variant, confirm and confirmPayment; enforcement only from plugin options;
+ *     discardBeforeRender() removes an earlier consent on the step 4 render request and writes
+ *     the session at once (J2Commerce 6.7 does not save that request's session)
  *   - HTTP (J2Commerce 6): real site requests against this container with a real session and a
  *     real J2Commerce cart (onAfterRoute(), event rendering, currentCartId()), including the
  *     bypass routes: skipped step 4, cart change, template/templateStyle/Itemid request
@@ -65,6 +67,18 @@ if (!class_exists(J2CommercePrivacy::class) && is_file(JPATH_PLUGINS . '/system/
 class ConsentTestSession
 {
     private array $data = [];
+
+    /** Number of close() calls (immediate session writes). */
+    public int $closed = 0;
+
+    /** Whether a consent was still stored at the last close() (null: never closed). */
+    public ?bool $consentAtClose = null;
+
+    public function close(): void
+    {
+        $this->closed++;
+        $this->consentAtClose = isset($this->data[J2CommercePrivacy::SESSION_CONSENT]);
+    }
 
     public function get($name, $default = null)
     {
@@ -576,6 +590,74 @@ class ConsentLoggingTest
         $this->test('ConfirmPayment (gateway return GET): not refused', $response === null);
 
         $this->test('resolveTask keeps dotted tasks', J2CommercePrivacy::resolveTask($this->request($validate)) === J2CommercePrivacy::TASK_VALIDATE);
+
+        // Joomla's ComponentDispatcher runs only the first two segments of a dotted task.
+        foreach ([
+            'checkout.confirmPayment.x'                => J2CommercePrivacy::TASK_CONFIRM_PAYMENT,
+            'checkout.confirm.x.y'                     => J2CommercePrivacy::TASK_CONFIRM,
+            'checkout.shippingPaymentMethodValidate.x' => J2CommercePrivacy::TASK_VALIDATE,
+            'checkout.shippingPaymentMethod.'          => J2CommercePrivacy::TASK_RENDER,
+        ] as $dotted => $expected) {
+            $this->test("resolveTask: $dotted resolves like the dispatcher", J2CommercePrivacy::resolveTask($this->request(['option' => 'com_j2commerce', 'task' => $dotted])) === $expected);
+        }
+
+        $response = $call($this->request(['option' => 'com_j2commerce', 'task' => 'checkout.confirm.x']), new ConsentTestSession(), $required, $cart);
+        $this->test('Confirm: a third task segment does not skip the check', ($response['type'] ?? '') === J2CommercePrivacy::RESPONSE_CONFIRM_ERROR);
+
+        $response = $call($this->request(['option' => 'com_j2commerce', 'task' => 'checkout.confirmPayment.x'], $token, 'POST', ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']), new ConsentTestSession(), $required, $cart);
+        $this->test('ConfirmPayment: a third task segment does not skip the check', ($response['type'] ?? '') === J2CommercePrivacy::RESPONSE_PAYMENT_ERROR);
+
+        // Rendering step 4: the consent is discarded before J2Commerce's controller runs and the
+        // session is written at once (J2Commerce 6.7 and later end a render request's session
+        // without saving it).
+        $render    = ['option' => 'com_j2commerce', 'task' => 'checkout.shippingPaymentMethod'];
+        $discard   = fn (array $query, ConsentTestSession $session, Registry $params, bool $headersSent = false): bool =>
+            J2CommercePrivacy::discardBeforeRender($this->request($query), $session, $params, $headersSent);
+        $consented = static function () use ($cart): ConsentTestSession {
+            $session = new ConsentTestSession();
+            $session->set(J2CommercePrivacy::SESSION_CONSENT, ['cart' => $cart, 'at' => time()]);
+
+            return $session;
+        };
+
+        $session = $consented();
+        $this->test('Render: an earlier consent is discarded and the session written at once',
+            $discard($render, $session, $required)
+            && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 1 && $session->consentAtClose === false);
+
+        foreach ([
+            ['option' => 'com_j2commerce', 'controller' => 'checkout', 'task' => 'shippingPaymentMethod'],
+            ['option' => 'com_j2commerce', 'task' => 'checkout.shippingPaymentMethod.x'],
+        ] as $variant) {
+            $session = $consented();
+            $this->test('Render: the variant ' . http_build_query($variant) . ' discards too',
+                $discard($variant, $session, $required) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 1);
+        }
+
+        $session = $consented();
+        $this->test('Render: an optional consent is discarded too',
+            $discard($render, $session, $optional) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null);
+
+        $session = $consented();
+        $this->test('Render: after headers were sent the consent is discarded without closing the session',
+            $discard($render, $session, $required, true) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
+
+        $session = new ConsentTestSession();
+        $this->test('Render: without a consent the session is not written',
+            !$discard($render, $session, $required) && $session->closed === 0);
+
+        $session = $consented();
+        $this->test('Render: the validate task does not discard (it stores the consent)',
+            !$discard($validate, $session, $required) && $session->get(J2CommercePrivacy::SESSION_CONSENT) !== null && $session->closed === 0);
+
+        $session = $consented();
+        $this->test('Render: nothing is discarded while the checkbox is not shown',
+            !$discard($render, $session, $hidden) && $session->get(J2CommercePrivacy::SESSION_CONSENT) !== null);
+
+        $session = $consented();
+        $this->test('Render: other components are ignored',
+            !$discard(['option' => 'com_content', 'task' => 'checkout.shippingPaymentMethod'], $session, $required)
+            && $session->get(J2CommercePrivacy::SESSION_CONSENT) !== null);
     }
 
     private function runPlacedOrderTests(ConsentRepository $repository): void
@@ -1029,9 +1111,18 @@ class ConsentLoggingTest
                 $body = $this->post($a, $confirm);
                 $this->test('Flow A: confirm after ticking is not refused (consent bound to the current cart)', !str_contains($body, $message), $this->lastHttp);
 
-                $this->post($a, $render);
+                $body = $this->post($a, $render);
+                $this->test('Flow A: re-rendered step 4 still renders (session written and restarted)', str_contains($body, 'id="j2commerce_privacy_consent"'), $this->lastHttp);
                 $body = $this->post($a, $confirm);
                 $this->test('Flow A: re-rendering step 4 discards the earlier consent', str_contains($body, $message), $this->lastHttp);
+
+                // A third task segment is dropped by Joomla's dispatcher and must not skip the
+                // discard or the check.
+                $body = $this->post($a, $validate + $ticked);
+                $this->test('Flow A: ticked again after the re-render is accepted', $stepAccepted($body), $this->lastHttp);
+                $this->post($a, ['option' => 'com_j2commerce', 'task' => 'checkout.shippingPaymentMethod.x']);
+                $body = $this->post($a, ['option' => 'com_j2commerce', 'task' => 'checkout.confirm.x']);
+                $this->test('Flow A: render and confirm with a third task segment are still checked', str_contains($body, $message), $this->lastHttp);
             }
 
             // Flow B: skip step 4 and try to switch the check off through request parameters
@@ -1049,6 +1140,9 @@ class ConsentLoggingTest
 
                 $body = $this->post($b, $confirm);
                 $this->test('Flow B: confirm without consent is refused', str_contains($body, $message), $this->lastHttp);
+
+                $body = $this->post($b, ['option' => 'com_j2commerce', 'task' => 'checkout.confirm.x']);
+                $this->test('Flow B: confirm with a third task segment without consent is refused', str_contains($body, $message), $this->lastHttp);
 
                 foreach ([['template' => 'cassiopeia'], ['template' => 'atum'], ['templateStyle' => '999999'], ['Itemid' => '999999']] as $switch) {
                     $label = http_build_query($switch);
