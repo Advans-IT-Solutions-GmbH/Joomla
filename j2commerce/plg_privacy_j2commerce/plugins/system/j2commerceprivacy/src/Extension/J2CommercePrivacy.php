@@ -49,8 +49,11 @@ use Joomla\Utilities\IpHelper;
  * Decided only by the privacy plugin options "Show Consent Checkbox" and "Consent Required".
  *
  * FLOW
- * 1. AfterDisplayShippingPayment: checkbox HTML added to the step; an earlier consent is discarded
- *    (every render needs a fresh tick).
+ * 1. checkout.shippingPaymentMethod (the request that renders step 4): an earlier consent is
+ *    discarded in onAfterRoute and the session is written at once, before J2Commerce's controller
+ *    runs (every render needs a fresh tick; see discardBeforeRender()). AfterDisplayShippingPayment
+ *    adds the checkbox HTML to the step and discards again (J2Commerce 6.6 and earlier, custom
+ *    checkout overrides).
  * 2. checkout.shippingPaymentMethodValidate: ticked -> consent stored in the session for the
  *    current cart; not ticked while required -> JSON field error.
  * 3. checkout.confirm and checkout.confirmPayment (POST): required but no consent for the current
@@ -86,6 +89,13 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
 
     public const SESSION_CONSENT = 'plg_system_j2commerceprivacy_consent';
 
+    /** discardBeforeRender(): removal stored in the session. */
+    public const DISCARD_SAVED = 'saved';
+
+    /** discardBeforeRender(): removal in memory only; the request must end without J2Commerce. */
+    public const DISCARD_PENDING = 'pending';
+
+    public const TASK_RENDER          = 'checkout.shippingpaymentmethod';
     public const TASK_VALIDATE        = 'checkout.shippingpaymentmethodvalidate';
     public const TASK_CONFIRM         = 'checkout.confirm';
     public const TASK_CONFIRM_PAYMENT = 'checkout.confirmpayment';
@@ -190,7 +200,15 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
     {
         $task = strtolower((string) $input->getCmd('task', ''));
 
-        if ($task !== '' && !str_contains($task, '.')) {
+        if (str_contains($task, '.')) {
+            // ComponentDispatcher runs only the first two segments ([$controller, $task] =
+            // explode('.', $command)), so "checkout.confirmPayment.x" executes confirmPayment.
+            [$controller, $method] = explode('.', $task);
+
+            return $controller . '.' . $method;
+        }
+
+        if ($task !== '') {
             $controller = strtolower((string) $input->getCmd('controller', ''));
 
             if ($controller !== '') {
@@ -248,6 +266,65 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
         } catch (\Throwable $e) {
             Log::add('Consent checkbox state could not be reset: ' . $e->getMessage(), Log::WARNING, 'plg_system_j2commerceprivacy');
         }
+    }
+
+    /**
+     * Discard an earlier consent when the request renders the shipping & payment step, and write
+     * the session at once.
+     *
+     * Runs in onAfterRoute, before J2Commerce's controller. Since J2Commerce 6.7,
+     * CheckoutController::shippingPaymentMethod() ends the session without saving it when the
+     * render changes no shipping selection (releaseSession(), a session abort before the step is
+     * rendered). A consent removed later, while the step renders (AfterDisplayShippingPayment),
+     * then stays in the stored session and a re-rendered step would still count as consented.
+     * Closing the session here stores the removal; the controller's next session access starts the
+     * session again from the stored data. The session is only written when a consent is present.
+     * Trade-off: that write stores the session as this request loaded it, so a selection another
+     * request saved in the milliseconds before can be overwritten (the overlap J2Commerce's
+     * releaseSession() avoids); it only happens on a re-render after a consent was given.
+     *
+     * Once headers were sent (output before routing), PHP could not start the closed session again
+     * for the controller. The consent is then removed in memory only and DISCARD_PENDING is
+     * returned: the caller must end the request without J2Commerce (which would abort the session),
+     * so Joomla stores the removal when the request ends.
+     *
+     * Only with a valid form token, the rule of J2Commerce's CheckoutController::validateAjaxToken(),
+     * which shippingPaymentMethod() applies before it renders anything: a request without it renders
+     * no step and must not clear the shopper's consent (for example one forced by another site).
+     *
+     * @param   Input     $input          Request input
+     * @param   object    $session        Session with get($name, $default), remove($name) and, for
+     *                                    the immediate write, close()
+     * @param   Registry  $privacyParams  Params of the privacy plugin
+     * @param   string    $formToken      Expected form token name
+     * @param   bool|null $headersSent    Headers already sent; null asks PHP (headers_sent())
+     *
+     * @return  string|null  DISCARD_SAVED, DISCARD_PENDING, or null when nothing was discarded.
+     */
+    public static function discardBeforeRender(Input $input, object $session, Registry $privacyParams, string $formToken, ?bool $headersSent = null): ?string
+    {
+        if ($input->getCmd('option', '') !== 'com_j2commerce'
+            || self::resolveTask($input) !== self::TASK_RENDER
+            || !(int) $privacyParams->get('show_consent_checkbox', 1)
+            || !self::hasValidToken($input, $formToken)
+            || $session->get(self::SESSION_CONSENT) === null
+        ) {
+            return null;
+        }
+
+        $session->remove(self::SESSION_CONSENT);
+
+        if (!method_exists($session, 'close')) {
+            return self::DISCARD_SAVED;
+        }
+
+        if ($headersSent ?? headers_sent()) {
+            return self::DISCARD_PENDING;
+        }
+
+        $session->close();
+
+        return self::DISCARD_SAVED;
     }
 
     /**
@@ -366,8 +443,10 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
                 || $app->getLanguage()->load('plg_privacy_j2commerce', JPATH_ADMINISTRATOR);
         }
 
+        $task = self::resolveTask($input);
+
         if ($option !== 'com_j2commerce'
-            || !\in_array(self::resolveTask($input), [self::TASK_VALIDATE, self::TASK_CONFIRM, self::TASK_CONFIRM_PAYMENT], true)
+            || !\in_array($task, [self::TASK_RENDER, self::TASK_VALIDATE, self::TASK_CONFIRM, self::TASK_CONFIRM_PAYMENT], true)
         ) {
             return;
         }
@@ -375,6 +454,30 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
         $privacyParams = $this->getPrivacyParams();
 
         if ($privacyParams === null) {
+            return;
+        }
+
+        if ($task === self::TASK_RENDER) {
+            try {
+                $discarded = self::discardBeforeRender($input, $app->getSession(), $privacyParams, Session::getFormToken());
+            } catch (\Throwable $e) {
+                // Never break the step; at worst the shopper's own earlier tick for this cart stays.
+                $discarded = null;
+                Log::add('Consent could not be discarded before rendering the shipping & payment step: ' . $e->getMessage(), Log::WARNING, 'plg_system_j2commerceprivacy');
+            }
+
+            if ($discarded === self::DISCARD_PENDING) {
+                // Output was sent before routing, so the session could not be written now. The step
+                // is not rendered (J2Commerce 6.7 would abort the session and keep the old consent);
+                // ending the request here lets Joomla store the removal. Loading the step again
+                // renders it, with the checkbox unticked.
+                Log::add('Shipping & payment step not rendered: output was sent before routing, the consent discard is stored when the request ends.', Log::WARNING, 'plg_system_j2commerceprivacy');
+                $this->sendAndClose(
+                    '<div class="alert alert-danger" role="alert">' . htmlspecialchars(self::requiredMessage(), ENT_QUOTES, 'UTF-8') . '</div>',
+                    'text/html'
+                );
+            }
+
             return;
         }
 
