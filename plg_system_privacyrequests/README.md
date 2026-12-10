@@ -41,7 +41,7 @@ warnings in the authorized Core request view.
 On a multilingual site the public page links the version of the article, contact or category the
 route names (for a bare menu route: the one its menu item opens) in the language of the page, when
 Joomla associations link one that is published, within its publishing window, in a published
-category and visible to the visitor. A menu item is kept only if it opens exactly that target.
+category below published parent categories, and visible to the visitor along that whole path. A menu item is kept only if it opens exactly that target.
 Without such a version the configured target is linked in its own language, so it still opens.
 A translated target drops `catid`, so the router derives its category. A bare menu route to any
 other page opens the menu item associated in the page language with that item's own parameters.

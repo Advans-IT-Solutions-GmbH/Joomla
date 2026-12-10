@@ -731,6 +731,11 @@ CSS;
             $clauses[] = 'ca.published = 1';
             $clauses[] = 'ca.access IN (' . $levels . ')';
         }
+        // Joomla does not open an item below an unpublished or hidden parent category either.
+        $node = $cat !== '' ? 'ca' : 'c2';
+        $clauses[] = 'NOT EXISTS (SELECT 1 FROM #__categories AS anc WHERE anc.lft < ' . $node . '.lft'
+            . ' AND anc.rgt > ' . $node . '.rgt AND anc.parent_id > 0'
+            . ' AND (anc.published <> 1 OR anc.access NOT IN (' . $levels . ')))';
 
         $associations = Associations::getAssociations($option, $table, $context, $id, 'id', 'alias', $cat, $clauses);
         $out = [];

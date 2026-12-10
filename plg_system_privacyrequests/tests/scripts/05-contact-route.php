@@ -107,16 +107,17 @@ $lookup = new ReflectionMethod(PrivacyRequests::class, 'itemAssociations');
 $factory = $app->bootComponent('com_content')->getMVCFactory();
 $stamp = bin2hex(random_bytes(4));
 $created = [];
-$key = md5('privacy-contact-route-' . $stamp);
+$categories = [];
+$key =md5('privacy-contact-route-' . $stamp);
 
 try {
-    $article = static function (string $language, int $state, ?string $publishDown = null) use ($factory, $stamp, &$created): int {
+    $article = static function (string $language, int $state, ?string $publishDown = null, int $catid = 2) use ($factory, $stamp, &$created): int {
         $table = $factory->createTable('Article', 'Administrator');
         $ok = $table->save([
-            'title' => "Privacy contact $language $stamp",
-            'alias' => 'privacy-contact-' . strtolower($language) . '-' . $stamp,
+            'title' => "Privacy contact $language $stamp " . \count($created),
+            'alias' => 'privacy-contact-' . strtolower($language) . '-' . $stamp . '-' . \count($created),
             'introtext' => 'Synthetic contact page.',
-            'catid' => 2,
+            'catid' => $catid,
             'state' => $state,
             'access' => 1,
             'language' => $language,
@@ -156,11 +157,54 @@ try {
     $guest = $lookup->invoke($plugin, 'com_content', 'article', $fr);
     privacyAssert(($guest['de-DE'] ?? 0) === $de, 'B the lookup from another version finds the published German one');
     privacyAssert(!isset($guest['en-GB']), 'B a version the visitor may not view is never linked');
+
+    // A published category below an unpublished parent: Joomla does not open its articles.
+    $category = static function (int $parent, int $published) use ($db, $stamp, &$categories): int {
+        $table = new \Joomla\CMS\Table\Category($db);
+        $table->setLocation($parent, 'last-child');
+        $ok = $table->save([
+            'extension' => 'com_content',
+            'title' => "Privacy contact category $stamp " . \count($categories),
+            'alias' => 'privacy-contact-category-' . $stamp . '-' . \count($categories),
+            'published' => $published,
+            'access' => 1,
+            'language' => '*',
+            'parent_id' => $parent,
+            'params' => '{}',
+            'metadata' => '{}',
+        ]);
+        if (!$ok) {
+            throw new RuntimeException('Cannot create a synthetic category.');
+        }
+        $categories[] = (int) $table->id;
+
+        return (int) $table->id;
+    };
+    $parent = $category(1, 0);
+    $child = $category($parent, 1);
+    $key2 = $key . '-tree';
+    $de2 = $article('de-DE', 1);
+    $en2 = $article('en-GB', 1, null, $child);
+    $fr2 = $article('fr-FR', 1);
+    foreach ([$de2, $en2, $fr2] as $id) {
+        $row = (object) ['id' => $id, 'context' => 'com_content.item', 'key' => md5($key2)];
+        $db->insertObject('#__associations', $row);
+    }
+    $tree = $lookup->invoke($plugin, 'com_content', 'article', $de2);
+    privacyAssert(($tree['fr-FR'] ?? 0) === $fr2, 'B a version in a visible category tree is found');
+    privacyAssert(!isset($tree['en-GB']), 'B a version below an unpublished parent category is never linked');
+    $db->setQuery('UPDATE #__categories SET published = 1 WHERE id = ' . $parent)->execute();
+    $open = $lookup->invoke($plugin, 'com_content', 'article', $fr2);
+    privacyAssert(($open['en-GB'] ?? 0) === $en2, 'B once the parent is published the version is linked again');
 } finally {
-    $db->setQuery('DELETE FROM #__associations WHERE ' . $db->quoteName('key') . ' = ' . $db->quote($key))->execute();
+    $db->setQuery('DELETE FROM #__associations WHERE ' . $db->quoteName('key') . ' IN ('
+        . $db->quote($key) . ', ' . $db->quote(md5($key . '-tree')) . ')')->execute();
     foreach ($created as $id) {
         // Through the table, so the asset row of the article goes too.
         $factory->createTable('Article', 'Administrator')->delete($id);
+    }
+    foreach (array_reverse($categories) as $id) {
+        (new \Joomla\CMS\Table\Category($db))->delete($id);
     }
 }
 
