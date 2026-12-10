@@ -224,6 +224,7 @@ namespace {
                 'plg_j2commerce_productcompare',
                 'plg_osmap_j2commerce',
                 'plg_privacy_j2commerce',
+                'plg_system_acymarchive',
                 'plg_system_dmarcmtasts',
                 'plg_system_indexnow',
                 'plg_system_privacyrequests',

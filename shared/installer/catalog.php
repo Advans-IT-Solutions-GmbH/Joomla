@@ -23,6 +23,7 @@ return [
     'mod_dmarcreports' => ['type' => 'module', 'element' => 'mod_dmarcreports', 'dependencies' => ['com_dmarcreports'], 'routes' => [['com_dmarcreports']]],
     'plg_task_dmarcreports' => ['type' => 'plugin', 'element' => 'dmarcreports', 'group' => 'task', 'dependencies' => ['com_dmarcreports'], 'scheduler' => true, 'tasks' => ['plg_task_dmarcreports.ingest'], 'routes' => [['com_dmarcreports']]],
     'plg_system_dmarcmtasts' => ['type' => 'plugin', 'element' => 'dmarcmtasts', 'group' => 'system', 'dependencies' => ['com_dmarcreports'], 'routes' => [['com_dmarcreports']]],
+    'plg_system_acymarchive' => ['type' => 'plugin', 'element' => 'acymarchive', 'group' => 'system', 'routes' => [['com_acym']]],
     'plg_system_indexnow' => ['type' => 'plugin', 'element' => 'indexnow', 'group' => 'system'],
     'plg_system_privacyrequests' => ['type' => 'plugin', 'element' => 'privacyrequests', 'group' => 'system', 'dependencies' => ['com_privacy'], 'php' => ['mbstring'], 'mail' => true, 'routes' => [
         ['com_ajax', 'plugin=privacyrequests&group=system&format=html'],
