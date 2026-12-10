@@ -516,7 +516,8 @@ CSS;
                 $app->getLanguage()->getTag(),
                 fn (int $id): ?object => $this->siteMenuItem($id),
                 fn (int $id): array => self::menuAssociations($id),
-                fn (string $option, string $view, int $id): array => $this->itemAssociations($option, $view, $id)
+                fn (string $option, string $view, int $id): array => $this->itemAssociations($option, $view, $id),
+                fn (string $option, string $view, int $id): ?string => $this->itemLanguage($option, $view, $id)
             );
             // Relative path from the router, host from Uri::root() like the fallback: an absolute
             // Route::link() would take the host from the request (Host header), not from live_site.
@@ -535,66 +536,125 @@ CSS;
     }
 
     /**
-     * The configured route in the language $tag, as an internal URL with lang=$tag for the router.
-     * Pure apart from the three lookups, so it is unit-testable outside Joomla.
-     *
-     *  - The menu item (Itemid) and the linked item (article, contact or category) are each
-     *    replaced by their associated version in $tag, when one exists and is reachable.
-     *  - A menu item in another language without such a version is dropped, so the router picks
-     *    a menu item of $tag; a menu item in $tag or for all languages (*) stays.
-     *  - If the route is exactly the link of its menu item, the associated menu item alone is
-     *    used (index.php?Itemid=n), because its own link names the associated item.
-     *  - Nothing associated: the configured target in the language path of the page.
-     *
-     * @param callable(int): ?object                         $menuItem   reachable site menu item or null
-     * @param callable(int): array<string,int>               $menuAssoc  language tag => menu item id
-     * @param callable(string, string, int): array<string,int> $itemAssoc language tag => item id
+     * Targets whose language versions are resolved: component => view => [table, association
+     * context, state column, category column].
      */
-    public static function localiseRoute(string $route, string $tag, callable $menuItem, callable $menuAssoc, callable $itemAssoc): string
+    private const TARGETS = [
+        'com_content' => [
+            'article' => ['#__content', 'com_content.item', 'state', 'catid'],
+            'category' => ['#__categories', 'com_categories.item', 'published', ''],
+        ],
+        'com_contact' => [
+            'contact' => ['#__contact_details', 'com_contact.item', 'published', 'catid'],
+            'category' => ['#__categories', 'com_categories.item', 'published', ''],
+        ],
+    ];
+
+    /**
+     * The configured route for a page in the language $tag, as an internal URL with lang for the
+     * router. Pure apart from the four lookups, so it is unit-testable outside Joomla.
+     *
+     *  - The target is the article, contact or category the route names, or, for a bare menu
+     *    route (index.php?Itemid=n), the one its menu item links.
+     *  - A usable version of the target in $tag (association, published, visible) replaces it.
+     *    Without one the configured target stays, in its own language, so it still opens.
+     *  - A menu item is kept only if it opens exactly that final target in that language or in
+     *    all languages (*): the configured one or its association in $tag. Otherwise the router
+     *    picks one.
+     *  - A route without such a target follows only the association of its menu item.
+     *
+     * @param callable(int): ?object                           $menuItem     reachable site menu item or null
+     * @param callable(int): array<string,int>                 $menuAssoc    language tag => menu item id
+     * @param callable(string, string, int): array<string,int> $itemAssoc    language tag => usable item id
+     * @param callable(string, string, int): ?string           $itemLanguage language of the item, null if unknown
+     */
+    public static function localiseRoute(
+        string $route,
+        string $tag,
+        callable $menuItem,
+        callable $menuAssoc,
+        callable $itemAssoc,
+        callable $itemLanguage
+    ): string {
+        $query = self::routeQuery($route);
+        $itemId = (int) ($query['Itemid'] ?? 0);
+        unset($query['Itemid']);
+        $item = $itemId > 0 ? $menuItem($itemId) : null;
+        if ($query === [] && \is_object($item)) {
+            $query = self::routeQuery((string) ($item->link ?? ''));
+        }
+
+        // The menu item for the page language: the configured one or its association.
+        $menuLanguage = \is_object($item) ? (string) ($item->language ?? '*') : '';
+        $pageMenu = 0;
+        if (\is_object($item)) {
+            if ($menuLanguage === $tag || $menuLanguage === '*') {
+                $pageMenu = $itemId;
+            } else {
+                $other = (int) ($menuAssoc($itemId)[$tag] ?? 0);
+                $pageMenu = $other > 0 && \is_object($menuItem($other)) ? $other : 0;
+            }
+        }
+
+        $target = self::target($query);
+        if ($target === null) {
+            if ($pageMenu > 0) {
+                $query['Itemid'] = (string) $pageMenu;
+                $lang = $tag;
+            } elseif (\is_object($item)) {
+                $query['Itemid'] = (string) $itemId;
+                $lang = $menuLanguage === '*' ? $tag : $menuLanguage;
+            } else {
+                $lang = $tag;
+            }
+            $query['lang'] = $lang;
+
+            return 'index.php?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        }
+
+        [$option, $view, $id] = $target;
+        $translated = (int) ($itemAssoc($option, $view, $id)[$tag] ?? 0);
+        if ($translated > 0) {
+            $query['id'] = (string) $translated;
+            $lang = $tag;
+        } else {
+            $source = (string) ($itemLanguage($option, $view, $id) ?? '');
+            $lang = $source === '' || $source === '*' ? $tag : $source;
+        }
+
+        $final = [$option, $view, (int) $query['id']];
+        foreach (array_unique([$pageMenu, $itemId]) as $candidate) {
+            $menu = $candidate > 0 ? $menuItem($candidate) : null;
+            if (\is_object($menu) && \in_array((string) ($menu->language ?? '*'), [$lang, '*'], true)
+                && self::target(self::routeQuery((string) ($menu->link ?? ''))) === $final) {
+                $query['Itemid'] = (string) $candidate;
+                break;
+            }
+        }
+        $query['lang'] = $lang;
+
+        return 'index.php?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** Query of an internal URL: string values only, without lang. */
+    private static function routeQuery(string $url): array
     {
         $query = [];
-        parse_str((string) parse_url($route, PHP_URL_QUERY), $query);
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
         $query = array_filter($query, 'is_string');
         unset($query['lang']);
 
-        $itemId = (int) ($query['Itemid'] ?? 0);
+        return $query;
+    }
+
+    /** [option, view, id] when the query names a target of TARGETS, else null. */
+    private static function target(array $query): ?array
+    {
         $option = (string) ($query['option'] ?? '');
         $view = (string) ($query['view'] ?? '');
         $id = (int) ($query['id'] ?? 0);
 
-        if ($itemId > 0) {
-            $item = $menuItem($itemId);
-            $language = \is_object($item) ? (string) ($item->language ?? '*') : '';
-            if ($item === null) {
-                unset($query['Itemid']);
-            } elseif ($language !== $tag && $language !== '*') {
-                $other = (int) ($menuAssoc($itemId)[$tag] ?? 0);
-                $otherItem = $other > 0 ? $menuItem($other) : null;
-                $component = $query;
-                unset($component['Itemid']);
-                $linked = [];
-                parse_str((string) parse_url((string) ($item->link ?? ''), PHP_URL_QUERY), $linked);
-                if (\is_object($otherItem) && $component == array_filter($linked, 'is_string')) {
-                    return 'index.php?Itemid=' . $other . '&lang=' . rawurlencode($tag);
-                }
-                if (\is_object($otherItem)) {
-                    $query['Itemid'] = (string) $other;
-                } else {
-                    unset($query['Itemid']);
-                }
-            }
-        }
-
-        if ($option !== '' && $view !== '' && $id > 0) {
-            $other = (int) ($itemAssoc($option, $view, $id)[$tag] ?? 0);
-            if ($other > 0) {
-                $query['id'] = (string) $other;
-            }
-        }
-
-        $query['lang'] = $tag;
-
-        return 'index.php?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        return $id > 0 && isset(self::TARGETS[$option][$view]) ? [$option, $view, $id] : null;
     }
 
     /** Published site menu item the current user may open, or null. */
@@ -617,35 +677,48 @@ CSS;
         return $out;
     }
 
+    /** Language of the target item, null if unknown. */
+    private function itemLanguage(string $option, string $view, int $id): ?string
+    {
+        if (!isset(self::TARGETS[$option][$view])) {
+            return null;
+        }
+
+        $db = $this->getDatabase();
+        $language = $db->setQuery(
+            $db->getQuery(true)
+                ->select($db->quoteName('language'))
+                ->from($db->quoteName(self::TARGETS[$option][$view][0]))
+                ->where($db->quoteName('id') . ' = ' . (int) $id)
+        )->loadResult();
+
+        return \is_string($language) ? $language : null;
+    }
+
     /**
-     * Published, accessible associated versions of an article, contact or category.
+     * Associated versions of an article, contact or category that a visitor can open:
+     * published, visible to the visitor and, for articles and contacts, within their publishing
+     * window and in a published category the visitor may see.
      *
      * @return array<string,int> language tag => item id
      */
     private function itemAssociations(string $option, string $view, int $id): array
     {
-        $identity = $this->getApplication()->getIdentity();
-        $levels = implode(',', array_map('intval', ($identity ? $identity->getAuthorisedViewLevels() : []) ?: [1]));
-        $map = [
-            'com_content' => ['article' => ['#__content', 'com_content.item', 'state', 'catid']],
-            'com_contact' => ['contact' => ['#__contact_details', 'com_contact.item', 'published', 'catid']],
-        ];
-        if ($view === 'category' && \in_array($option, ['com_content', 'com_contact'], true)) {
-            [$table, $context, $state, $cat] = ['#__categories', 'com_categories.item', 'published', ''];
-        } elseif (isset($map[$option][$view])) {
-            [$table, $context, $state, $cat] = $map[$option][$view];
-        } else {
+        if (!isset(self::TARGETS[$option][$view])) {
             return [];
         }
+        [$table, $context, $state, $cat] = self::TARGETS[$option][$view];
+        $identity = $this->getApplication()->getIdentity();
+        $levels = implode(',', array_map('intval', ($identity ? $identity->getAuthorisedViewLevels() : []) ?: [1]));
 
         $clauses = ['c2.' . $state . ' = 1', 'c2.access IN (' . $levels . ')'];
         if ($cat !== '') {
-            // Articles and contacts: within their publishing window and in a published category.
             $db = $this->getDatabase();
             $now = $db->quote(\Joomla\CMS\Factory::getDate()->toSql());
             $clauses[] = '(c2.publish_up IS NULL OR c2.publish_up <= ' . $now . ')';
             $clauses[] = '(c2.publish_down IS NULL OR c2.publish_down > ' . $now . ')';
             $clauses[] = 'ca.published = 1';
+            $clauses[] = 'ca.access IN (' . $levels . ')';
         }
 
         $associations = Associations::getAssociations($option, $table, $context, $id, 'id', 'alias', $cat, $clauses);

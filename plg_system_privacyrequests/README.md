@@ -38,11 +38,13 @@ service is supplied by default. Check that the linked page genuinely lets an
 unauthenticated visitor contact the responsible operator. The link is available
 without submitting or validating the request form and appears with delivery-failure
 warnings in the authorized Core request view.
-On a multilingual site the public page links the version of the configured menu item and of the
-article, contact or category it names in the language of the page, when Joomla associations link
-one that is published and visible to the visitor, and builds the address with the router. Without
-such a version, on a single-language site and in the administrator the configured route is linked
-unchanged.
+On a multilingual site the public page links the version of the article, contact or category the
+route names (for a bare menu route: the one its menu item opens) in the language of the page, when
+Joomla associations link one that is published, within its publishing window, in a published
+category and visible to the visitor. A menu item is kept only if it opens exactly that target.
+Without such a version the configured target is linked in its own language, so it still opens.
+The address is built with the router. On a single-language site and in the administrator the
+configured route is linked unchanged.
 The linked contact service may have its own address-validation limits; publish
 another genuinely usable communication method there if its form cannot accept
 the visitor's original mailbox. A different reply channel is not ownership evidence.

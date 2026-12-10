@@ -21,10 +21,19 @@ $menus = [
     12 => (object) ['language' => 'fr-FR', 'link' => 'index.php?option=com_content&view=article&id=102'],
     20 => (object) ['language' => '*', 'link' => 'index.php?option=com_contact&view=contact&id=7'],
     30 => (object) ['language' => 'de-DE', 'link' => 'index.php?option=com_contact&view=contact&id=8'],
+    40 => (object) ['language' => 'de-DE', 'link' => 'index.php?option=com_contact&view=featured'],
+    41 => (object) ['language' => 'en-GB', 'link' => 'index.php?option=com_contact&view=featured'],
+    50 => (object) ['language' => 'de-DE', 'link' => 'index.php?option=com_content&view=article&id=200'],
+    51 => (object) ['language' => 'en-GB', 'link' => 'index.php?option=com_content&view=article&id=201'],
 ];
 $menuItem = static fn (int $id): ?object => $menus[$id] ?? null;
-$menuAssoc = static fn (int $id): array => \in_array($id, [10, 11, 12], true)
-    ? ['de-DE' => 10, 'en-GB' => 11, 'fr-FR' => 12, 'it-IT' => 99] : [];
+$menuAssoc = static fn (int $id): array => match (true) {
+    \in_array($id, [10, 11, 12], true) => ['de-DE' => 10, 'en-GB' => 11, 'fr-FR' => 12, 'it-IT' => 99],
+    \in_array($id, [40, 41], true) => ['de-DE' => 40, 'en-GB' => 41],
+    \in_array($id, [50, 51], true) => ['de-DE' => 50, 'en-GB' => 51],
+    default => [],
+};
+// Usable versions only: article 201 exists but cannot be opened, so it is not listed.
 $itemAssoc = static function (string $option, string $view, int $id): array {
     if ($option === 'com_content' && $view === 'article' && \in_array($id, [100, 101, 102], true)) {
         return ['de-DE' => 100, 'en-GB' => 101, 'fr-FR' => 102];
@@ -35,29 +44,37 @@ $itemAssoc = static function (string $option, string $view, int $id): array {
 
     return [];
 };
+$languages = [100 => 'de-DE', 101 => 'en-GB', 102 => 'fr-FR', 200 => 'de-DE', 7 => '*', 8 => 'de-DE', 9 => 'en-GB'];
+$itemLanguage = static fn (string $option, string $view, int $id): ?string => $languages[$id] ?? null;
 $rule = static fn (string $route, string $tag): string
-    => PrivacyRequests::localiseRoute($route, $tag, $menuItem, $menuAssoc, $itemAssoc);
+    => PrivacyRequests::localiseRoute($route, $tag, $menuItem, $menuAssoc, $itemAssoc, $itemLanguage);
 
 $route = 'index.php?option=com_content&view=article&id=100&Itemid=10';
-privacyAssert($rule($route, 'en-GB') === 'index.php?Itemid=11&lang=en-GB',
-    'A English page: the route that is exactly its menu link becomes the associated English menu item');
-privacyAssert($rule($route, 'fr-FR') === 'index.php?Itemid=12&lang=fr-FR',
-    'A French page: the associated French menu item');
+privacyAssert($rule($route, 'en-GB') === 'index.php?option=com_content&view=article&id=101&Itemid=11&lang=en-GB',
+    'A English page: the English article with the English menu item that opens it');
+privacyAssert($rule($route, 'fr-FR') === 'index.php?option=com_content&view=article&id=102&Itemid=12&lang=fr-FR',
+    'A French page: the French article with the French menu item');
 privacyAssert($rule($route, 'de-DE') === 'index.php?option=com_content&view=article&id=100&Itemid=10&lang=de-DE',
-    'A page in the language of the configured item: the configured target, routed in that language');
-privacyAssert($rule('index.php?Itemid=10', 'en-GB') === 'index.php?Itemid=11&lang=en-GB',
-    'A a bare menu route follows its menu association');
-privacyAssert($rule('index.php?Itemid=10', 'it-IT') === 'index.php?lang=it-IT',
-    'A an associated menu item that is not reachable is never linked; the menu item of another language is dropped');
+    'A page in the language of the configured item: the configured target');
+privacyAssert($rule('index.php?Itemid=10', 'en-GB') === 'index.php?option=com_content&view=article&id=101&Itemid=11&lang=en-GB',
+    'A a bare menu route resolves the target of its menu item');
+privacyAssert($rule('index.php?Itemid=10', 'it-IT') === 'index.php?option=com_content&view=article&id=100&Itemid=10&lang=de-DE',
+    'A bare menu route without a usable version: the configured target in its own language, never the home page');
 privacyAssert($rule('index.php?option=com_contact&view=contact&id=7&Itemid=20', 'en-GB')
     === 'index.php?option=com_contact&view=contact&id=7&Itemid=20&lang=en-GB',
-    'A a menu item for all languages stays');
+    'A a target and menu item for all languages stay, in the language of the page');
 privacyAssert($rule('index.php?option=com_contact&view=contact&id=8&Itemid=30', 'en-GB')
     === 'index.php?option=com_contact&view=contact&id=9&lang=en-GB',
-    'A item associated, menu item not: the associated contact, the German menu item is dropped');
+    'A contact associated, menu item not: the English contact, the German menu item is dropped');
 privacyAssert($rule('index.php?option=com_contact&view=contact&id=8&Itemid=30', 'fr-FR')
-    === 'index.php?option=com_contact&view=contact&id=8&lang=fr-FR',
-    'A no version in the language: the configured contact in the language path of the page');
+    === 'index.php?option=com_contact&view=contact&id=8&Itemid=30&lang=de-DE',
+    'A no usable version: the configured contact keeps its own language (no 404 from a forced language)');
+privacyAssert($rule('index.php?Itemid=50', 'en-GB') === 'index.php?option=com_content&view=article&id=200&Itemid=50&lang=de-DE',
+    'A an associated menu item whose own target cannot be opened is never linked');
+privacyAssert($rule('index.php?Itemid=40', 'en-GB') === 'index.php?option=com_contact&view=featured&Itemid=41&lang=en-GB',
+    'A a menu route without an article, contact or category follows its menu association');
+privacyAssert($rule('index.php?Itemid=40', 'fr-FR') === 'index.php?option=com_contact&view=featured&Itemid=40&lang=de-DE',
+    'A such a menu route without association keeps its menu item and language');
 privacyAssert($rule('index.php?option=com_contact&view=contact&id=8&Itemid=404', 'en-GB')
     === 'index.php?option=com_contact&view=contact&id=9&lang=en-GB',
     'A an unreachable configured menu item is dropped');
@@ -69,7 +86,6 @@ privacyAssert($rule('index.php?option=com_content&view=article&id[]=100&Itemid=1
     'A array parameters are dropped, never passed to the router');
 privacyAssert(!str_contains($rule('index.php?option=com_contact&view=contact&id=8&x=%3Cs%3E', 'en-GB'), '<'),
     'A other parameters stay encoded');
-
 // ── B: association lookup on the native tables ───────────────────────────────
 $plugin = $app->bootPlugin('privacyrequests', 'system');
 privacyAssert($plugin instanceof PrivacyRequests, 'B the installed plugin boots');
@@ -115,6 +131,9 @@ try {
     privacyAssert(!isset($found['fr-FR']), 'B an unpublished version is never linked');
     privacyAssert(!isset($found['it-IT']), 'B an expired version (publish_down in the past) is never linked');
     privacyAssert(!isset($found['de-DE']), 'B the item itself is not its own association');
+    $language = new ReflectionMethod(PrivacyRequests::class, 'itemLanguage');
+    privacyAssert($language->invoke($plugin, 'com_content', 'article', $de) === 'de-DE', 'B the language of the configured target is read');
+    privacyAssert($language->invoke($plugin, 'com_users', 'login', $de) === null, 'B no language for other targets');
     privacyAssert($lookup->invoke($plugin, 'com_content', 'featured', $de) === [], 'B other views are not resolved');
     privacyAssert($lookup->invoke($plugin, 'com_users', 'login', $de) === [], 'B other components are not resolved');
 
