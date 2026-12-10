@@ -133,7 +133,8 @@ try {
 
 // ── C: single-language site ──────────────────────────────────────────────────
 privacyAssert(!\Joomla\CMS\Language\Multilanguage::isEnabled(), 'C the fixture site is single-language');
-$plugin->params->set('contact_route', 'index.php?option=com_contact&view=contact&id=42');
+// The fixture boots the plugin disabled, without a params registry: give it the setting.
+$plugin->params = new \Joomla\Registry\Registry(['contact_route' => 'index.php?option=com_contact&view=contact&id=42']);
 $link = (new ReflectionMethod(PrivacyRequests::class, 'contactLink'))->invoke($plugin);
 privacyAssert(str_contains($link, 'href="' . htmlspecialchars(rtrim(\Joomla\CMS\Uri\Uri::root(), '/')
     . '/index.php?option=com_contact&view=contact&id=42', ENT_QUOTES, 'UTF-8') . '"'),
