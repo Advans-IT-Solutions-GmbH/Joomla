@@ -134,6 +134,10 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
         $input->set('plugin', 'acymarchive');
         $input->set('group', 'system');
         $input->set('format', 'html');
+
+        // com_ajax would serve a module or template before a plugin; this request is for the plugin only.
+        $input->set('module', null);
+        $input->set('template', null);
     }
 
     /** Renders the translation handed over by onAfterRoute in this request. */

@@ -177,7 +177,7 @@ request cannot grow the log.
 - `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation leaves the
   plugin disabled and creates no AcyMailing table; against a synthetic stand-in for AcyMailing (its
   mail, campaign and archive tables, an enabled `com_acym` row, a front entry that answers like the archive view and the
-  AcyMailing functions the takeover uses) the decisions of `onAfterRoute` for every case above,
+  AcyMailing functions the takeover uses) the decisions of `onAfterRoute` for the main cases above (the unit tests cover the rest),
   logged-in users, a direct `com_ajax` call, and real guest pages over HTTP with the plugin disabled
   (404) and enabled (200 with the translated subject, visitor replacements, the `view` layout, the
   indexing header, the full template, the popup answer, the original still served by AcyMailing,

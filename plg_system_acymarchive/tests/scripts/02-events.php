@@ -277,6 +277,8 @@ try {
         'An indexable archive keeps the translation indexable (no noindex header left)');
     [$status, $body] = $get($view(11, '&layout=listing'));
     acymarchiveAssert($status === 200 && str_contains($body, 'data-layout="view"'), 'A raw layout parameter does not change the view layout of AcyMailing');
+    [$status, $body] = $get($view(11, '&module=login&template=cassiopeia'));
+    acymarchiveAssert($status === 200 && str_contains($body, 'Synthetic translation EN'), 'Extra module and template variables do not divert the handover');
     [$status, $body] = $get($view(12));
     acymarchiveAssert($status === 200 && str_contains($body, 'Synthetic translation FR'), 'The French translation answers 200 with its own subject');
     [$status, $body] = $get('option=com_acym&ctrl=archive&task=view&id=11');
