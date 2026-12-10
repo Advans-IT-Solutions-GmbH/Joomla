@@ -12,7 +12,8 @@
  *     controller/task variant, confirm and confirmPayment; enforcement only from plugin options;
  *     discardBeforeRender() removes an earlier consent on the step 4 render request and writes
  *     the session at once (J2Commerce 6.7 does not save that request's session when no shipping
- *     selection changes); after output before routing the discard is pending
+ *     selection changes); after output before routing the discard is pending and the step is
+ *     replaced by the consent alert only when the consent is required (empty when optional)
  *   - HTTP (J2Commerce 6): real site requests against this container with a real session and a
  *     real J2Commerce cart (onAfterRoute(), event rendering, currentCartId()), including the
  *     bypass routes: skipped step 4, cart change, template/templateStyle/Itemid request
@@ -643,6 +644,16 @@ class ConsentLoggingTest
         $this->test('Render: after headers were sent the discard is pending (removed in memory, session not closed; onAfterRoute then ends the request)',
             $discard($render, $session, $required, true) === J2CommercePrivacy::DISCARD_PENDING
             && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
+
+        // What onAfterRoute sends instead of the step while the discard is pending: the consent
+        // alert only where the consent is required, never for an optional consent.
+        $pendingRequired = J2CommercePrivacy::pendingDiscardBody($required);
+        $this->test('Pending discard: a required consent answers with the consent alert',
+            str_contains($pendingRequired, 'role="alert"')
+            && !str_contains($pendingRequired, 'PLG_PRIVACY_J2COMMERCE_CONSENT_REQUIRED_ERROR')
+            && J2CommercePrivacy::pendingDiscardBody(new Registry(['show_consent_checkbox' => 1])) === $pendingRequired);
+        $this->test('Pending discard: an optional consent shows no consent message',
+            J2CommercePrivacy::pendingDiscardBody($optional) === '');
 
         $session = $consented();
         $this->test('Render: the form token in the X-CSRF-Token header is accepted like J2Commerce does',

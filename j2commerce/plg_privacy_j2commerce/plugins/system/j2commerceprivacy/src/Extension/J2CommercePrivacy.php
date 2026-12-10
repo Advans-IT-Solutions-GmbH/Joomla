@@ -472,10 +472,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
                 // ending the request here lets Joomla store the removal. Loading the step again
                 // renders it, with the checkbox unticked.
                 Log::add('Shipping & payment step not rendered: output was sent before routing, the consent discard is stored when the request ends.', Log::WARNING, 'plg_system_j2commerceprivacy');
-                $this->sendAndClose(
-                    '<div class="alert alert-danger" role="alert">' . htmlspecialchars(self::requiredMessage(), ENT_QUOTES, 'UTF-8') . '</div>',
-                    'text/html'
-                );
+                $this->sendAndClose(self::pendingDiscardBody($privacyParams), 'text/html');
             }
 
             return;
@@ -716,6 +713,25 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
     {
         return $input->server->get('HTTP_X_CSRF_TOKEN', '', 'alnum') === $formToken
             || (bool) $input->post->get($formToken, '', 'alnum');
+    }
+
+    /**
+     * Body sent instead of the shipping & payment step when the discard is pending (DISCARD_PENDING).
+     *
+     * The consent alert only where the consent is required: an optional consent must not be
+     * announced as required, so the body is then empty and loading the step again renders it.
+     *
+     * @param   Registry  $privacyParams  Params of the privacy plugin
+     *
+     * @return  string  HTML alert, or an empty string when the consent is optional.
+     */
+    public static function pendingDiscardBody(Registry $privacyParams): string
+    {
+        if (!(int) $privacyParams->get('consent_required', 1)) {
+            return '';
+        }
+
+        return '<div class="alert alert-danger" role="alert">' . htmlspecialchars(self::requiredMessage(), ENT_QUOTES, 'UTF-8') . '</div>';
     }
 
     private static function requiredMessage(): string
