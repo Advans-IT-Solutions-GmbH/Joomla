@@ -237,7 +237,7 @@ try {
                 && $helpXpath->query('//table[@id="help-tasks-table"]/tbody/tr')->length === 7
                 && $helpXpath->query('//section[@id="help-bookings"]')->length === 1
                 && $helpXpath->query('//section[@id="help-close"]')->length === 1
-                && $helpXpath->query('//section[@id="help-captcha"]//h2[normalize-space()="Spam protection (captcha)"]')->length === 1
+                && $helpXpath->query('//section[@id="help-captcha"]//h2[normalize-space()="Spam protection (Captcha)"]')->length === 1
                 && $helpXpath->query('//section[@id="help-prefill"]//h2[normalize-space()="Prefill link"]')->length === 1
                 && str_contains($help, 'CalDAV address') && str_contains($help, 'Uncertain creation: reconcile before continuing'),
                 'Central help explains bookings, the Close transfer, the prefill link, all seven task routines and the six bundled plugins, enabled=' . $enabled);

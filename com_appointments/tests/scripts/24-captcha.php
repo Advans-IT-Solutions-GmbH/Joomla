@@ -45,7 +45,7 @@ $xpathOf = static function (string $html): DOMXPath {
     return new DOMXPath($document);
 };
 $bookings = static fn (int $event): int => (int) $db->query("SELECT COUNT(*) AS n FROM {$prefix}appointments_bookings WHERE eventtype_id={$event}")->fetch_assoc()['n'];
-$refusal = 'The security check was not completed. Complete it and send the booking again.';
+$refusal = 'The security check has not been completed. Please complete it and resubmit the booking.';
 
 try {
     if ($originalConfig === false) {
