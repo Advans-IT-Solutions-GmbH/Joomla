@@ -686,7 +686,7 @@ CSS;
 
         $db = $this->getDatabase();
         $language = $db->setQuery(
-            $db->getQuery(true)
+            $db->createQuery()
                 ->select($db->quoteName('language'))
                 ->from($db->quoteName(self::TARGETS[$option][$view][0]))
                 ->where($db->quoteName('id') . ' = ' . (int) $id)
