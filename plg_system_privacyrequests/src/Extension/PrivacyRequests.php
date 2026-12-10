@@ -13,6 +13,8 @@ use Advans\Plugin\System\PrivacyRequests\Service\GuestRequests;
 use Advans\Plugin\System\PrivacyRequests\Service\OperationLock;
 use Joomla\CMS\Captcha\Captcha;
 use Joomla\CMS\Form\Form;
+use Joomla\CMS\Language\LanguageHelper;
+use Joomla\CMS\Language\Multilanguage;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
@@ -369,11 +371,29 @@ CSS;
         $db->setQuery($sql)->execute();
     }
 
+    /**
+     * The form posts back in the language of the page that shows it. Without lang, the language
+     * filter answers a non-SEF com_ajax request in the site default language, so a visitor on an
+     * English or French page got the result in German.
+     */
+    private function formUrl(): string
+    {
+        $url = rtrim(Uri::root(), '/') . '/' . self::ROUTE;
+        if (!Multilanguage::isEnabled()) {
+            return $url;
+        }
+        $languages = LanguageHelper::getLanguages('lang_code');
+        $tag = $this->getApplication()->getLanguage()->getTag();
+        $sef = isset($languages[$tag]) ? (string) $languages[$tag]->sef : '';
+
+        return $sef === '' ? $url : $url . '&lang=' . rawurlencode($sef);
+    }
+
     private function form(string $email, string $token, string $message): string
     {
         $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
         $token = preg_match('/^[A-Za-z0-9]{16,64}$/D', $token) ? $token : '';
-        $url = rtrim(Uri::root(), '/') . '/' . self::ROUTE;
+        $url = $this->formUrl();
 
         return '<section class="privacy-requests"><h1>' . $escape(Text::_('PLG_SYSTEM_PRIVACYREQUESTS_TITLE')) . '</h1>'
             . ($message === '' ? '' : '<p role="status">' . $escape($message) . '</p>')
