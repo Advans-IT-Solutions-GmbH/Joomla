@@ -4,9 +4,9 @@
         <element>acymarchive</element>
         <type>plugin</type>
         <folder>system</folder>
-        <version>0.1.0</version>
+        <version>0.2.0</version>
         <change>
-            <item>Release notes: https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/tag/system-acymarchive-v0.1.0</item>
+            <item>Release notes: https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/tag/system-acymarchive-v0.2.0</item>
         </change>
     </changelog>
 </changelogs>
