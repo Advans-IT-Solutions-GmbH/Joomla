@@ -50,7 +50,22 @@ index.php?option=com_ajax&plugin=privacyrequests&group=system&format=html
 
 ### Help
 
-The plugin's edit screen has a **Help** tab (de-DE, en-GB, fr-FR), the first tab after Joomla's own **Plugin** tab, which points to it with a note. It explains what the plugin does, the setup step by step, installation, update and uninstall, the **Operator contact route** setting, how a request is processed, the limits and locks, permissions, data and retention, how it works with the J2Commerce privacy plugin and Appointments, and typical problems.
+The plugin's edit screen has a **Help** tab (de-DE, en-GB, fr-FR), the first tab after Joomla's own **Plugin** tab, which points to it with a note. It explains what the plugin does, the setup step by step, installation, update and uninstall, the **Operator contact route** setting, how a request is processed, the limits and locks, spam protection (captcha), permissions, data and retention, how it works with the J2Commerce privacy plugin and Appointments, and typical problems.
+
+### Spam protection (captcha)
+
+The page has no captcha option of its own. It uses the captcha selected under
+**System → Global Configuration → Site → Default Captcha** through Joomla's captcha API
+(`Captcha::getInstance()`, `display()`, `checkAnswer()`), for example Joomla's
+proof-of-work captcha. With no selection the page behaves exactly as before.
+With a selection the widget appears above the buttons in a group labelled
+**Security check**, for requesting a code and for confirming a request. The server
+checks the answer right after the form token, before the address check and before
+admission: an unsolved or wrong answer sends no mail, stores no request and does not
+count against the rate limits; the entered address stays in the form. A selected
+captcha plugin that is missing or disabled fails closed: the page says the security
+check cannot be loaded and refuses every submission. The suite
+`tests/scripts/04-captcha.php` covers all of this with a synthetic captcha provider.
 
 ### Distribution and updates
 

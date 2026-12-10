@@ -1089,6 +1089,37 @@
             });
         };
 
+        /*
+         * Whether a fetched step must open as a whole page because of its captcha. The server loads
+         * the captcha's scripts on every booking page (BookingCaptcha::assets), so a widget that is
+         * a custom element defined on this page (Joomla's proof-of-work captcha) or a plain form
+         * field starts in the exchanged step by itself. A widget that its script only renders
+         * when the page loads (an empty placeholder element) needs the whole page.
+         */
+        const needsWholePage = (step) => {
+            const group = step.querySelector('[data-appointments-captcha]');
+
+            if (!group) {
+                return false;
+            }
+
+            const parts = Array.from(group.children).filter((element) => element.id !== 'booking-captcha-label'
+                && !element.classList.contains('com-appointments-captcha-unavailable'));
+
+            if (parts.length === 0) {
+                return false;
+            }
+
+            return !parts.some((element) => [element].concat(Array.from(element.querySelectorAll('*'))).some((node) => {
+                const name = node.localName;
+
+                // A hidden answer field is no widget: a provider that pairs it with a placeholder
+                // its script renders on page load still needs the whole page.
+                return (name.includes('-') && window.customElements && window.customElements.get(name) !== undefined)
+                    || (['input', 'select', 'textarea'].includes(name) && node.type !== 'hidden');
+            }));
+        };
+
         const restore = () => {
             const form = root.querySelector('#appointment-details-form');
 
@@ -1247,6 +1278,14 @@
 
                     if (!fresh) {
                         throw new Error('Unexpected response');
+                    }
+
+                    // A captcha whose widget cannot start in an exchanged step: the whole page.
+                    // Nothing typed is stored for it; the details step is new then anyway.
+                    if (needsWholePage(fresh)) {
+                        window.location.assign(address);
+
+                        return;
                     }
 
                     const adopted = document.importNode(fresh, true);

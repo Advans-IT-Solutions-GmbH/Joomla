@@ -8,6 +8,7 @@
 
 namespace Advans\Component\Appointments\Site\Controller;
 
+use Advans\Component\Appointments\Administrator\Helper\BookingCaptcha;
 use Advans\Component\Appointments\Administrator\Helper\BookingInput;
 use Advans\Component\Appointments\Administrator\Helper\BookingValidationException;
 use Advans\Component\Appointments\Administrator\Helper\ConsentMode;
@@ -70,6 +71,12 @@ class BookingController extends BaseController
             $this->input->post->getString('form_signature', ''), $this->input->post->getString('website', ''), $now
         )) {
             return $this->refuse($eventId, 'COM_APPOINTMENTS_BOOKING_ERROR_FORM');
+        }
+
+        // The Default Captcha of the Global Configuration, if one is chosen. Refused before any
+        // field is checked or stored; the entries stay for the next attempt with a new captcha.
+        if (!BookingCaptcha::passed((string) $this->app->get('captcha', ''), $this->input->post->getString(BookingCaptcha::FIELD, ''))) {
+            return $this->refuse($eventId, 'COM_APPOINTMENTS_BOOKING_ERROR_CAPTCHA');
         }
 
         $start = is_string($data['start'] ?? null) ? UtcTimestamp::parse($data['start']) : null;

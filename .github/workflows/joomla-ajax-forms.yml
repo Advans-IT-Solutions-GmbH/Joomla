@@ -161,6 +161,9 @@ jobs:
           cd plg_ajax_joomlaajaxforms
           node --check media/js/joomlaajaxforms.js
 
+      - name: Check that a login form with a captcha is not sent through the AJAX login
+        run: node --test plg_ajax_joomlaajaxforms/tests/login-captcha.test.cjs
+
       - name: Check language files
         run: |
           cd plg_ajax_joomlaajaxforms
