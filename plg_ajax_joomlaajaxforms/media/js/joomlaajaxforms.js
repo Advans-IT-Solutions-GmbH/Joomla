@@ -301,6 +301,10 @@ const JoomlaAjaxForms = {
         var guestError = document.getElementById('guest-login-error');
         if (!guestError) return;
 
+        // A login form with a captcha is submitted natively (convertLoginForm), so a
+        // system message may belong to it as well: leave the messages where Joomla put them.
+        if (JoomlaAjaxForms.nativeLoginForm()) return;
+
         var smc = document.getElementById('system-message-container');
         if (!smc) return;
 
@@ -345,17 +349,39 @@ const JoomlaAjaxForms = {
     },
 
     /**
+     * Standard Joomla login form selectors
+     */
+    loginSelectors: [
+        'form[action*="com_users"][action*="login"]',
+        '.login form.form-validate',
+        '#login-form',
+        'form.mod-login'
+    ],
+
+    /**
+     * Whether a login form of the page is submitted natively: it carries a captcha
+     * or the template handed it over with data-joomlaajaxforms-native="1".
+     *
+     * @returns {boolean}
+     */
+    nativeLoginForm: function() {
+        var forms = document.querySelectorAll(JoomlaAjaxForms.loginSelectors.join(', '));
+
+        for (var i = 0; i < forms.length; i++) {
+            if (forms[i].dataset.joomlaajaxformsNative === '1' || JoomlaAjaxForms.hasCaptcha(forms[i])) {
+                return true;
+            }
+        }
+
+        return false;
+    },
+
+    /**
      * Initialize login form
      */
     initLoginForm: function() {
-        // Standard Joomla login form selectors
-        const selectors = [
-            'form[action*="com_users"][action*="login"]',
-            '.login form.form-validate',
-            '#login-form',
-            'form.mod-login'
-        ];
-        
+        const selectors = JoomlaAjaxForms.loginSelectors;
+
         selectors.forEach(function(selector) {
             const forms = document.querySelectorAll(selector);
             forms.forEach(function(form) {
@@ -489,7 +515,13 @@ const JoomlaAjaxForms = {
         const messageContainer = JoomlaAjaxForms.createMessageContainer(form);
 
         form.addEventListener('submit', function(e) {
-            if (!JoomlaAjaxForms.formEnabled('login')) {
+            // A login form with a captcha goes its normal way: the AJAX login, like the
+            // login of com_users, checks no captcha, so the task the form names (for
+            // example the captcha-checked login of a shop) must receive the answer itself.
+            // `data-joomlaajaxforms-native="1"` lets a template hand a form over explicitly,
+            // for example while its configured captcha cannot render.
+            if (form.dataset.joomlaajaxformsNative === '1' || JoomlaAjaxForms.hasCaptcha(form)
+                || !JoomlaAjaxForms.formEnabled('login')) {
                 return;
             }
 
@@ -580,8 +612,8 @@ const JoomlaAjaxForms = {
      */
     hasCaptcha: function(form) {
         return !!form.querySelector(
-            '[name="jform[captcha]"], [name="g-recaptcha-response"], [name="h-captcha-response"], ' +
-            '[name="cf-turnstile-response"], .g-recaptcha, .h-captcha, .cf-turnstile'
+            '[name="jform[captcha]"], [name="captcha"], [name="g-recaptcha-response"], [name="h-captcha-response"], ' +
+            '[name="cf-turnstile-response"], .g-recaptcha, .h-captcha, .cf-turnstile, altcha-widget'
         );
     },
 
@@ -621,6 +653,14 @@ const JoomlaAjaxForms = {
             var turnstile = form.querySelector('.cf-turnstile');
             if (turnstile && window.turnstile && typeof window.turnstile.reset === 'function') {
                 window.turnstile.reset(turnstile);
+                return true;
+            }
+
+            // ALTCHA (Joomla's proof-of-work captcha): the element resets itself and
+            // fetches a new challenge, the used one is invalidated by the server.
+            var altcha = form.querySelector('altcha-widget');
+            if (altcha && typeof altcha.reset === 'function') {
+                altcha.reset();
                 return true;
             }
         } catch (error) {

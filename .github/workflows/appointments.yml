@@ -250,6 +250,8 @@ jobs:
             script: 'eventtypes'
           - name: '08 - Booking integrity'
             script: 'booking'
+          - name: '24 - Captcha on the booking form'
+            script: 'captcha'
           - name: '07 - Public slot parity'
             script: 'slots'
           - name: '09 - Mail and calendar attachments'
@@ -368,6 +370,8 @@ jobs:
             script: 'eventtypes'
           - name: '08 - Booking integrity'
             script: 'booking'
+          - name: '24 - Captcha on the booking form'
+            script: 'captcha'
           - name: '07 - Public slot parity'
             script: 'slots'
           - name: '09 - Mail and calendar attachments'
@@ -998,6 +1002,32 @@ jobs:
           cp com_appointments/tests/browser/prefill.config.cjs com_appointments/tests/browser/prefill.spec.cjs shared/tests/browser/
           cd shared/tests/browser
           npx playwright test -c prefill.config.cjs
+      # After the prefill checks: from here on the site has a Default Captcha. A fresh event type
+      # and a synthetic captcha (a custom element, no external service).
+      - name: Select a synthetic Default Captcha and create an event type
+        run: |
+          docker cp com_appointments/tests/browser/captcha-fixture.php com_appointments_j6_test:/tmp/captcha-fixture.php
+          docker exec -e CAPTCHA_TEST=1 -e CAPTCHA_SITE=/var/www/html \
+            com_appointments_j6_test php /tmp/captcha-fixture.php
+          docker exec com_appointments_j6_test php /var/www/html/cli/joomla.php config:set captcha=advanstestcaptcha
+          docker exec -e PREFILL_TEST=1 \
+            -e PREFILL_SITE=/var/www/html \
+            -e PREFILL_BASE_URL=http://localhost:8081 \
+            com_appointments_j6_test php /tmp/prefill-fixture.php > "$RUNNER_TEMP/captcha-draft-fixture.json"
+          # The web server's OPcache can serve the old configuration.php for a moment after
+          # config:set. Wait until the booking page loads the captcha's script.
+          page="$(jq -r '.baseURL + .path' "$RUNNER_TEMP/captcha-draft-fixture.json")"
+          if ! timeout 60 bash -c "until curl -fsSL '$page' | grep -q advans-test-captcha; do sleep 2; done"; then
+            curl -sSL -o /dev/null -w 'HTTP %{http_code} after %{num_redirects} redirect(s): %{url_effective}\n' "$page"
+            exit 1
+          fi
+      - name: A captcha step is exchanged in place and keeps the typed details in the page only
+        env:
+          CAPTCHA_DRAFT_FIXTURE: ${{ runner.temp }}/captcha-draft-fixture.json
+        run: |
+          cp com_appointments/tests/browser/captcha-draft.config.cjs com_appointments/tests/browser/captcha-draft.spec.cjs shared/tests/browser/
+          cd shared/tests/browser
+          npx playwright test -c captcha-draft.config.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
@@ -1009,7 +1039,7 @@ jobs:
         working-directory: com_appointments/tests
         run: |
           docker compose -f docker-compose.joomla6.yml down -v
-          rm -f "$RUNNER_TEMP/prefill-fixture.json"
+          rm -f "$RUNNER_TEMP/prefill-fixture.json" "$RUNNER_TEMP/captcha-draft-fixture.json"
   # Result of this workflow. Deliberately not named "Collect Results": that
   # required check is produced only by collect-results.yml.
   backend-update:

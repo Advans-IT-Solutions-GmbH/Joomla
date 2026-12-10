@@ -36,6 +36,8 @@ $sections = [
         'COM_APPOINTMENTS_CONFIG_AUDIT_RETENTION_DESC',
     ]],
     'privacy' => ['COM_APPOINTMENTS_HELP_PRIVACY_TITLE', ['COM_APPOINTMENTS_HELP_PRIVACY_DESC', 'COM_APPOINTMENTS_CONFIG_ERASE_MODE_DESC']],
+    // The Default Captcha of the Global Configuration on the booking form (BookingCaptcha, BookingController).
+    'captcha' => ['COM_APPOINTMENTS_HELP_CAPTCHA_TITLE', ['COM_APPOINTMENTS_HELP_CAPTCHA_DESC', 'COM_APPOINTMENTS_HELP_CAPTCHA_CHECK']],
     'mail' => ['COM_APPOINTMENTS_HELP_MAIL_TITLE', ['COM_APPOINTMENTS_HELP_MAIL_DESC']],
     // Who receives which booking mail, with and without target calendar (CalendarNotice).
     'notifications' => ['COM_APPOINTMENTS_HELP_NOTIFY_TITLE', [
