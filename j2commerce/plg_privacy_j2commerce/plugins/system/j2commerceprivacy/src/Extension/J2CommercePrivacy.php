@@ -52,7 +52,8 @@ use Joomla\Utilities\IpHelper;
  * 1. checkout.shippingPaymentMethod (the request that renders step 4): an earlier consent is
  *    discarded in onAfterRoute and the session is written at once, before J2Commerce's controller
  *    runs (every render needs a fresh tick; see discardBeforeRender()). AfterDisplayShippingPayment
- *    adds the checkbox HTML to the step and discards again (custom checkout overrides).
+ *    adds the checkbox HTML to the step and discards again (J2Commerce 6.6 and earlier, custom
+ *    checkout overrides).
  * 2. checkout.shippingPaymentMethodValidate: ticked -> consent stored in the session for the
  *    current cart; not ticked while required -> JSON field error.
  * 3. checkout.confirm and checkout.confirmPayment (POST): required but no consent for the current
@@ -87,6 +88,12 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
     public const RESPONSE_REDIRECT      = 'redirect';
 
     public const SESSION_CONSENT = 'plg_system_j2commerceprivacy_consent';
+
+    /** discardBeforeRender(): removal stored in the session. */
+    public const DISCARD_SAVED = 'saved';
+
+    /** discardBeforeRender(): removal in memory only; the request must end without J2Commerce. */
+    public const DISCARD_PENDING = 'pending';
 
     public const TASK_RENDER          = 'checkout.shippingpaymentmethod';
     public const TASK_VALIDATE        = 'checkout.shippingpaymentmethodvalidate';
@@ -271,8 +278,12 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
      * rendered). A consent removed later, while the step renders (AfterDisplayShippingPayment),
      * then stays in the stored session and a re-rendered step would still count as consented.
      * Closing the session here stores the removal; the controller's next session access starts the
-     * session again from the stored data. The session is only written when a consent is present,
-     * and not once headers were sent (PHP could not start it again for the controller).
+     * session again from the stored data. The session is only written when a consent is present.
+     *
+     * Once headers were sent (output before routing), PHP could not start the closed session again
+     * for the controller. The consent is then removed in memory only and DISCARD_PENDING is
+     * returned: the caller must end the request without J2Commerce (which would abort the session),
+     * so Joomla stores the removal when the request ends.
      *
      * Only with a valid form token, the rule of J2Commerce's CheckoutController::validateAjaxToken(),
      * which shippingPaymentMethod() applies before it renders anything: a request without it renders
@@ -285,9 +296,9 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
      * @param   string    $formToken      Expected form token name
      * @param   bool|null $headersSent    Headers already sent; null asks PHP (headers_sent())
      *
-     * @return  bool  True when a consent was discarded.
+     * @return  string|null  DISCARD_SAVED, DISCARD_PENDING, or null when nothing was discarded.
      */
-    public static function discardBeforeRender(Input $input, object $session, Registry $privacyParams, string $formToken, ?bool $headersSent = null): bool
+    public static function discardBeforeRender(Input $input, object $session, Registry $privacyParams, string $formToken, ?bool $headersSent = null): ?string
     {
         if ($input->getCmd('option', '') !== 'com_j2commerce'
             || self::resolveTask($input) !== self::TASK_RENDER
@@ -295,26 +306,22 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
             || !self::hasValidToken($input, $formToken)
             || $session->get(self::SESSION_CONSENT) === null
         ) {
-            return false;
+            return null;
         }
 
         $session->remove(self::SESSION_CONSENT);
 
         if (!method_exists($session, 'close')) {
-            return true;
+            return self::DISCARD_SAVED;
         }
 
-        // The controller restarts the closed session, which PHP refuses once headers were sent
-        // (output before routing); closing it then would break the step instead.
         if ($headersSent ?? headers_sent()) {
-            Log::add('Consent discard before rendering the shipping & payment step could not be saved at once: headers already sent.', Log::WARNING, 'plg_system_j2commerceprivacy');
-
-            return true;
+            return self::DISCARD_PENDING;
         }
 
         $session->close();
 
-        return true;
+        return self::DISCARD_SAVED;
     }
 
     /**
@@ -449,9 +456,22 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
 
         if ($task === self::TASK_RENDER) {
             try {
-                self::discardBeforeRender($input, $app->getSession(), $privacyParams, Session::getFormToken());
+                $discarded = self::discardBeforeRender($input, $app->getSession(), $privacyParams, Session::getFormToken());
             } catch (\Throwable $e) {
+                $discarded = null;
                 Log::add('Consent could not be discarded before rendering the shipping & payment step: ' . $e->getMessage(), Log::WARNING, 'plg_system_j2commerceprivacy');
+            }
+
+            if ($discarded === self::DISCARD_PENDING) {
+                // Output was sent before routing, so the session could not be written now. The step
+                // is not rendered (J2Commerce 6.7 would abort the session and keep the old consent);
+                // ending the request here lets Joomla store the removal. Loading the step again
+                // renders it, with the checkbox unticked.
+                Log::add('Shipping & payment step not rendered: output was sent before routing, the consent discard is stored when the request ends.', Log::WARNING, 'plg_system_j2commerceprivacy');
+                $this->sendAndClose(
+                    '<div class="alert alert-danger" role="alert">' . htmlspecialchars(self::requiredMessage(), ENT_QUOTES, 'UTF-8') . '</div>',
+                    'text/html'
+                );
             }
 
             return;

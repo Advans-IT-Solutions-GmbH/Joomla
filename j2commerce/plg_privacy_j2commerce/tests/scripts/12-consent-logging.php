@@ -11,7 +11,8 @@
  *     AfterDisplayShippingPayment; handleCheckoutRequest() for the shipping & payment step, the
  *     controller/task variant, confirm and confirmPayment; enforcement only from plugin options;
  *     discardBeforeRender() removes an earlier consent on the step 4 render request and writes
- *     the session at once (J2Commerce 6.7 does not save that request's session)
+ *     the session at once (J2Commerce 6.7 does not save that request's session when no shipping
+ *     selection changes); after output before routing the discard is pending
  *   - HTTP (J2Commerce 6): real site requests against this container with a real session and a
  *     real J2Commerce cart (onAfterRoute(), event rendering, currentCartId()), including the
  *     bypass routes: skipped step 4, cart change, template/templateStyle/Itemid request
@@ -611,7 +612,7 @@ class ConsentLoggingTest
         // session is written at once (J2Commerce 6.7 and later end a render request's session
         // without saving it).
         $render    = ['option' => 'com_j2commerce', 'task' => 'checkout.shippingPaymentMethod'];
-        $discard   = fn (array $query, ConsentTestSession $session, Registry $params, bool $headersSent = false, ?array $post = null, array $server = []): bool =>
+        $discard   = fn (array $query, ConsentTestSession $session, Registry $params, bool $headersSent = false, ?array $post = null, array $server = []): ?string =>
             J2CommercePrivacy::discardBeforeRender($this->request($query, $post ?? $token, 'POST', $server), $session, $params, self::FORM_TOKEN, $headersSent);
         $consented = static function () use ($cart): ConsentTestSession {
             $session = new ConsentTestSession();
@@ -622,7 +623,7 @@ class ConsentLoggingTest
 
         $session = $consented();
         $this->test('Render: an earlier consent is discarded and the session written at once',
-            $discard($render, $session, $required)
+            $discard($render, $session, $required) === J2CommercePrivacy::DISCARD_SAVED
             && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 1 && $session->consentAtClose === false);
 
         foreach ([
@@ -639,8 +640,8 @@ class ConsentLoggingTest
             $discard($render, $session, $optional) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null);
 
         $session = $consented();
-        $this->test('Render: after headers were sent the consent is discarded without closing the session',
-            $discard($render, $session, $required, true) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
+        $this->test('Render: after headers were sent the discard is pending (removed in memory, session not closed; onAfterRoute then ends the request)',
+            $discard($render, $session, $required, true) === J2CommercePrivacy::DISCARD_PENDING &&$session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
 
         $session = $consented();
         $this->test('Render: the form token in the X-CSRF-Token header is accepted like J2Commerce does',
