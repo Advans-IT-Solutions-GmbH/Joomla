@@ -11,8 +11,8 @@ This extension carries the swiss made software label.
 
 **Pre-release.** A standalone Joomla system plugin for sites that run AcyMailing in multilingual
 mode. It lets a visitor who is not logged in open the online view of a **translated** newsletter
-from the newsletter archive, exactly when AcyMailing would show that visitor the original
-newsletter. It reads only: it writes no AcyMailing data and sends nothing.
+from the newsletter archive when every campaign of the original newsletter is visible, active
+and sent, the rule by which AcyMailing shows that visitor the original. It reads only: it writes no AcyMailing data and sends nothing.
 
 ## The gap it closes
 
@@ -55,8 +55,9 @@ AcyMailing's own classes:
 
 1. **`onAfterRoute`** (lowest priority, so every other system plugin has seen the request first) checks
    the request the way AcyMailing's front entry resolves it: `option=com_acym`, controller `ctrl`
-   (else `view`) equal to `archive`, task `task` (else `layout`, empty means `defaulttask`, empty again
-   means `view`) exactly `view`, a positive `id`, HTML document format, no `userid` subscriber key, and
+   (else `view`) that AcyMailing resolves to its archive controller (`archive` or `Archive`; AcyMailing
+   finds no controller for other spellings), task `task` (else `layout`, empty means `defaulttask`, empty again
+   means `view`) exactly `view`, a positive `id` (read like Joomla's `int` filter), HTML document format, no `userid` subscriber key, and
    a guest. It then reads, with projections only, the mail row (`id`, `parent_id`, `language`, whether
    the parent row exists), the campaigns of the mail itself and the campaigns of the parent
    (`visible`, `active`, `sent`). The mail is handed over only if it is a translation (parent and
@@ -65,7 +66,8 @@ AcyMailing's own classes:
    (`plugin=acymarchive&group=system&format=html`). Joomla checks the access level of the menu item
    after `onAfterRoute`, exactly as before. The address in the browser stays the same.
 2. **`onAjaxAcymarchive`** renders the translation the way `ArchiveController::view()` 11.1 does after
-   its check: the archived copy (`MailArchiveClass`), else `MailerHelper::load()`, AcyMailing's
+   its check: the archived copy (`MailArchiveClass`), else `MailerHelper::load()` as a test load
+   (`isTest`, so AcyMailing stores no archived copy of the mail during a guest's view), AcyMailing's
    `replaceUserInformation` add-on event for a visitor, the e-mail styles
    (`acym_getEmailCssFixes()`, the mail stylesheet, `EditorHelper::getSettingsStyle()`), the page
    title and Open Graph data, and finally `ArchiveController::display()`, so AcyMailing's own
@@ -74,9 +76,12 @@ AcyMailing's own classes:
    converts nothing. The handler acts only on a mail handed over by `onAfterRoute` in the same request,
    so a direct `com_ajax` call shows nothing.
 
-Because the plugin acts only where AcyMailing itself would answer 404 to a guest, and only for a
+Because the plugin acts only where AcyMailing itself would answer 404 to a guest (or redirect, for
+a controller name AcyMailing cannot resolve), and only for a
 translation whose original AcyMailing shows to that guest, it never changes a page AcyMailing serves
-and never shows a mail AcyMailing would not show for the original. A mail with its own campaign,
+and never shows a mail AcyMailing would not show for the original. It is stricter than AcyMailing
+in one corner: AcyMailing checks one campaign row of a mail, the plugin requires every campaign row
+of the original to pass. A mail with its own campaign,
 every logged-in user and every link with a subscriber key stay entirely with AcyMailing.
 
 `com_ajax` sends `X-Robots-Tag: noindex, nofollow`. When AcyMailing's archive allows indexing
@@ -135,7 +140,8 @@ Uninstalling removes the plugin and its update server. The log
 ## Data and privacy
 
 The plugin reads `#__acym_mail` (`id`, `parent_id`, `language`) and `#__acym_campaign` (`visible`,
-`active`, `sent`). It writes no AcyMailing data, changes no campaign, list or subscriber, sends
+`active`, `sent`). It loads the mail as a test load, so unlike a normal `MailerHelper::load()` no
+archived copy is written to `#__acym_mail_archive`. It writes no AcyMailing data, changes no campaign, list or subscriber, sends
 nothing and stores nothing. A read error is logged (exception class only) to
 `plg_system_acymarchive.php`, and the request is then left to AcyMailing.
 
@@ -145,7 +151,7 @@ nothing and stores nothing. A read error is logged (exception class only) to
   AcyMailing version changes that view, the translation page may differ from the original page until
   the plugin is adjusted. If the AcyMailing classes it uses are missing, the request answers 404.
 - Only the guest case without a subscriber key is covered. A subscriber who opens a translation from
-  a link with `userid` gets AcyMailing's own decision, unchanged.
+  a link with `userid` gets AcyMailing's own decision, unchanged, even when the key is stale.
 - SEF addresses work as AcyMailing routes them (`/component/acym/archive/<id>-<alias>`), because the
   plugin reads the variables after Joomla's router.
 

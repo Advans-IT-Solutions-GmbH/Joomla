@@ -54,10 +54,11 @@ final class ArchiveTranslation
             return 0;
         }
 
-        // AcyMailing: ctrl, else view. The controller class is looked up case-insensitively.
+        // AcyMailing: ctrl, else view, then the class AcyMailing\FrontControllers\<ucfirst(ctrl)>Controller. The
+        // autoloader finds that class only with this exact spelling, so "ARCHIVE" never reaches the archive view.
         $ctrl = $vars['ctrl'] ?? $vars['view'] ?? '';
 
-        if (strtolower((string) $ctrl) !== 'archive') {
+        if (ucfirst((string) $ctrl) !== 'Archive') {
             return 0;
         }
 
@@ -127,14 +128,21 @@ final class ArchiveTranslation
             return $value > 0 ? $value : 0;
         }
 
-        // Leading digits only, as Joomla's filter reads "134-alias". Anything longer than an AcyMailing id can be
-        // is refused rather than cut, so the plugin never looks up another mail than the one requested.
-        if (!\is_string($value) || preg_match('/^\s*(\d+)/', $value, $match) !== 1 || \strlen(ltrim($match[1], '0')) > 10) {
+        // The first signed number anywhere in the value, as Joomla's "int" filter reads it ("501-alias" is 501,
+        // "x501" and "+501" too). A number longer than an AcyMailing id can be is refused rather than cut, so the
+        // plugin never looks up another mail than the one AcyMailing would.
+        if (!\is_string($value) || preg_match('/([-+]?)([0-9]+)/', $value, $match) !== 1 || $match[1] === '-') {
             return 0;
         }
 
-        $number = (int) $match[1];
+        $digits = ltrim($match[2], '0');
 
-        return $number > 0 && $number <= 2147483647 ? $number : 0;
+        if ($digits === '' || \strlen($digits) > 10) {
+            return 0;
+        }
+
+        $number = (int) $digits;
+
+        return $number <= 2147483647 ? $number : 0;
     }
 }

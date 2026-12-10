@@ -24,7 +24,7 @@ final class ArchiveTranslationTest extends TestCase
             'task'        => 'view',
             'layout'      => null,
             'defaulttask' => null,
-            'id'          => '134',
+            'id'          => '501',
             'userid'      => null,
             'format'      => null,
         ], $override);
@@ -32,7 +32,7 @@ final class ArchiveTranslationTest extends TestCase
 
     private static function translation(array $override = []): array
     {
-        return array_merge(['id' => '134', 'parent_id' => '124', 'language' => 'en-GB', 'parent_found' => '1'], $override);
+        return array_merge(['id' => '501', 'parent_id' => '500', 'language' => 'en-GB', 'parent_found' => '1'], $override);
     }
 
     private static function published(array $override = []): array
@@ -42,7 +42,7 @@ final class ArchiveTranslationTest extends TestCase
 
     public function testSefRequestOfAGuestNamesTheMail(): void
     {
-        $this->assertSame(134, ArchiveTranslation::requestedMailId(self::sef(), true));
+        $this->assertSame(501, ArchiveTranslation::requestedMailId(self::sef(), true));
     }
 
     public function testLoggedInUserIsLeftToAcyMailing(): void
@@ -53,18 +53,22 @@ final class ArchiveTranslationTest extends TestCase
     public static function requestsTheGuestMayAskFor(): array
     {
         return [
-            'non-SEF ctrl and task'               => [['ctrl' => 'archive', 'task' => 'view'], 134],
-            'view instead of ctrl'                => [['ctrl' => null, 'view' => 'archive'], 134],
-            'controller name in another case'     => [['ctrl' => 'Archive'], 134],
-            'layout instead of task'              => [['task' => null, 'layout' => 'view'], 134],
-            'no task: default task view'          => [['task' => null], 134],
-            'empty task: default task view'       => [['task' => ''], 134],
-            'empty task and empty defaulttask'    => [['task' => '', 'defaulttask' => ''], 134],
-            'id with alias'                       => [['id' => '134-swissqrcode-update-now'], 134],
-            'format html'                         => [['format' => 'html'], 134],
-            'empty format'                        => [['format' => ''], 134],
-            'empty subscriber key'                => [['userid' => ''], 134],
-            'blank subscriber key'                => [['userid' => '  '], 134],
+            'non-SEF ctrl and task'               => [['ctrl' => 'archive', 'task' => 'view'], 501],
+            'view instead of ctrl'                => [['ctrl' => null, 'view' => 'archive'], 501],
+            'controller name with a capital'      => [['ctrl' => 'Archive'], 501],
+            'id after other characters'           => [['id' => 'x501'], 501],
+            'id with a plus sign'                 => [['id' => '+501'], 501],
+            'id with leading zeros'               => [['id' => '000501'], 501],
+            'id with trailing text'               => [['id' => '501abc'], 501],
+            'layout instead of task'              => [['task' => null, 'layout' => 'view'], 501],
+            'no task: default task view'          => [['task' => null], 501],
+            'empty task: default task view'       => [['task' => ''], 501],
+            'empty task and empty defaulttask'    => [['task' => '', 'defaulttask' => ''], 501],
+            'id with alias'                       => [['id' => '501-synthetic-newsletter'], 501],
+            'format html'                         => [['format' => 'html'], 501],
+            'empty format'                        => [['format' => ''], 501],
+            'empty subscriber key'                => [['userid' => ''], 501],
+            'blank subscriber key'                => [['userid' => '  '], 501],
         ];
     }
 
@@ -81,6 +85,9 @@ final class ArchiveTranslationTest extends TestCase
             'component in capitals'               => [['option' => 'COM_ACYM']],
             'no component'                        => [['option' => null]],
             'another controller'                  => [['ctrl' => 'frontusers']],
+            'controller in capitals'              => [['ctrl' => 'ARCHIVE']],
+            'controller in mixed case'            => [['ctrl' => 'aRCHIVE']],
+            'controller name as array'            => [['ctrl' => null, 'view' => null]],
             'empty ctrl wins over view'           => [['ctrl' => '', 'view' => 'archive']],
             'listing'                             => [['task' => 'listing']],
             'show archive'                        => [['task' => 'showArchive']],
@@ -90,12 +97,13 @@ final class ArchiveTranslationTest extends TestCase
             'no id'                               => [['id' => null]],
             'empty id'                            => [['id' => '']],
             'zero id'                             => [['id' => '0']],
-            'negative id'                         => [['id' => '-134']],
+            'negative id'                         => [['id' => '-501']],
             'id not a number'                     => [['id' => 'abc']],
+            'id of zeros only'                    => [['id' => '000']],
             'id beyond the integer range'         => [['id' => '99999999999']],
             'id with eleven digits'               => [['id' => '12345678901']],
             'id just beyond the integer range'    => [['id' => '2147483648']],
-            'id as an array'                      => [['id' => ['134']]],
+            'id as an array'                      => [['id' => ['501']]],
             'subscriber key'                      => [['userid' => '12-abcdef']],
             'subscriber key without separator'    => [['userid' => 'x']],
             'raw document'                        => [['format' => 'raw']],
@@ -118,7 +126,7 @@ final class ArchiveTranslationTest extends TestCase
     public function testIntegerValuesFromTheDatabaseDriverAreAccepted(): void
     {
         $this->assertTrue(ArchiveTranslation::allows(
-            ['id' => 134, 'parent_id' => 124, 'language' => 'fr-FR', 'parent_found' => 1],
+            ['id' => 501, 'parent_id' => 500, 'language' => 'fr-FR', 'parent_found' => 1],
             0,
             [['visible' => 1, 'active' => 1, 'sent' => 1]]
         ));
@@ -153,7 +161,7 @@ final class ArchiveTranslationTest extends TestCase
             'parent id zero'             => [self::translation(['parent_id' => '0'])],
             'parent id negative'         => [self::translation(['parent_id' => '-1'])],
             'parent row missing'         => [self::translation(['parent_found' => '0'])],
-            'mail is its own parent'     => [self::translation(['parent_id' => '134'])],
+            'mail is its own parent'     => [self::translation(['parent_id' => '501'])],
             'no language'                => [self::translation(['language' => ''])],
             'blank language'             => [self::translation(['language' => ' '])],
             'language null'              => [self::translation(['language' => null])],

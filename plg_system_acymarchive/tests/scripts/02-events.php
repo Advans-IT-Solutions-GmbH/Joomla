@@ -58,15 +58,30 @@ namespace {
     function acym_addStyle(bool $raw, string $style): void {}
     function acym_getEmailCssFixes(): string { return ''; }
     function acym_includeHeaders(): void {}
+    // AcyMailing reads the raw request copy first and updates it together with the input.
+    function acym_getVar(string $type, string $name, $default = null) {
+        $input = \Joomla\CMS\Factory::getApplication()->getInput();
+        return $input->__get('REQUEST')->get($name, $input->get($name, $default, $type), $type);
+    }
+    function acym_setVar(string $name, $value): void {
+        $input = \Joomla\CMS\Factory::getApplication()->getInput();
+        $input->__get('REQUEST')->set($name, $value);
+        $input->set($name, $value);
+    }
 }
 namespace AcyMailing\Classes {
     class MailArchiveClass { public function getOneByMailId(int $mailId): ?object { return null; } }
 }
 namespace AcyMailing\Helpers {
     class MailerHelper {
+        public bool $isTest = false;
         public function load(int $mailId, ?object $user = null): ?object {
             $db = acym_stub_db();
             $mail = $db->setQuery('SELECT id, subject, body FROM #__acym_mail WHERE id = ' . (int) $mailId)->loadObject();
+            if ($mail && !$this->isTest) {
+                // Like AcyMailing: a normal load stores an archived copy.
+                $db->setQuery('INSERT INTO #__acym_mail_archive (mail_id) VALUES (' . (int) $mailId . ')')->execute();
+            }
             return $mail ?: null;
         }
     }
@@ -75,7 +90,7 @@ namespace AcyMailing\Helpers {
 namespace AcyMailing\FrontControllers {
     class ArchiveController {
         public function display(array $data = []): void {
-            $layout = \Joomla\CMS\Factory::getApplication()->getInput()->getCmd('layout');
+            $layout = acym_getVar('cmd', 'layout', 'listing');
             echo '<div id="archive_view" data-layout="' . $layout . '"><h1 class="contentheading">'
                 . htmlspecialchars($data['mail']->subject) . '</h1>' . $data['mail']->body . '</div>';
         }
@@ -125,6 +140,7 @@ try {
     // Synthetic AcyMailing tables and rows.
     $db->setQuery('CREATE TABLE #__acym_mail (id INT NOT NULL PRIMARY KEY, parent_id INT NULL, language VARCHAR(10) NOT NULL DEFAULT \'\','
         . ' subject VARCHAR(255) NOT NULL DEFAULT \'\', body TEXT NULL)')->execute();
+    $db->setQuery('CREATE TABLE #__acym_mail_archive (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, mail_id INT NOT NULL)')->execute();
     $db->setQuery('CREATE TABLE #__acym_campaign (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, mail_id INT NOT NULL,'
         . ' visible TINYINT NOT NULL DEFAULT 1, active TINYINT NOT NULL DEFAULT 1, sent TINYINT NOT NULL DEFAULT 0)')->execute();
     $mails = [
@@ -156,11 +172,12 @@ try {
     acymarchiveAssert($request($archive + ['id' => '11']) === 'com_acym', 'Without an enabled com_acym extension the request stays with com_acym');
 
     // Enabled com_acym and the stand-in files.
-    $db->insertObject('#__extensions', (object) [
+    $component = (object) [
         'name' => 'com_acym', 'type' => 'component', 'element' => 'com_acym', 'folder' => '', 'client_id' => 1, 'enabled' => 1,
         'access' => 1, 'protected' => 0, 'locked' => 0, 'manifest_cache' => '{}', 'params' => '{}', 'custom_data' => '',
         'ordering' => 0, 'state' => 0,
-    ], 'extension_id');
+    ];
+    $db->insertObject('#__extensions', $component, 'extension_id');
     $componentId = (int) $db->insertid();
     $forgetComponents();
     foreach ([$stubFiles[0] => $init, $stubFiles[1] => $front] as $file => $code) {
@@ -195,6 +212,7 @@ try {
         'an SQL fragment as id'                          => $archive + ['id' => "0 OR 1=1"],
         'a subscriber key'                               => $archive + ['id' => '11', 'userid' => '1-abc'],
         'the listing'                                    => ['option' => 'com_acym', 'ctrl' => 'archive', 'task' => 'listing', 'id' => '11'],
+        'an upper-case controller'                       => ['option' => 'com_acym', 'ctrl' => 'ARCHIVE', 'task' => 'view', 'id' => '11'],
         'an upper-case task'                             => ['option' => 'com_acym', 'ctrl' => 'archive', 'task' => 'VIEW', 'id' => '11'],
         'another AcyMailing controller'                  => ['option' => 'com_acym', 'ctrl' => 'frontusers', 'task' => 'view', 'id' => '11'],
         'a raw document'                                 => $archive + ['id' => '11', 'format' => 'raw'],
@@ -246,6 +264,8 @@ try {
     acymarchiveAssert(str_contains($body, 'Hello Stub visitor, body of 11'), 'AcyMailing\'s replacements run for a visitor');
     acymarchiveAssert(str_contains($body, 'data-layout="view"'), 'AcyMailing\'s view layout is selected');
     acymarchiveAssert(stripos($headers, 'X-Robots-Tag: all') !== false, 'An indexable archive keeps the translation indexable');
+    [$status, $body] = $get($view(11, '&layout=listing'));
+    acymarchiveAssert($status === 200 && str_contains($body, 'data-layout="view"'), 'A raw layout parameter does not change the view layout of AcyMailing');
     [$status, $body] = $get($view(12));
     acymarchiveAssert($status === 200 && str_contains($body, 'Synthetic translation FR'), 'The French translation answers 200 with its own subject');
     [$status, $body] = $get('option=com_acym&ctrl=archive&task=view&id=11');
@@ -266,11 +286,14 @@ try {
         'a raw document'        => $view(11, '&format=raw'),
         'the listing task'      => 'option=com_acym&ctrl=archive&task=listing&id=11&tmpl=component',
         'an id array'           => 'option=com_acym&ctrl=archive&task=view&id[]=11&tmpl=component',
+        'a controller array'    => 'option=com_acym&ctrl[]=archive&task=view&id=11&tmpl=component',
+        'an upper-case controller' => 'option=com_acym&ctrl=ARCHIVE&task=view&id=11&tmpl=component',
         'an id with a payload'  => 'option=com_acym&ctrl=archive&task=view&id=' . rawurlencode('0 OR 1=1') . '&tmpl=component',
     ] as $label => $query) {
         [, $body] = $get($query);
         acymarchiveAssert(!str_contains($body, 'Synthetic translation EN'), "Manipulated request not rendered by the plugin: $label");
     }
+    acymarchiveAssert((int) $db->setQuery('SELECT COUNT(*) FROM #__acym_mail_archive')->loadResult() === 0, 'Guest views write no archived copy');
     [$status, $body] = $get('option=com_ajax&plugin=acymarchive&group=system&format=html&id=11');
     acymarchiveAssert(!str_contains($body, 'Synthetic translation EN'), 'A direct com_ajax request shows no translation');
 } finally {
@@ -290,6 +313,7 @@ try {
     }
     $db->setQuery('DROP TABLE IF EXISTS #__acym_mail')->execute();
     $db->setQuery('DROP TABLE IF EXISTS #__acym_campaign')->execute();
+    $db->setQuery('DROP TABLE IF EXISTS #__acym_mail_archive')->execute();
     $forgetComponents();
 }
 acymarchiveAssert(!in_array($prefix . 'acym_mail', $db->getTableList(), true), 'The synthetic AcyMailing tables are removed again');

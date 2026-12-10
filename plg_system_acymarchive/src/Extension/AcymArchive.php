@@ -43,7 +43,8 @@ use Joomla\Event\SubscriberInterface;
  *    with AcyMailing's own classes, add-on events and layout. Without a request handed over in step 1 the
  *    handler does nothing, so a direct com_ajax call shows nothing.
  *
- * The plugin reads only: no AcyMailing data is written, nothing is sent.
+ * The plugin reads only: no AcyMailing data is written (the mail is loaded as a test load, which stores no
+ * archived copy), nothing is sent.
  */
 final class AcymArchive extends CMSPlugin implements SubscriberInterface
 {
@@ -169,6 +170,11 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
             }
         }
 
+        // Without the test switch load() would store an archived copy; then the plugin does not render at all.
+        if (!property_exists('AcyMailing\\Helpers\\MailerHelper', 'isTest') || !\function_exists('acym_setVar')) {
+            throw new \RuntimeException('AcyMailing is not available.', 404);
+        }
+
         acym_loadLanguage();
 
         if ((int) acym_config()->get('archive_index', 0) === 0) {
@@ -183,7 +189,11 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
         $mail = (new \AcyMailing\Classes\MailArchiveClass())->getOneByMailId($mailId);
 
         if (empty($mail)) {
-            $mail = (new \AcyMailing\Helpers\MailerHelper())->load($mailId);
+            // A test load: the same mail, but MailerHelper does not store an archived copy of it, so a guest's view
+            // writes nothing (load() of a normal run saves the mail into #__acym_mail_archive).
+            $mailer         = new \AcyMailing\Helpers\MailerHelper();
+            $mailer->isTest = true;
+            $mail           = $mailer->load($mailId);
         }
 
         if (empty($mail)) {
@@ -228,11 +238,12 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
 
         $mail->body = preg_replace('#background\-image: url\(&quot;([^)]*)&quot;\)#Uis', 'background-image: url($1)', $mail->body);
 
-        // AcyMailing's front entry sets these before it calls the controller; its view reads the layout.
+        // AcyMailing's front entry sets these before it calls the controller; its view reads the layout. acym_setVar()
+        // updates the raw request copy too, which acym_getVar() reads first.
+        acym_setVar('ctrl', 'archive');
+        acym_setVar('task', 'view');
+        acym_setVar('layout', 'view');
         $input = $app->getInput();
-        $input->set('ctrl', 'archive');
-        $input->set('task', 'view');
-        $input->set('layout', 'view');
 
         acym_includeHeaders();
 
@@ -321,7 +332,7 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
     {
         $value = $this->getApplication()->getInput()->get($name, null, 'cmd');
 
-        return $value === null ? null : (string) $value;
+        return is_scalar($value) ? (string) $value : null;
     }
 
     private function log(string $message, int $priority): void
