@@ -7,13 +7,13 @@
         <type>plugin</type>
         <folder>system</folder>
         <client>site</client>
-        <version>0.5.0</version>
+        <version>0.5.1</version>
         <infourl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/tree/main/plg_system_privacyrequests</infourl>
-        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/system-privacyrequests-v0.5.0/changelog.xml</changelogurl>
+        <changelogurl>https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/system-privacyrequests-v0.5.1/changelog.xml</changelogurl>
         <downloads>
-            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/system-privacyrequests-v0.5.0/plg_system_privacyrequests_0.5.0.zip</downloadurl>
+            <downloadurl type="full" format="zip">https://github.com/Advans-IT-Solutions-GmbH/Joomla/releases/download/system-privacyrequests-v0.5.1/plg_system_privacyrequests_0.5.1.zip</downloadurl>
         </downloads>
-        <sha256>e47e2e1f7f5e9a30adc849bc8a5dc69b4d0827e951f2dea0f294900c17633bbc</sha256>
+        <sha256>a078fdc1dc1d6d9c962e4aa26c809e139d7b591f441bcc8e012dad472c2cbe68</sha256>
         <tags>
             <tag>stable</tag>
         </tags>
