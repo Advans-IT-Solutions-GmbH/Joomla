@@ -1,0 +1,174 @@
+<?php
+/**
+ * @package     AcyMailing Archive Translations System Plugin Tests
+ * @copyright   (C) 2026 Advans IT Solutions GmbH <https://advans.ch>
+ * @license     GNU General Public License version 3 or later; see LICENSE.txt
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+namespace Advans\Plugin\System\AcymArchive\Tests\Unit;
+
+use Advans\Plugin\System\AcymArchive\Support\ArchiveTranslation;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class ArchiveTranslationTest extends TestCase
+{
+    /** The variables AcyMailing's SEF router produces for /component/acym/archive/<id>-<alias>. */
+    private static function sef(array $override = []): array
+    {
+        return array_merge([
+            'option'      => 'com_acym',
+            'ctrl'        => 'archive',
+            'view'        => null,
+            'task'        => 'view',
+            'layout'      => null,
+            'defaulttask' => null,
+            'id'          => '134',
+            'userid'      => null,
+            'format'      => null,
+        ], $override);
+    }
+
+    private static function translation(array $override = []): array
+    {
+        return array_merge(['id' => '134', 'parent_id' => '124', 'language' => 'en-GB', 'parent_found' => '1'], $override);
+    }
+
+    private static function published(array $override = []): array
+    {
+        return array_merge(['visible' => '1', 'active' => '1', 'sent' => '1'], $override);
+    }
+
+    public function testSefRequestOfAGuestNamesTheMail(): void
+    {
+        $this->assertSame(134, ArchiveTranslation::requestedMailId(self::sef(), true));
+    }
+
+    public function testLoggedInUserIsLeftToAcyMailing(): void
+    {
+        $this->assertSame(0, ArchiveTranslation::requestedMailId(self::sef(), false));
+    }
+
+    public static function requestsTheGuestMayAskFor(): array
+    {
+        return [
+            'non-SEF ctrl and task'               => [['ctrl' => 'archive', 'task' => 'view'], 134],
+            'view instead of ctrl'                => [['ctrl' => null, 'view' => 'archive'], 134],
+            'controller name in another case'     => [['ctrl' => 'Archive'], 134],
+            'layout instead of task'              => [['task' => null, 'layout' => 'view'], 134],
+            'no task: default task view'          => [['task' => null], 134],
+            'empty task: default task view'       => [['task' => ''], 134],
+            'empty task and empty defaulttask'    => [['task' => '', 'defaulttask' => ''], 134],
+            'id with alias'                       => [['id' => '134-swissqrcode-update-now'], 134],
+            'format html'                         => [['format' => 'html'], 134],
+            'empty format'                        => [['format' => ''], 134],
+            'empty subscriber key'                => [['userid' => ''], 134],
+            'blank subscriber key'                => [['userid' => '  '], 134],
+        ];
+    }
+
+    #[DataProvider('requestsTheGuestMayAskFor')]
+    public function testRequestsResolvedLikeAcyMailing(array $override, int $expected): void
+    {
+        $this->assertSame($expected, ArchiveTranslation::requestedMailId(self::sef($override), true));
+    }
+
+    public static function requestsLeftToAcyMailing(): array
+    {
+        return [
+            'another component'                   => [['option' => 'com_content']],
+            'component in capitals'               => [['option' => 'COM_ACYM']],
+            'no component'                        => [['option' => null]],
+            'another controller'                  => [['ctrl' => 'frontusers']],
+            'empty ctrl wins over view'           => [['ctrl' => '', 'view' => 'archive']],
+            'listing'                             => [['task' => 'listing']],
+            'show archive'                        => [['task' => 'showArchive']],
+            'task in capitals is not public'      => [['task' => 'VIEW']],
+            'task wins over layout'               => [['task' => 'listing', 'layout' => 'view']],
+            'empty task, default task listing'    => [['task' => '', 'defaulttask' => 'listing']],
+            'no id'                               => [['id' => null]],
+            'empty id'                            => [['id' => '']],
+            'zero id'                             => [['id' => '0']],
+            'negative id'                         => [['id' => '-134']],
+            'id not a number'                     => [['id' => 'abc']],
+            'id beyond the integer range'         => [['id' => '99999999999']],
+            'id with eleven digits'               => [['id' => '12345678901']],
+            'id just beyond the integer range'    => [['id' => '2147483648']],
+            'id as an array'                      => [['id' => ['134']]],
+            'subscriber key'                      => [['userid' => '12-abcdef']],
+            'subscriber key without separator'    => [['userid' => 'x']],
+            'raw document'                        => [['format' => 'raw']],
+            'json document'                       => [['format' => 'json']],
+            'feed document'                       => [['format' => 'feed']],
+        ];
+    }
+
+    #[DataProvider('requestsLeftToAcyMailing')]
+    public function testOtherRequestsAreLeftToAcyMailing(array $override): void
+    {
+        $this->assertSame(0, ArchiveTranslation::requestedMailId(self::sef($override), true));
+    }
+
+    public function testTranslationOfAPublishedCampaignIsAllowed(): void
+    {
+        $this->assertTrue(ArchiveTranslation::allows(self::translation(), 0, [self::published()]));
+    }
+
+    public function testIntegerValuesFromTheDatabaseDriverAreAccepted(): void
+    {
+        $this->assertTrue(ArchiveTranslation::allows(
+            ['id' => 134, 'parent_id' => 124, 'language' => 'fr-FR', 'parent_found' => 1],
+            0,
+            [['visible' => 1, 'active' => 1, 'sent' => 1]]
+        ));
+    }
+
+    public static function campaignsThatAreNotPublic(): array
+    {
+        return [
+            'hidden'                          => [[self::published(['visible' => '0'])]],
+            'inactive'                        => [[self::published(['active' => '0'])]],
+            'not sent (draft)'                => [[self::published(['active' => '0', 'sent' => '0'])]],
+            'sent flag missing'               => [[['visible' => '1', 'active' => '1']]],
+            'flag null'                       => [[self::published(['sent' => null])]],
+            'flag other than one'             => [[self::published(['visible' => '2'])]],
+            'one of two campaigns not public' => [[self::published(), self::published(['sent' => '0'])]],
+            'no campaign (notification mail)' => [[]],
+            'malformed campaign'              => [['1']],
+        ];
+    }
+
+    #[DataProvider('campaignsThatAreNotPublic')]
+    public function testParentCampaignMustBeVisibleActiveAndSent(array $campaigns): void
+    {
+        $this->assertFalse(ArchiveTranslation::allows(self::translation(), 0, $campaigns));
+    }
+
+    public static function mailsThatAreNotTranslations(): array
+    {
+        return [
+            'no such mail'               => [null],
+            'top-level mail'             => [self::translation(['parent_id' => null])],
+            'parent id zero'             => [self::translation(['parent_id' => '0'])],
+            'parent id negative'         => [self::translation(['parent_id' => '-1'])],
+            'parent row missing'         => [self::translation(['parent_found' => '0'])],
+            'mail is its own parent'     => [self::translation(['parent_id' => '134'])],
+            'no language'                => [self::translation(['language' => ''])],
+            'blank language'             => [self::translation(['language' => ' '])],
+            'language null'              => [self::translation(['language' => null])],
+            'mail id missing'            => [self::translation(['id' => null])],
+        ];
+    }
+
+    #[DataProvider('mailsThatAreNotTranslations')]
+    public function testOnlyTranslationsAreAllowed(?array $mail): void
+    {
+        $this->assertFalse(ArchiveTranslation::allows($mail, 0, [self::published()]));
+    }
+
+    public function testMailWithItsOwnCampaignIsLeftToAcyMailing(): void
+    {
+        $this->assertFalse(ArchiveTranslation::allows(self::translation(), 1, [self::published()]));
+    }
+}

@@ -25,6 +25,7 @@ Joomla/
 ├── pkg_appointments/         # Appointments Package (bundles the component, module and plugins)
 ├── plg_system_privacyrequests/ # Account-free native Core privacy request adapter
 ├── plg_system_indexnow/      # IndexNow submissions for articles, menu items and shop products
+├── plg_system_acymarchive/   # Guest online view of translated AcyMailing archive newsletters
 ├── j2commerce/               # J2Commerce Extensions
 │   ├── com_j2commerce_importexport/
 │   ├── com_j2store_cleanup/
@@ -50,6 +51,7 @@ Joomla/
 | [DMARC Reports Package](pkg_dmarcreports/) | Joomla package that bundles the DMARC Reports component, dashboard module, scheduler task plugin and MTA-STS system plugin into one install, update and uninstall for the administrator | 5.4 – 6.x |
 | [Appointments](pkg_appointments/) | **Pre-release.** Delivered as the package `pkg_appointments` (component, dashboard module and six plugins). Self-hosted scheduling, no-JavaScript booking, approval, signed management links, invitations, reminders/retention and opt-in conferencing; encrypted internet calendars with CalDAV, device credentials and grants; Joomla privacy integration. See the component README for setup and limitations | 5.4 – 6.x |
 | [IndexNow](plg_system_indexnow/) | **Pre-release.** System plugin that submits the public URLs of new and changed articles and menu items, optionally also of J2Store or J2Commerce product pages, to an IndexNow endpoint chosen by the administrator. Disabled by default, preset to the protocol-neutral shared endpoint (a documented exception), no host or key shipped, a site copy under another host never submits, and only public URLs of the site itself are sent, no personal data | 5.4 – 6.x |
+| [AcyMailing Archive Translations](plg_system_acymarchive/) | **Pre-release.** System plugin for AcyMailing in multilingual mode: a visitor who is not logged in can open the translated version of an archived newsletter exactly when AcyMailing shows them the original (the parent's campaign is visible, active and sent). Takes over only that one request and renders it with AcyMailing's own classes and layout; reads only, writes and sends nothing. Disabled by default | 5.4 – 6.x |
 | [Core privacy requests](plg_system_privacyrequests/) | **Pre-release.** Standalone, opt-in no-account removal request and email confirmation through the native Core privacy lifecycle; administrators and active privacy plugins retain authorization, legal blocking and separate completion responsibility | 5.4 – 6.x |
 
 ### J2Commerce Extensions
@@ -206,6 +208,7 @@ Each extension has automated tests that run via GitHub Actions on pushes and pul
 | `moddmarcreports.yml` | DMARC Reports Dashboard Module | `mod_dmarcreports/**`, the shared files below, own workflow file |
 | `task-dmarcreports.yml` | DMARC Reports Scheduler Task | `plg_task_dmarcreports/**`, the shared files below, own workflow file |
 | `system-dmarcmtasts.yml` | DMARC Reports MTA-STS Policy | `plg_system_dmarcmtasts/**`, the shared files below, own workflow file |
+| `system-acymarchive.yml` | AcyMailing Archive Translations | `plg_system_acymarchive/**`, consumed shared files, own build/release/publish workflows |
 | `system-indexnow.yml` | IndexNow | `plg_system_indexnow/**`, consumed shared files, own build/release/publish workflows |
 | `system-privacyrequests.yml` | Core Privacy Requests | `plg_system_privacyrequests/**`, consumed shared files, own build/release/publish workflows |
 | `pkg-dmarcreports.yml` | DMARC Reports Package | `pkg_dmarcreports/**`, the shared files below, own workflow file |
@@ -348,6 +351,7 @@ Only `fix`, `feat` and `!`/`BREAKING CHANGE` trigger a bump; all other types (`d
 | `release-system-dmarcmtasts.yml` | `system-dmarcmtasts-v*` |
 | `release-system-privacyrequests.yml` | `system-privacyrequests-v*` |
 | `release-system-indexnow.yml` | `system-indexnow-v*` |
+| `release-system-acymarchive.yml` | `system-acymarchive-v*` |
 | `release-pkg-dmarcreports.yml` | `pkgdmarcreports-v*` |
 | `release-appointments.yml` | `appointments-v*` (asset `pkg_appointments_<version>.zip`) |
 | `release-importexport.yml` | `importexport-v*` |

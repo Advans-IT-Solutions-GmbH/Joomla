@@ -15,6 +15,7 @@
 | DMARC Reports Task | `plg_task_dmarcreports/` | plugin (task) | Scheduler task for automatic, continuous IMAP/TLS-RPT ingestion; reuses the component's Ingestor and locks |
 | DMARC Reports MTA-STS | `plg_system_dmarcmtasts/` | plugin (system) | Serves the generated MTA-STS policy at `/.well-known/mta-sts.txt` from the component options |
 | IndexNow | `plg_system_indexnow/` | plugin (system) | Opt-in IndexNow submissions of public article, menu item and optional J2Store/J2Commerce product URLs to a configurable endpoint (preset: shared IndexNow endpoint, maintainer-approved exception); no host or key shipped |
+| AcyMailing Archive Translations | `plg_system_acymarchive/` | plugin (system) | Lets a guest open the online view of a translated AcyMailing newsletter when the parent's campaign is visible, active and sent; takes over only that request (com_ajax) and renders it with AcyMailing's classes; reads only |
 | Core Privacy Requests | `plg_system_privacyrequests/` | plugin (system) | Opt-in account-free removal requests through native Core privacy models, administrator actions and active privacy plugins |
 | DMARC Reports Package | `pkg_dmarcreports/` | package | Bundles the component, dashboard module, task plugin and system plugin into one install/update/uninstall |
 | Appointments | `com_appointments/` | component | Self-hosted appointment scheduling (administrator and site part, booking pages, iCalendar, calendar feeds) |
@@ -130,6 +131,9 @@ Build & Test workflows trigger on push and pull request to main for their extens
 | `system-indexnow.yml` | push/PR to `main` (own extension, consumed shared files, own build/release/publish workflows), manual | Build & Test |
 | `release-system-indexnow.yml` | `workflow_dispatch` on `main` | Stage 1: version changes, first update feed, release PR |
 | `publish-system-indexnow.yml` | release PR merged; verified recovery dispatch | Stage 2: verified source, package, tag, GitHub Release |
+| `system-acymarchive.yml` | push/PR to `main` (own extension, consumed shared files, own build/release/publish workflows), manual | Build & Test |
+| `release-system-acymarchive.yml` | `workflow_dispatch` on `main` | Stage 1: version changes, first update feed, release PR |
+| `publish-system-acymarchive.yml` | release PR merged; verified recovery dispatch | Stage 2: verified source, package, tag, GitHub Release |
 | `pkg-dmarcreports.yml` | push/PR to `main` (`pkg_dmarcreports/**`, the specific `shared/build` and `shared/tests` files it uses, workflow file), manual | Build & Test |
 | `release-pkg-dmarcreports.yml` | `workflow_dispatch` | Stage 1: bump + release PR |
 | `publish-pkg-dmarcreports.yml` | release PR merged | Stage 2: package, tag, GitHub Release |

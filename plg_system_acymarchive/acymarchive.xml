@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<extension type="plugin" group="system" method="upgrade">
+    <name>PLG_SYSTEM_ACYMARCHIVE</name>
+    <element>acymarchive</element>
+    <author>Advans IT Solutions GmbH</author>
+    <creationDate>2026-12</creationDate>
+    <copyright>(C) 2026 Advans IT Solutions GmbH</copyright>
+    <license>GNU General Public License version 3 or later; see LICENSE.txt</license>
+    <version>0.1.0</version>
+    <description>PLG_SYSTEM_ACYMARCHIVE_XML_DESCRIPTION</description>
+    <namespace path="src">Advans\Plugin\System\AcymArchive</namespace>
+    <scriptfile>script.php</scriptfile>
+    <files>
+        <folder plugin="acymarchive">services</folder>
+        <folder>src</folder>
+        <folder>language</folder>
+        <filename>LICENSE.txt</filename>
+        <filename>THIRD-PARTY-NOTICES.txt</filename>
+        <filename>script.php</filename>
+    </files>
+    <updateservers>
+        <server type="extension" name="AcyMailing Archive Translations">https://raw.githubusercontent.com/Advans-IT-Solutions-GmbH/Joomla/main/plg_system_acymarchive/updates/update.xml</server>
+    </updateservers>
+    <targetplatform name="joomla" version="(5\.[4-9]|6\.[0-9])" />
+    <php_minimum>8.1</php_minimum>
+    <config>
+        <fields name="params" addfieldprefix="Advans\Plugin\System\AcymArchive\Field">
+            <fieldset name="basic">
+                <field name="help_note" type="note" class="alert alert-info" description="PLG_SYSTEM_ACYMARCHIVE_HELP_NOTE"/>
+            </fieldset>
+            <fieldset name="help" label="PLG_SYSTEM_ACYMARCHIVE_HELP_TAB">
+                <field name="helppage" type="helppage" hiddenLabel="true">
+                    <section title="PLG_SYSTEM_ACYMARCHIVE_HELP_WHAT_TITLE">
+                        <p>PLG_SYSTEM_ACYMARCHIVE_HELP_WHAT_P1</p>
+                        <p>PLG_SYSTEM_ACYMARCHIVE_HELP_WHAT_P2</p>
+                    </section>
+                    <section title="PLG_SYSTEM_ACYMARCHIVE_HELP_RULE_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_RULE_LI1</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_RULE_LI2</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_RULE_LI3</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_RULE_LI4</li>
+                        </ul>
+                        <note>PLG_SYSTEM_ACYMARCHIVE_HELP_RULE_NOTE</note>
+                    </section>
+                    <section title="PLG_SYSTEM_ACYMARCHIVE_HELP_HOW_TITLE">
+                        <p>PLG_SYSTEM_ACYMARCHIVE_HELP_HOW_P1</p>
+                        <p>PLG_SYSTEM_ACYMARCHIVE_HELP_HOW_P2</p>
+                    </section>
+                    <section title="PLG_SYSTEM_ACYMARCHIVE_HELP_SETUP_TITLE">
+                        <ol>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_SETUP_STEP1</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_SETUP_STEP2</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_SETUP_STEP3</li>
+                        </ol>
+                    </section>
+                    <section title="PLG_SYSTEM_ACYMARCHIVE_HELP_DATA_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_DATA_LI1</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_DATA_LI2</li>
+                        </ul>
+                    </section>
+                    <section title="PLG_SYSTEM_ACYMARCHIVE_HELP_PROBLEMS_TITLE">
+                        <ul>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_PROBLEMS_LI1</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_PROBLEMS_LI2</li>
+                            <li>PLG_SYSTEM_ACYMARCHIVE_HELP_PROBLEMS_LI3</li>
+                        </ul>
+                    </section>
+                </field>
+            </fieldset>
+        </fields>
+    </config>
+</extension>

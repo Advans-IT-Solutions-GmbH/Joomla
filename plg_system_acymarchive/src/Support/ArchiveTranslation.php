@@ -1,0 +1,140 @@
+<?php
+/**
+ * @package     AcyMailing Archive Translations System Plugin
+ * @subpackage  Support
+ * @copyright   (C) 2026 Advans IT Solutions GmbH <https://advans.ch>
+ * @license     GNU General Public License version 3 or later; see LICENSE.txt
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+namespace Advans\Plugin\System\AcymArchive\Support;
+
+// phpcs:disable PSR1.Files.SideEffects
+\defined('_JEXEC') or die;
+// phpcs:enable PSR1.Files.SideEffects
+
+/**
+ * The two decisions of the plugin, free of Joomla and AcyMailing so the unit tests can cover every case.
+ *
+ * 1. requestedMailId(): is this request exactly the request AcyMailing's front entry would turn into
+ *    ArchiveController::view() for one mail, made by a guest without a subscriber key? Only then the plugin
+ *    looks any further. The task is resolved the way AcyMailing resolves it (task, else layout, empty means
+ *    the default task), because a request AcyMailing would route elsewhere must stay AcyMailing's.
+ * 2. allows(): may that guest see the mail? Only if it is a translation (a mail row with a parent and a
+ *    language), has no campaign of its own, and every campaign of its parent mail is visible, active and
+ *    sent. That is AcyMailing's own online-view rule for a guest, applied to the parent. A mail with its own
+ *    campaign is left to AcyMailing, so the plugin never overrides a decision AcyMailing can make itself.
+ */
+final class ArchiveTranslation
+{
+    /**
+     * The mail id a guest asks to view online, or 0 when the request is anything else.
+     *
+     * @param   array<string, ?string>  $vars   Request variables as strings, null when the variable is not set:
+     *                                          option, ctrl, view, task, layout, defaulttask, id, userid, format.
+     *                                          ctrl, view, task, layout and defaulttask are already filtered as
+     *                                          Joomla "cmd" (as AcyMailing reads them).
+     * @param   bool                    $guest  Whether nobody is logged in.
+     */
+    public static function requestedMailId(array $vars, bool $guest): int
+    {
+        if (!$guest || ($vars['option'] ?? null) !== 'com_acym') {
+            return 0;
+        }
+
+        // Only the HTML page. Any other document format stays with AcyMailing.
+        $format = $vars['format'] ?? null;
+
+        if ($format !== null && $format !== '' && $format !== 'html') {
+            return 0;
+        }
+
+        // A subscriber key is AcyMailing's own way to open a mail online. The plugin never takes part in it.
+        if (trim((string) ($vars['userid'] ?? '')) !== '') {
+            return 0;
+        }
+
+        // AcyMailing: ctrl, else view. The controller class is looked up case-insensitively.
+        $ctrl = $vars['ctrl'] ?? $vars['view'] ?? '';
+
+        if (strtolower((string) $ctrl) !== 'archive') {
+            return 0;
+        }
+
+        // AcyMailing: task, else layout; empty means defaulttask, and empty again means the controller's
+        // default task "view". Only the exact public task "view" is the online view.
+        $task = $vars['task'] ?? $vars['layout'] ?? '';
+
+        if ($task === '') {
+            $task = (string) ($vars['defaulttask'] ?? '');
+        }
+
+        if ($task === '') {
+            $task = 'view';
+        }
+
+        if ($task !== 'view') {
+            return 0;
+        }
+
+        return self::positiveInt($vars['id'] ?? null);
+    }
+
+    /**
+     * Whether a guest may view the mail online.
+     *
+     * @param   ?array  $mail             The mail row: id, parent_id, language, and parent_found (1 when the
+     *                                    parent mail row exists). Null when there is no such mail.
+     * @param   int     $ownCampaigns     Number of campaigns that send this mail itself.
+     * @param   array   $parentCampaigns  The campaigns of the parent mail, each with visible, active and sent.
+     */
+    public static function allows(?array $mail, int $ownCampaigns, array $parentCampaigns): bool
+    {
+        if ($mail === null || $ownCampaigns !== 0 || $parentCampaigns === []) {
+            return false;
+        }
+
+        $id       = self::positiveInt($mail['id'] ?? null);
+        $parentId = self::positiveInt($mail['parent_id'] ?? null);
+
+        if ($id === 0 || $parentId === 0 || $parentId === $id || (int) ($mail['parent_found'] ?? 0) !== 1) {
+            return false;
+        }
+
+        if (trim((string) ($mail['language'] ?? '')) === '') {
+            return false;
+        }
+
+        foreach ($parentCampaigns as $campaign) {
+            if (!\is_array($campaign)) {
+                return false;
+            }
+
+            foreach (['visible', 'active', 'sent'] as $flag) {
+                if (!isset($campaign[$flag]) || (string) $campaign[$flag] !== '1') {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /** A decimal integer above zero, else 0. AcyMailing reads the id with Joomla's "int" filter. */
+    private static function positiveInt($value): int
+    {
+        if (\is_int($value)) {
+            return $value > 0 ? $value : 0;
+        }
+
+        // Leading digits only, as Joomla's filter reads "134-alias". Anything longer than an AcyMailing id can be
+        // is refused rather than cut, so the plugin never looks up another mail than the one requested.
+        if (!\is_string($value) || preg_match('/^\s*(\d+)/', $value, $match) !== 1 || \strlen(ltrim($match[1], '0')) > 10) {
+            return 0;
+        }
+
+        $number = (int) $match[1];
+
+        return $number > 0 && $number <= 2147483647 ? $number : 0;
+    }
+}

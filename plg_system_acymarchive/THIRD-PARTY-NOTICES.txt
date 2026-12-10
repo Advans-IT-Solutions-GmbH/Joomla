@@ -1,0 +1,23 @@
+Third-party notices for plg_system_acymarchive
+==============================================
+
+This file lists third-party code the plugin follows or contains, with its
+source, version and licence. Each listed licence is compatible with the
+plugin's GPL-3.0-or-later.
+
+AcyMailing archive view
+-----------------------
+
+File: src/Extension/AcymArchive.php, method render()
+
+The method repeats, for one guest request, the steps that the online view of
+AcyMailing performs after its visibility check (ArchiveController::view() in
+components/com_acym/FrontControllers/ArchiveController.php): load the archived
+copy or the mail, run the add-on replacements for a visitor, add the e-mail
+styles, metadata and page title, and call the controller's display(). It calls
+AcyMailing's own functions and classes for each step; no AcyMailing file is
+shipped with the plugin.
+
+| Product    | Version | Licence  | Source                      |
+|------------|---------|----------|-----------------------------|
+| AcyMailing | 11.1.2  | GPL-3.0  | https://www.acymailing.com/ |

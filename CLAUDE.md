@@ -42,6 +42,7 @@ Joomla/
 ├── plg_system_dmarcmtasts/     # System-Plugin: liefert die MTA-STS-Policy unter /.well-known aus
 ├── plg_system_privacyrequests/ # System-Plugin: kontolose Löschanfragen im Core-Datenschutzablauf
 ├── plg_system_indexnow/        # System-Plugin: meldet öffentliche Adressen neuer und geänderter Seiten an IndexNow
+├── plg_system_acymarchive/     # System-Plugin: Gäste öffnen übersetzte AcyMailing-Newsletter aus dem Archiv
 ├── pkg_dmarcreports/           # Paket: bündelt Komponente + Modul + Task-Plugin + System-Plugin
 ├── com_appointments/           # Komponente: selbstgehostete Terminbuchung (Admin + Website), mit Modul und Plugins
 ├── pkg_appointments/           # Paket: bündelt Komponente + Dashboard-Modul + sechs Plugins (Release-Asset)
@@ -68,7 +69,7 @@ Das vollständige Extension-Inventar einschliesslich gebündelter Plugins und ih
 **Tests** laufen Docker-basiert gegen eine echte Joomla-(+J2Commerce-)Installation. Es gibt zwei Test-Ebenen:
 
 - Integrations-/Funktionstests über die PHP-Skripte in `tests/scripts/` + `shared/tests/run-tests.sh` (das, was die CI ausführt).
-- Optionale PHPUnit-Unit-/Integrationstests dort, wo `phpunit.xml` + `composer.json` vorliegen (aktuell `plg_privacy_j2commerce` mit den Suites `Unit` und `Integration`, ausserdem `com_j2commerce_importexport`, `com_j2store_cleanup`, `plg_j2commerce_productcompare`, `com_dmarcreports`, `mod_dmarcreports`, `plg_task_dmarcreports`, `plg_system_dmarcmtasts`, `plg_system_indexnow` und `com_appointments`).
+- Optionale PHPUnit-Unit-/Integrationstests dort, wo `phpunit.xml` + `composer.json` vorliegen (aktuell `plg_privacy_j2commerce` mit den Suites `Unit` und `Integration`, ausserdem `com_j2commerce_importexport`, `com_j2store_cleanup`, `plg_j2commerce_productcompare`, `com_dmarcreports`, `mod_dmarcreports`, `plg_task_dmarcreports`, `plg_system_dmarcmtasts`, `plg_system_indexnow`, `plg_system_acymarchive` und `com_appointments`).
 
 Manche Extensions testen gegen mehrere Plattformen über parallele Test-Ordner bzw. `docker-compose.joomla6.yml` (z. B. `plg_ajax_joomlaajaxforms` mit `tests/`, `tests-j2c4/`, `tests-j2c6/`).
 
