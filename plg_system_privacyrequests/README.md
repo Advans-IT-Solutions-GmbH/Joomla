@@ -43,6 +43,8 @@ route names (for a bare menu route: the one its menu item opens) in the language
 Joomla associations link one that is published, within its publishing window, in a published
 category and visible to the visitor. A menu item is kept only if it opens exactly that target.
 Without such a version the configured target is linked in its own language, so it still opens.
+A translated target drops `catid`, so the router derives its category. A bare menu route to any
+other page opens the menu item associated in the page language with that item's own parameters.
 The address is built with the router. On a single-language site and in the administrator the
 configured route is linked unchanged.
 The linked contact service may have its own address-validation limits; publish

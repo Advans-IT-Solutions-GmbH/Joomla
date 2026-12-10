@@ -25,12 +25,15 @@ $menus = [
     41 => (object) ['language' => 'en-GB', 'link' => 'index.php?option=com_contact&view=featured'],
     50 => (object) ['language' => 'de-DE', 'link' => 'index.php?option=com_content&view=article&id=200'],
     51 => (object) ['language' => 'en-GB', 'link' => 'index.php?option=com_content&view=article&id=201'],
+    60 => (object) ['language' => 'de-DE', 'link' => 'index.php?option=com_content&view=categories&id=5'],
+    61 => (object) ['language' => 'en-GB', 'link' => 'index.php?option=com_content&view=categories&id=6'],
 ];
 $menuItem = static fn (int $id): ?object => $menus[$id] ?? null;
 $menuAssoc = static fn (int $id): array => match (true) {
     \in_array($id, [10, 11, 12], true) => ['de-DE' => 10, 'en-GB' => 11, 'fr-FR' => 12, 'it-IT' => 99],
     \in_array($id, [40, 41], true) => ['de-DE' => 40, 'en-GB' => 41],
     \in_array($id, [50, 51], true) => ['de-DE' => 50, 'en-GB' => 51],
+    \in_array($id, [60, 61], true) => ['de-DE' => 60, 'en-GB' => 61],
     default => [],
 };
 // Usable versions only: article 201 exists but cannot be opened, so it is not listed.
@@ -75,6 +78,17 @@ privacyAssert($rule('index.php?Itemid=40', 'en-GB') === 'index.php?option=com_co
     'A a menu route without an article, contact or category follows its menu association');
 privacyAssert($rule('index.php?Itemid=40', 'fr-FR') === 'index.php?option=com_contact&view=featured&Itemid=40&lang=de-DE',
     'A such a menu route without association keeps its menu item and language');
+privacyAssert($rule('index.php?Itemid=60', 'en-GB') === 'index.php?option=com_content&view=categories&id=6&Itemid=61&lang=en-GB',
+    'A a bare menu route takes the parameters of the associated menu item, not those of the configured one');
+privacyAssert($rule('index.php?option=com_content&view=categories&id=5&Itemid=60', 'en-GB')
+    === 'index.php?option=com_content&view=categories&id=6&Itemid=61&lang=en-GB',
+    'A a route that repeats its menu link is treated like a bare menu route');
+privacyAssert($rule('index.php?option=com_content&view=article&id=100&catid=3&Itemid=10', 'en-GB')
+    === 'index.php?option=com_content&view=article&id=101&Itemid=11&lang=en-GB',
+    'A a translated article drops the source catid, the router derives the category');
+privacyAssert($rule('index.php?option=com_contact&view=contact&id=8&catid=4&Itemid=30', 'fr-FR')
+    === 'index.php?option=com_contact&view=contact&id=8&catid=4&Itemid=30&lang=de-DE',
+    'A an untranslated target keeps its catid');
 privacyAssert($rule('index.php?option=com_contact&view=contact&id=8&Itemid=404', 'en-GB')
     === 'index.php?option=com_contact&view=contact&id=9&lang=en-GB',
     'A an unreachable configured menu item is dropped');

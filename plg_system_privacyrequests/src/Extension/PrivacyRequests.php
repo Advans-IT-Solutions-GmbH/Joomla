@@ -561,7 +561,9 @@ CSS;
      *  - A menu item is kept only if it opens exactly that final target in that language or in
      *    all languages (*): the configured one or its association in $tag. Otherwise the router
      *    picks one.
-     *  - A route without such a target follows only the association of its menu item.
+     *  - A route without such a target follows only the association of its menu item; a bare
+     *    menu route then takes that menu item's link, with its parameters.
+     *  - A replaced article or contact id drops catid, so the router derives the category.
      *
      * @param callable(int): ?object                           $menuItem     reachable site menu item or null
      * @param callable(int): array<string,int>                 $menuAssoc    language tag => menu item id
@@ -580,8 +582,11 @@ CSS;
         $itemId = (int) ($query['Itemid'] ?? 0);
         unset($query['Itemid']);
         $item = $itemId > 0 ? $menuItem($itemId) : null;
-        if ($query === [] && \is_object($item)) {
-            $query = self::routeQuery((string) ($item->link ?? ''));
+        $menuQuery = \is_object($item) ? self::routeQuery((string) ($item->link ?? '')) : [];
+        // Bare: the route only names the menu item, or repeats exactly what it opens.
+        $bare = $query === [] || ($menuQuery !== [] && $query == $menuQuery);
+        if ($bare && \is_object($item)) {
+            $query = $menuQuery;
         }
 
         // The menu item for the page language: the configured one or its association.
@@ -599,6 +604,10 @@ CSS;
         $target = self::target($query);
         if ($target === null) {
             if ($pageMenu > 0) {
+                if ($bare && $pageMenu !== $itemId) {
+                    // A bare route opens what the associated menu item opens, with its parameters.
+                    $query = self::routeQuery((string) ($menuItem($pageMenu)->link ?? ''));
+                }
                 $query['Itemid'] = (string) $pageMenu;
                 $lang = $tag;
             } elseif (\is_object($item)) {
@@ -616,6 +625,8 @@ CSS;
         $translated = (int) ($itemAssoc($option, $view, $id)[$tag] ?? 0);
         if ($translated > 0) {
             $query['id'] = (string) $translated;
+            // The translation may sit in another category: the router derives it from the id.
+            unset($query['catid']);
             $lang = $tag;
         } else {
             $source = (string) ($itemLanguage($option, $view, $id) ?? '');
