@@ -274,19 +274,25 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
      * session again from the stored data. The session is only written when a consent is present,
      * and not once headers were sent (PHP could not start it again for the controller).
      *
+     * Only with a valid form token, the rule of J2Commerce's CheckoutController::validateAjaxToken(),
+     * which shippingPaymentMethod() applies before it renders anything: a request without it renders
+     * no step and must not clear the shopper's consent (for example one forced by another site).
+     *
      * @param   Input     $input          Request input
      * @param   object    $session        Session with get($name, $default), remove($name) and, for
      *                                    the immediate write, close()
      * @param   Registry  $privacyParams  Params of the privacy plugin
+     * @param   string    $formToken      Expected form token name
      * @param   bool|null $headersSent    Headers already sent; null asks PHP (headers_sent())
      *
      * @return  bool  True when a consent was discarded.
      */
-    public static function discardBeforeRender(Input $input, object $session, Registry $privacyParams, ?bool $headersSent = null): bool
+    public static function discardBeforeRender(Input $input, object $session, Registry $privacyParams, string $formToken, ?bool $headersSent = null): bool
     {
         if ($input->getCmd('option', '') !== 'com_j2commerce'
             || self::resolveTask($input) !== self::TASK_RENDER
             || !(int) $privacyParams->get('show_consent_checkbox', 1)
+            || !self::hasValidToken($input, $formToken)
             || $session->get(self::SESSION_CONSENT) === null
         ) {
             return false;
@@ -443,7 +449,7 @@ class J2CommercePrivacy extends CMSPlugin implements SubscriberInterface
 
         if ($task === self::TASK_RENDER) {
             try {
-                self::discardBeforeRender($input, $app->getSession(), $privacyParams);
+                self::discardBeforeRender($input, $app->getSession(), $privacyParams, Session::getFormToken());
             } catch (\Throwable $e) {
                 Log::add('Consent could not be discarded before rendering the shipping & payment step: ' . $e->getMessage(), Log::WARNING, 'plg_system_j2commerceprivacy');
             }

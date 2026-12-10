@@ -611,8 +611,8 @@ class ConsentLoggingTest
         // session is written at once (J2Commerce 6.7 and later end a render request's session
         // without saving it).
         $render    = ['option' => 'com_j2commerce', 'task' => 'checkout.shippingPaymentMethod'];
-        $discard   = fn (array $query, ConsentTestSession $session, Registry $params, bool $headersSent = false): bool =>
-            J2CommercePrivacy::discardBeforeRender($this->request($query), $session, $params, $headersSent);
+        $discard   = fn (array $query, ConsentTestSession $session, Registry $params, bool $headersSent = false, ?array $post = null, array $server = []): bool =>
+            J2CommercePrivacy::discardBeforeRender($this->request($query, $post ?? $token, 'POST', $server), $session, $params, self::FORM_TOKEN, $headersSent);
         $consented = static function () use ($cart): ConsentTestSession {
             $session = new ConsentTestSession();
             $session->set(J2CommercePrivacy::SESSION_CONSENT, ['cart' => $cart, 'at' => time()]);
@@ -641,6 +641,17 @@ class ConsentLoggingTest
         $session = $consented();
         $this->test('Render: after headers were sent the consent is discarded without closing the session',
             $discard($render, $session, $required, true) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null && $session->closed === 0);
+
+        $session = $consented();
+        $this->test('Render: the form token in the X-CSRF-Token header is accepted like J2Commerce does',
+            $discard($render, $session, $required, false, [], ['HTTP_X_CSRF_TOKEN' => self::FORM_TOKEN]) && $session->get(J2CommercePrivacy::SESSION_CONSENT) === null);
+
+        foreach (['no form token' => [], 'a wrong form token' => ['0123456789abcdef0123456789abcdef' => '1']] as $label => $post) {
+            $session = $consented();
+            $this->test("Render: a request with $label (J2Commerce renders nothing) keeps the consent",
+                !$discard($render, $session, $required, false, $post)
+                && $session->get(J2CommercePrivacy::SESSION_CONSENT) !== null && $session->closed === 0);
+        }
 
         $session = new ConsentTestSession();
         $this->test('Render: without a consent the session is not written',
