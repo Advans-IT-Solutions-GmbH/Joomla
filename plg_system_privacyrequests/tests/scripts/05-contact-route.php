@@ -195,6 +195,15 @@ try {
     privacyAssert(!isset($tree['en-GB']), 'B a version below an unpublished parent category is never linked');
     $db->setQuery('UPDATE #__categories SET published = 1 WHERE id = ' . $parent)->execute();
     $open = $lookup->invoke($plugin, 'com_content', 'article', $fr2);
+    if (($open['en-GB'] ?? 0) !== $en2) {
+        // Diagnostics: the synthetic article, its category path and the lookup result.
+        echo json_encode([
+            'open' => $open,
+            'article' => $db->setQuery('SELECT id, catid, state, access, language, publish_up, publish_down FROM #__content WHERE id = ' . $en2)->loadAssoc(),
+            'path' => $db->setQuery('SELECT anc.id, anc.extension, anc.lft, anc.rgt, anc.published, anc.access FROM #__categories AS anc'
+                . ' JOIN #__categories AS node ON node.id = ' . $child . ' WHERE anc.lft <= node.lft AND anc.rgt >= node.rgt')->loadAssocList(),
+        ]) . "\n";
+    }
     privacyAssert(($open['en-GB'] ?? 0) === $en2, 'B once the parent is published the version is linked again');
 } finally {
     $db->setQuery('DELETE FROM #__associations WHERE ' . $db->quoteName('key') . ' IN ('
