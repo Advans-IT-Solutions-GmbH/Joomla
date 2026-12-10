@@ -80,7 +80,7 @@ $created = [];
 $key = md5('privacy-contact-route-' . $stamp);
 
 try {
-    $article = static function (string $language, int $state) use ($factory, $stamp, &$created): int {
+    $article = static function (string $language, int $state, ?string $publishDown = null) use ($factory, $stamp, &$created): int {
         $table = $factory->createTable('Article', 'Administrator');
         $ok = $table->save([
             'title' => "Privacy contact $language $stamp",
@@ -90,6 +90,9 @@ try {
             'state' => $state,
             'access' => 1,
             'language' => $language,
+            // Both ends set: the table swaps a publish_down that lies before publish_up.
+            'publish_up' => $publishDown === null ? null : '2000-01-01 00:00:00',
+            'publish_down' => $publishDown,
         ]);
         if (!$ok) {
             throw new RuntimeException('Cannot create a synthetic article.');
@@ -101,24 +104,30 @@ try {
     $de = $article('de-DE', 1);
     $en = $article('en-GB', 1);
     $fr = $article('fr-FR', 0);
-    foreach ([$de, $en, $fr] as $id) {
-        $db->insertObject('#__associations', (object) ['id' => $id, 'context' => 'com_content.item', 'key' => $key]);
+    $it = $article('it-IT', 1, '2001-01-01 00:00:00');
+    foreach ([$de, $en, $fr, $it] as $id) {
+        $row = (object) ['id' => $id, 'context' => 'com_content.item', 'key' => $key];
+        $db->insertObject('#__associations', $row);
     }
 
     $found = $lookup->invoke($plugin, 'com_content', 'article', $de);
     privacyAssert(($found['en-GB'] ?? 0) === $en, 'B the published English version is found');
     privacyAssert(!isset($found['fr-FR']), 'B an unpublished version is never linked');
+    privacyAssert(!isset($found['it-IT']), 'B an expired version (publish_down in the past) is never linked');
     privacyAssert(!isset($found['de-DE']), 'B the item itself is not its own association');
     privacyAssert($lookup->invoke($plugin, 'com_content', 'featured', $de) === [], 'B other views are not resolved');
     privacyAssert($lookup->invoke($plugin, 'com_users', 'login', $de) === [], 'B other components are not resolved');
 
     $db->setQuery('UPDATE #__content SET access = 3 WHERE id = ' . $en)->execute();
-    $guest = $lookup->invoke($plugin, 'com_content', 'article', $de);
+    // Another source id: Associations::getAssociations() caches per source id and conditions.
+    $guest = $lookup->invoke($plugin, 'com_content', 'article', $fr);
+    privacyAssert(($guest['de-DE'] ?? 0) === $de, 'B the lookup from another version finds the published German one');
     privacyAssert(!isset($guest['en-GB']), 'B a version the visitor may not view is never linked');
 } finally {
     $db->setQuery('DELETE FROM #__associations WHERE ' . $db->quoteName('key') . ' = ' . $db->quote($key))->execute();
-    if ($created !== []) {
-        $db->setQuery('DELETE FROM #__content WHERE id IN (' . implode(',', array_map('intval', $created)) . ')')->execute();
+    foreach ($created as $id) {
+        // Through the table, so the asset row of the article goes too.
+        $factory->createTable('Article', 'Administrator')->delete($id);
     }
 }
 

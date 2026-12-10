@@ -518,14 +518,20 @@ CSS;
                 fn (int $id): array => self::menuAssociations($id),
                 fn (string $option, string $view, int $id): array => $this->itemAssociations($option, $view, $id)
             );
-            $url = Route::link('site', $localised, false, Route::TLS_IGNORE, true);
+            // Relative path from the router, host from Uri::root() like the fallback: an absolute
+            // Route::link() would take the host from the request (Host header), not from live_site.
+            $path = Route::link('site', $localised, false, Route::TLS_IGNORE, false);
         } catch (\Throwable $e) {
             Log::add('Privacy contact route could not be localised: ' . $e->getMessage(), Log::WARNING, 'plg_system_privacyrequests');
 
             return $fallback;
         }
 
-        return \is_string($url) && $url !== '' ? $url : $fallback;
+        if (!\is_string($path) || !str_starts_with($path, '/') || str_starts_with($path, '//')) {
+            return $fallback;
+        }
+
+        return Uri::getInstance(Uri::root())->toString(['scheme', 'user', 'pass', 'host', 'port']) . $path;
     }
 
     /**
@@ -632,16 +638,17 @@ CSS;
             return [];
         }
 
-        $associations = Associations::getAssociations(
-            $option,
-            $table,
-            $context,
-            $id,
-            'id',
-            'alias',
-            $cat,
-            ['c2.' . $state . ' = 1', 'c2.access IN (' . $levels . ')']
-        );
+        $clauses = ['c2.' . $state . ' = 1', 'c2.access IN (' . $levels . ')'];
+        if ($cat !== '') {
+            // Articles and contacts: within their publishing window and in a published category.
+            $db = $this->getDatabase();
+            $now = $db->quote(\Joomla\CMS\Factory::getDate()->toSql());
+            $clauses[] = '(c2.publish_up IS NULL OR c2.publish_up <= ' . $now . ')';
+            $clauses[] = '(c2.publish_down IS NULL OR c2.publish_down > ' . $now . ')';
+            $clauses[] = 'ca.published = 1';
+        }
+
+        $associations = Associations::getAssociations($option, $table, $context, $id, 'id', 'alias', $cat, $clauses);
         $out = [];
         foreach ($associations as $tag => $item) {
             $out[(string) $tag] = (int) ($item->id ?? 0);
