@@ -182,6 +182,9 @@ try {
     };
     $parent = $category(1, 0);
     $child = $category($parent, 1);
+    // Saving below an unpublished parent stores the child unpublished too: set the states directly.
+    $db->setQuery('UPDATE #__categories SET published = 0 WHERE id = ' . $parent)->execute();
+    $db->setQuery('UPDATE #__categories SET published = 1 WHERE id = ' . $child)->execute();
     $key2 = $key . '-tree';
     $de2 = $article('de-DE', 1);
     $en2 = $article('en-GB', 1, null, $child);
@@ -195,7 +198,39 @@ try {
     privacyAssert(!isset($tree['en-GB']), 'B a version below an unpublished parent category is never linked');
     $db->setQuery('UPDATE #__categories SET published = 1 WHERE id = ' . $parent)->execute();
     $open = $lookup->invoke($plugin, 'com_content', 'article', $fr2);
+    if (($open['en-GB'] ?? 0) !== $en2) {
+        // Diagnostics: the synthetic article, its category path and the lookup result.
+        echo json_encode([
+            'open' => $open,
+            'article' => $db->setQuery('SELECT id, catid, state, access, language, publish_up, publish_down FROM #__content WHERE id = ' . $en2)->loadAssoc(),
+            'path' => $db->setQuery('SELECT anc.id, anc.extension, anc.lft, anc.rgt, anc.published, anc.access FROM #__categories AS anc'
+                . ' JOIN #__categories AS node ON node.id = ' . $child . ' WHERE anc.lft <= node.lft AND anc.rgt >= node.rgt')->loadAssocList(),
+        ]) . "\n";
+    }
     privacyAssert(($open['en-GB'] ?? 0) === $en2, 'B once the parent is published the version is linked again');
+
+    // Each further case looks up from a fresh source id: Associations caches per source id.
+    $source = static function (string $language) use ($article, $db, $key2): int {
+        $id = $article($language, 1);
+        $row = (object) ['id' => $id, 'context' => 'com_content.item', 'key' => md5($key2)];
+        $db->insertObject('#__associations', $row);
+
+        return $id;
+    };
+    $parentState = static function (int $published, string $extension = 'com_content') use ($db, $parent): void {
+        $db->setQuery('UPDATE #__categories SET published = ' . $published . ', extension = '
+            . $db->quote($extension) . ' WHERE id = ' . $parent)->execute();
+    };
+    $parentState(2);
+    $archived = $lookup->invoke($plugin, 'com_content', 'article', $source('it-IT'));
+    privacyAssert(($archived['en-GB'] ?? 0) === $en2, 'B an archived parent category does not hide the version (as in core)');
+    $parentState(-2);
+    $trashed = $lookup->invoke($plugin, 'com_content', 'article', $source('es-ES'));
+    privacyAssert(!isset($trashed['en-GB']), 'B a trashed parent category hides the version');
+    $parentState(0, 'com_contact');
+    $foreign = $lookup->invoke($plugin, 'com_content', 'article', $source('nl-NL'));
+    privacyAssert(($foreign['en-GB'] ?? 0) === $en2, 'B an unpublished enclosing category of another extension does not hide the version');
+    $parentState(1);
 } finally {
     $db->setQuery('DELETE FROM #__associations WHERE ' . $db->quoteName('key') . ' IN ('
         . $db->quote($key) . ', ' . $db->quote(md5($key . '-tree')) . ')')->execute();
