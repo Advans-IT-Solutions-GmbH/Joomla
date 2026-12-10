@@ -32,7 +32,7 @@ final class ArchiveTranslationTest extends TestCase
 
     private static function translation(array $override = []): array
     {
-        return array_merge(['id' => '501', 'parent_id' => '500', 'language' => 'en-GB', 'parent_found' => '1'], $override);
+        return array_merge(['id' => '501', 'parent_id' => '500', 'language' => 'en-GB', 'parent_language' => 'de-DE', 'parent_found' => '1'], $override);
     }
 
     private static function published(array $override = []): array
@@ -165,6 +165,8 @@ final class ArchiveTranslationTest extends TestCase
             'no language'                => [self::translation(['language' => ''])],
             'blank language'             => [self::translation(['language' => ' '])],
             'language null'              => [self::translation(['language' => null])],
+            'A/B version, parent language' => [self::translation(['language' => 'de-DE'])],
+            'same language, other case'  => [self::translation(['language' => 'DE-de'])],
             'mail id missing'            => [self::translation(['id' => null])],
         ];
     }

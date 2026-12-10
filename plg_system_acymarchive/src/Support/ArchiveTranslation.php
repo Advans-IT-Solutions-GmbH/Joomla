@@ -21,8 +21,10 @@ namespace Advans\Plugin\System\AcymArchive\Support;
  *    looks any further. The task is resolved the way AcyMailing resolves it (task, else layout, empty means
  *    the default task), because a request AcyMailing would route elsewhere must stay AcyMailing's.
  * 2. allows(): may that guest see the mail? Only if it is a translation (a mail row with a parent and a
- *    language), has no campaign of its own, and every campaign of its parent mail is visible, active and
- *    sent. That is AcyMailing's own online-view rule for a guest, applied to the parent. A mail with its own
+ *    language other than the parent's), has no campaign of its own, and every campaign of its parent mail is
+ *    visible, active and sent. That is AcyMailing's online-view rule for a guest, applied to the parent (where
+ *    AcyMailing looks at one campaign row, the plugin requires all of them, so it is never less strict). An
+ *    A/B test version also carries a parent, but keeps the parent's language, so it is refused. A mail with its own
  *    campaign is left to AcyMailing, so the plugin never overrides a decision AcyMailing can make itself.
  */
 final class ArchiveTranslation
@@ -84,8 +86,9 @@ final class ArchiveTranslation
     /**
      * Whether a guest may view the mail online.
      *
-     * @param   ?array  $mail             The mail row: id, parent_id, language, and parent_found (1 when the
-     *                                    parent mail row exists). Null when there is no such mail.
+     * @param   ?array  $mail             The mail row: id, parent_id, language, parent_language, and
+     *                                    parent_found (1 when the parent mail row exists). Null when there is
+     *                                    no such mail.
      * @param   int     $ownCampaigns     Number of campaigns that send this mail itself.
      * @param   array   $parentCampaigns  The campaigns of the parent mail, each with visible, active and sent.
      */
@@ -102,7 +105,11 @@ final class ArchiveTranslation
             return false;
         }
 
-        if (trim((string) ($mail['language'] ?? '')) === '') {
+        // A translation has its own language. AcyMailing's A/B test versions are children of the same mail
+        // but keep the parent's language; they are not translations and stay AcyMailing's decision.
+        $language = strtolower(trim((string) ($mail['language'] ?? '')));
+
+        if ($language === '' || $language === strtolower(trim((string) ($mail['parent_language'] ?? '')))) {
             return false;
         }
 

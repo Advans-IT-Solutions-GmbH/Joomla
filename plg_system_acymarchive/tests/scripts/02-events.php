@@ -158,13 +158,15 @@ try {
         [61, 60, 'en-GB', 'Translation of a partly unsent original'],
         [70, null, 'de-DE', 'Original three'],
         [71, 70, '', 'Child without language'],
+        [80, null, 'de-DE', 'Original with an A/B test'],
+        [81, 80, 'de-DE', 'A/B test version'],
     ];
     foreach ($mails as [$id, $parent, $language, $subject]) {
         $db->setQuery('INSERT INTO #__acym_mail (id, parent_id, language, subject, body) VALUES ('
             . (int) $id . ', ' . ($parent === null ? 'NULL' : (int) $parent) . ', ' . $db->quote($language) . ', '
             . $db->quote($subject) . ', ' . $db->quote('<p>Hello {subscriber:name}, body of ' . $id . '</p>') . ')')->execute();
     }
-    foreach ([[10, 1, 1, 1], [20, 1, 0, 0], [40, 1, 1, 1], [41, 0, 1, 1], [999, 1, 1, 1], [60, 1, 1, 1], [60, 1, 1, 0], [70, 1, 1, 1]]
+    foreach ([[10, 1, 1, 1], [20, 1, 0, 0], [40, 1, 1, 1], [41, 0, 1, 1], [999, 1, 1, 1], [60, 1, 1, 1], [60, 1, 1, 0], [70, 1, 1, 1], [80, 1, 1, 1]]
         as [$mailId, $visible, $active, $sent]) {
         $db->setQuery("INSERT INTO #__acym_campaign (mail_id, visible, active, sent) VALUES ($mailId, $visible, $active, $sent)")->execute();
     }
@@ -205,6 +207,7 @@ try {
         'a translation whose parent row is missing'      => $archive + ['id' => '50'],
         'a translation of a partly unsent original'      => $archive + ['id' => '61'],
         'a child without language'                       => $archive + ['id' => '71'],
+        'an A/B test version in the parent language'     => $archive + ['id' => '81'],
         'a mail that does not exist'                     => $archive + ['id' => '99999'],
         'no id'                                          => $archive,
         'a negative id'                                  => $archive + ['id' => '-11'],

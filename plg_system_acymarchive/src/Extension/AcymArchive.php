@@ -132,7 +132,14 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $html = $this->render($mailId);
+        try {
+            $html = $this->render($mailId);
+        } catch (\Throwable $e) {
+            // Never show AcyMailing's or the database's error text to a guest: log it and answer 404.
+            $this->log('Rendering mail ' . $mailId . ' failed: ' . $e->getMessage(), Log::WARNING);
+
+            throw new \RuntimeException($this->getApplication()->getLanguage()->_('JERROR_PAGE_NOT_FOUND'), 404);
+        }
 
         if (method_exists($event, 'addResult')) {
             $event->addResult($html);
@@ -287,6 +294,7 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
                 $db->quoteName('m.id'),
                 $db->quoteName('m.parent_id'),
                 $db->quoteName('m.language'),
+                $db->quoteName('p.language', 'parent_language'),
                 'CASE WHEN ' . $db->quoteName('p.id') . ' IS NULL THEN 0 ELSE 1 END AS ' . $db->quoteName('parent_found'),
             ])
             ->from($db->quoteName('#__acym_mail', 'm'))

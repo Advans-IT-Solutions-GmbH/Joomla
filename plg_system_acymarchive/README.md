@@ -58,10 +58,11 @@ AcyMailing's own classes:
    (else `view`) that AcyMailing resolves to its archive controller (`archive` or `Archive`; AcyMailing
    finds no controller for other spellings), task `task` (else `layout`, empty means `defaulttask`, empty again
    means `view`) exactly `view`, a positive `id` (read like Joomla's `int` filter), HTML document format, no `userid` subscriber key, and
-   a guest. It then reads, with projections only, the mail row (`id`, `parent_id`, `language`, whether
-   the parent row exists), the campaigns of the mail itself and the campaigns of the parent
-   (`visible`, `active`, `sent`). The mail is handed over only if it is a translation (parent and
-   language set), has **no campaign of its own** and **every** campaign of the parent is visible,
+   a guest. It then reads, with projections only, the mail row (`id`, `parent_id`, `language`, the parent's
+   language, whether the parent row exists), the campaigns of the mail itself and the campaigns of the parent
+   (`visible`, `active`, `sent`). The mail is handed over only if it is a translation (parent set and a
+   language other than the parent's; AcyMailing's A/B test versions keep the parent's language and are
+   left alone), has **no campaign of its own** and **every** campaign of the parent is visible,
    active and sent (`src/Support/ArchiveTranslation.php`). Then the request is handed to `com_ajax`
    (`plugin=acymarchive&group=system&format=html`). Joomla checks the access level of the menu item
    after `onAfterRoute`, exactly as before. The address in the browser stays the same.
@@ -163,7 +164,7 @@ nothing and stores nothing. A read error is logged (exception class only) to
   non-numeric, overlong and array ids, subscriber keys, other document formats, logged-in users) and
   the visibility rule (published, hidden, inactive, unsent, missing flags, two campaigns of which one
   is not public, no campaign, a mail with its own campaign, a missing parent row, a mail that is its
-  own parent, an empty language).
+  own parent, an empty language, an A/B test version in the parent's language).
 - `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation leaves the
   plugin disabled and creates no AcyMailing table; against a synthetic stand-in for AcyMailing (its
   two tables, an enabled `com_acym` row, a front entry that answers like the archive view and the
