@@ -35,8 +35,9 @@ use Joomla\Event\SubscriberInterface;
  * never of a guest. The plugin therefore takes over exactly this one request and nothing else:
  *
  * 1. onAfterRoute (lowest priority, after every other system plugin has seen the request): a guest without a
- *    subscriber key asks AcyMailing for the online view of a translation; the translation has no campaign of
- *    its own; every campaign of its parent mail is visible, active and sent (ArchiveTranslation::allows()).
+ *    subscriber key asks AcyMailing for the online view of a translation (another language than its parent,
+ *    same type); the translation has no campaign of its own; every campaign of its parent mail is visible,
+ *    active and sent and holds no A/B test (ArchiveTranslation::allows()).
  *    Only then the request is handed to com_ajax with this plugin as its handler. Joomla checks the access
  *    of the menu item after onAfterRoute, as before. Every other request is left untouched.
  * 2. onAjaxAcymarchive: renders the translation the way ArchiveController::view() 11.1 does after its check,
@@ -145,9 +146,12 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
         try {
             $html = $this->render($mailId);
         } catch (\Throwable $e) {
-            // Never show AcyMailing's or the database's error text to a guest: log it and answer 404.
-            // Class and code only: the message may hold database text, and a guest can repeat the request.
-            $this->log('Rendering mail ' . $mailId . ' failed: ' . \get_class($e) . ' (' . $e->getCode() . ')', Log::WARNING);
+            // Never show AcyMailing's or the database's error text to a guest: answer 404.
+            // Class and code only: the message may hold database text. Only with site debugging on, because a
+            // guest can repeat a failing request and must not be able to grow the log.
+            if (\defined('JDEBUG') && JDEBUG) {
+                $this->log('Rendering mail ' . $mailId . ' failed: ' . \get_class($e) . ' (' . $e->getCode() . ')', Log::WARNING);
+            }
 
             throw new \RuntimeException($this->getApplication()->getLanguage()->_('JERROR_PAGE_NOT_FOUND'), 404);
         }

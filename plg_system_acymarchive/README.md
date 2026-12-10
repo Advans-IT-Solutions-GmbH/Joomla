@@ -59,11 +59,12 @@ AcyMailing's own classes:
    finds no controller for other spellings), task `task` (else `layout`, empty means `defaulttask`, empty again
    means `view`) exactly `view`, a positive `id` (read like Joomla's `int` filter), HTML document format, no `userid` subscriber key, and
    a guest. It then reads, with projections only, the mail row (`id`, `parent_id`, `language`, the parent's
-   language, whether the parent row exists), the campaigns of the mail itself and the campaigns of the parent
-   (`visible`, `active`, `sent`). The mail is handed over only if it is a translation (parent set and a
-   language other than the parent's; AcyMailing's A/B test versions keep the parent's language and are
-   left alone), has **no campaign of its own** and **every** campaign of the parent is visible,
-   active and sent (`src/Support/ArchiveTranslation.php`). Then the request is handed to `com_ajax`
+   language, both types, whether the parent row exists), the campaigns of the mail itself and the campaigns
+   of the parent (`visible`, `active`, `sent`, `sending_params`). The mail is handed over only if it is a
+   translation (parent set, a language other than the parent's and the parent's type; AcyMailing's A/B
+   test versions keep the parent's language and are left alone), has **no campaign of its own** and
+   **every** campaign of the parent is visible, active and sent and holds no A/B test
+   (`src/Support/ArchiveTranslation.php`). Then the request is handed to `com_ajax`
    (`plugin=acymarchive&group=system&format=html`). Joomla checks the access level of the menu item
    after `onAfterRoute`, exactly as before. The address in the browser stays the same.
 2. **`onAjaxAcymarchive`** renders the translation the way `ArchiveController::view()` 11.1 does after
@@ -144,9 +145,10 @@ The plugin reads `#__acym_mail` (`id`, `parent_id`, `language`, `type`) and `#__
 (`visible`, `active`, `sent`, `sending_params`); to render it uses AcyMailing's own classes, which read the
 archived copy in `#__acym_mail_archive` and run AcyMailing's content add-ons as for the original. It loads the mail as a test load, so unlike a normal `MailerHelper::load()` no
 archived copy is written to `#__acym_mail_archive`. It writes no AcyMailing data, changes no campaign, list or subscriber, sends
-nothing and stores nothing. Read and render errors are logged (exception class and code only) to
-`plg_system_acymarchive.php`. After a read error the request is left to AcyMailing; after a render error
-the guest gets a plain 404 from `com_ajax`.
+nothing and stores nothing. Read errors are logged (exception class only) to
+`plg_system_acymarchive.php` and the request is left to AcyMailing. After a render error the guest gets
+a plain 404 from `com_ajax`; the error (class and code) is logged only while Joomla's debug mode is on,
+so a guest repeating a failing request cannot grow the log.
 
 ## Limits
 
@@ -170,7 +172,8 @@ the guest gets a plain 404 from `com_ajax`.
   non-numeric, overlong and array ids, subscriber keys, other document formats, logged-in users) and
   the visibility rule (published, hidden, inactive, unsent, missing flags, two campaigns of which one
   is not public, no campaign, a mail with its own campaign, a missing parent row, a mail that is its
-  own parent, an empty language, an A/B test version in the parent's language).
+  own parent, an empty language, an A/B test version in the parent's language, a parent campaign
+  with an A/B test or unreadable sending parameters, a type other than the parent's).
 - `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation leaves the
   plugin disabled and creates no AcyMailing table; against a synthetic stand-in for AcyMailing (its
   mail, campaign and archive tables, an enabled `com_acym` row, a front entry that answers like the archive view and the

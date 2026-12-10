@@ -21,8 +21,8 @@ namespace Advans\Plugin\System\AcymArchive\Support;
  *    looks any further. The task is resolved the way AcyMailing resolves it (task, else layout, empty means
  *    the default task), because a request AcyMailing would route elsewhere must stay AcyMailing's.
  * 2. allows(): may that guest see the mail? Only if it is a translation (a mail row with a parent and a
- *    language other than the parent's), has no campaign of its own, and every campaign of its parent mail is
- *    visible, active and sent. That is AcyMailing's online-view rule for a guest, applied to the parent (where
+ *    language other than the parent's, of the parent's type), has no campaign of its own, and every campaign of
+ *    its parent mail is visible, active and sent and holds no A/B test. That is AcyMailing's online-view rule for a guest, applied to the parent (where
  *    AcyMailing looks at one campaign row, the plugin requires all of them, so it is never less strict). An
  *    A/B test version also carries a parent, but keeps the parent's language, so it is refused. A mail with its own
  *    campaign is left to AcyMailing, so the plugin never overrides a decision AcyMailing can make itself.
