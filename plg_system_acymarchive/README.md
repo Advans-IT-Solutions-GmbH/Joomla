@@ -140,8 +140,9 @@ Uninstalling removes the plugin and its update server. The log
 
 ## Data and privacy
 
-The plugin reads `#__acym_mail` (`id`, `parent_id`, `language`) and `#__acym_campaign` (`visible`,
-`active`, `sent`). It loads the mail as a test load, so unlike a normal `MailerHelper::load()` no
+The plugin reads `#__acym_mail` (`id`, `parent_id`, `language`, `type`) and `#__acym_campaign`
+(`visible`, `active`, `sent`, `sending_params`); to render it uses AcyMailing's own classes, which read the
+archived copy in `#__acym_mail_archive` and run AcyMailing's content add-ons as for the original. It loads the mail as a test load, so unlike a normal `MailerHelper::load()` no
 archived copy is written to `#__acym_mail_archive`. It writes no AcyMailing data, changes no campaign, list or subscriber, sends
 nothing and stores nothing. A read error is logged (exception class only) to
 `plg_system_acymarchive.php`, and the request is then left to AcyMailing.
@@ -153,6 +154,10 @@ nothing and stores nothing. A read error is logged (exception class only) to
   the plugin is adjusted. If the AcyMailing classes it uses are missing, the request answers 404.
 - Only the guest case without a subscriber key is covered. A subscriber who opens a translation from
   a link with `userid` gets AcyMailing's own decision, unchanged, even when the key is stale.
+- The page is served through `com_ajax`, so the template sees `option=com_ajax` (for example the body
+  class `option-com_ajax` in Cassiopeia). CSS that targets AcyMailing's archive page by component class
+  does not apply to translation pages.
+- If rendering fails, the guest gets a plain 404 answer from `com_ajax` (not the site's error page).
 - SEF addresses work as AcyMailing routes them (`/component/acym/archive/<id>-<alias>`), because the
   plugin reads the variables after Joomla's router.
 

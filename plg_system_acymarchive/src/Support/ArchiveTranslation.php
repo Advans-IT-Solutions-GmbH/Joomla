@@ -92,7 +92,8 @@ final class ArchiveTranslation
      *                                    parent_type, and parent_found (1 when the parent mail row exists). Null when there is
      *                                    no such mail.
      * @param   int     $ownCampaigns     Number of campaigns that send this mail itself.
-     * @param   array   $parentCampaigns  The campaigns of the parent mail, each with visible, active and sent.
+     * @param   array   $parentCampaigns  The campaigns of the parent mail, each with visible, active, sent and
+     *                                    sending_params (JSON).
      */
     public static function allows(?array $mail, int $ownCampaigns, array $parentCampaigns): bool
     {
@@ -130,9 +131,36 @@ final class ArchiveTranslation
                     return false;
                 }
             }
+
+            // AcyMailing keeps the versions of an A/B test in the campaign's sending parameters ("abtest"). A
+            // campaign has either A/B versions or translations, so its children are never shown when it has a test,
+            // even if the parent's language changed later. Unreadable parameters count as a test.
+            if (!self::withoutAbTest($campaign['sending_params'] ?? null)) {
+                return false;
+            }
         }
 
         return true;
+    }
+
+    /** True when a campaign's sending parameters (JSON) hold no A/B test. */
+    private static function withoutAbTest($params): bool
+    {
+        if ($params === null || (\is_string($params) && trim($params) === '')) {
+            return true;
+        }
+
+        if (!\is_string($params)) {
+            return false;
+        }
+
+        $decoded = json_decode($params, true);
+
+        if ($decoded === null && strtolower(trim($params)) === 'null') {
+            return true;
+        }
+
+        return \is_array($decoded) && empty($decoded['abtest']);
     }
 
     /** A decimal integer above zero, else 0. AcyMailing reads the id with Joomla's "int" filter. */

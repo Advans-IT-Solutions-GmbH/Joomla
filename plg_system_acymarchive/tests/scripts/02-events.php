@@ -142,7 +142,8 @@ try {
         . ' subject VARCHAR(255) NOT NULL DEFAULT \'\', body TEXT NULL)')->execute();
     $db->setQuery('CREATE TABLE #__acym_mail_archive (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, mail_id INT NOT NULL)')->execute();
     $db->setQuery('CREATE TABLE #__acym_campaign (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, mail_id INT NOT NULL,'
-        . ' visible TINYINT NOT NULL DEFAULT 1, active TINYINT NOT NULL DEFAULT 1, sent TINYINT NOT NULL DEFAULT 0)')->execute();
+        . ' visible TINYINT NOT NULL DEFAULT 1, active TINYINT NOT NULL DEFAULT 1, sent TINYINT NOT NULL DEFAULT 0,'
+        . ' sending_params TEXT NULL)')->execute();
     $mails = [
         [10, null, 'de-DE', 'Synthetic original'],
         [11, 10, 'en-GB', 'Synthetic translation EN'],
@@ -160,16 +161,19 @@ try {
         [71, 70, '', 'Child without language'],
         [80, null, 'de-DE', 'Original with an A/B test'],
         [81, 80, 'de-DE', 'A/B test version'],
+        [90, null, 'de-DE', 'Original with an A/B test, language changed later'],
+        [91, 90, 'en-GB', 'A/B test version in another language'],
     ];
     foreach ($mails as [$id, $parent, $language, $subject]) {
         $db->setQuery('INSERT INTO #__acym_mail (id, parent_id, language, subject, body) VALUES ('
             . (int) $id . ', ' . ($parent === null ? 'NULL' : (int) $parent) . ', ' . $db->quote($language) . ', '
             . $db->quote($subject) . ', ' . $db->quote('<p>Hello {subscriber:name}, body of ' . $id . '</p>') . ')')->execute();
     }
-    foreach ([[10, 1, 1, 1], [20, 1, 0, 0], [40, 1, 1, 1], [41, 0, 1, 1], [999, 1, 1, 1], [60, 1, 1, 1], [60, 1, 1, 0], [70, 1, 1, 1], [80, 1, 1, 1]]
+    foreach ([[10, 1, 1, 1], [20, 1, 0, 0], [40, 1, 1, 1], [41, 0, 1, 1], [999, 1, 1, 1], [60, 1, 1, 1], [60, 1, 1, 0], [70, 1, 1, 1], [80, 1, 1, 1], [90, 1, 1, 1]]
         as [$mailId, $visible, $active, $sent]) {
         $db->setQuery("INSERT INTO #__acym_campaign (mail_id, visible, active, sent) VALUES ($mailId, $visible, $active, $sent)")->execute();
     }
+    $db->setQuery('UPDATE #__acym_campaign SET sending_params = ' . $db->quote('{"abtest":{"B":91}}') . ' WHERE mail_id = 90')->execute();
 
     acymarchiveAssert($request($archive + ['id' => '11']) === 'com_acym', 'Without an enabled com_acym extension the request stays with com_acym');
 
@@ -202,7 +206,10 @@ try {
     $left = [
         'the original itself (AcyMailing shows it)'      => $archive + ['id' => '10'],
         'a translation of a draft'                       => $archive + ['id' => '21'],
-        'a translation of a notification'                => $archive + ['id' => '31'],
+        'a translation of a mail without campaign'       => $archive + ['id' => '31'],
+        'an A/B test version in another language'        => $archive + ['id' => '91'],
+        'a controller array next to view'                => ['option' => 'com_acym', 'ctrl' => ['x'], 'view' => 'archive', 'task' => 'view', 'id' => '11'],
+        'a task array next to layout'                    => ['option' => 'com_acym', 'ctrl' => 'archive', 'task' => ['x'], 'layout' => 'view', 'id' => '11'],
         'a translation with its own hidden campaign'     => $archive + ['id' => '41'],
         'a translation whose parent row is missing'      => $archive + ['id' => '50'],
         'a translation of a partly unsent original'      => $archive + ['id' => '61'],
@@ -279,7 +286,7 @@ try {
     [$status, $body] = $get($view(10));
     acymarchiveAssert($status === 200 && str_contains($body, 'Stub original'), 'The original is still served by AcyMailing');
 
-    foreach ([21 => 'a draft', 31 => 'a notification', 41 => 'its own hidden campaign', 50 => 'a missing parent row',
+    foreach ([21 => 'a draft', 31 => 'a mail without campaign', 41 => 'its own hidden campaign', 50 => 'a missing parent row',
         61 => 'a partly unsent original', 71 => 'no language', 99999 => 'a mail that does not exist'] as $id => $label) {
         [$status, $body] = $get($view($id));
         acymarchiveAssert($status === 404 && !str_contains($body, 'body of'), "Still 404: translation id with $label");

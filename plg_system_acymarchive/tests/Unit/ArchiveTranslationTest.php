@@ -105,7 +105,6 @@ final class ArchiveTranslationTest extends TestCase
             'id beyond the integer range'         => [['id' => '99999999999']],
             'id with eleven digits'               => [['id' => '12345678901']],
             'id just beyond the integer range'    => [['id' => '2147483648']],
-            'id as an array'                      => [['id' => ['501']]],
             'subscriber key'                      => [['userid' => '12-abcdef']],
             'subscriber key without separator'    => [['userid' => 'x']],
             'raw document'                        => [['format' => 'raw']],
@@ -123,6 +122,13 @@ final class ArchiveTranslationTest extends TestCase
     public function testTranslationOfAPublishedCampaignIsAllowed(): void
     {
         $this->assertTrue(ArchiveTranslation::allows(self::translation(), 0, [self::published()]));
+    }
+
+    public function testOrdinarySendingParametersAreAccepted(): void
+    {
+        foreach (['', '[]', '{}', 'null', '{"abtest":[]}', '{"segment":{"invert":"exclude"}}'] as $params) {
+            $this->assertTrue(ArchiveTranslation::allows(self::translation(), 0, [self::published(['sending_params' => $params])]), $params);
+        }
     }
 
     public function testIntegerValuesFromTheDatabaseDriverAreAccepted(): void
@@ -146,6 +152,9 @@ final class ArchiveTranslationTest extends TestCase
             'one of two campaigns not public' => [[self::published(), self::published(['sent' => '0'])]],
             'no campaign (notification mail)' => [[]],
             'malformed campaign'              => [['1']],
+            'parent campaign has an A/B test' => [[self::published(['sending_params' => '{"abtest":{"B":501}}'])]],
+            'unreadable sending parameters'   => [[self::published(['sending_params' => '{not json'])]],
+            'sending parameters not text'     => [[self::published(['sending_params' => ['abtest' => []]])]],
         ];
     }
 

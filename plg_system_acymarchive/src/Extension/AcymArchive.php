@@ -83,6 +83,15 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
 
         $identity = $app->getIdentity();
         $input    = $app->getInput();
+
+        // A routing variable sent as an array is not a request AcyMailing serves; leave it alone entirely.
+        foreach (['option', 'ctrl', 'view', 'task', 'layout', 'defaulttask', 'format'] as $name) {
+            $raw = $input->get($name, null, 'raw');
+
+            if ($raw !== null && !is_scalar($raw)) {
+                return;
+            }
+        }
         $mailId   = ArchiveTranslation::requestedMailId([
             'option'      => $input->getCmd('option', null),
             'ctrl'        => $this->cmd('ctrl'),
@@ -329,7 +338,7 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
     {
         $db    = $this->getDatabase();
         $query = $db->createQuery()
-            ->select($db->quoteName(['c.visible', 'c.active', 'c.sent']))
+            ->select($db->quoteName(['c.visible', 'c.active', 'c.sent', 'c.sending_params']))
             ->from($db->quoteName('#__acym_mail', 'm'))
             ->join('INNER', $db->quoteName('#__acym_campaign', 'c'), $db->quoteName('c.mail_id') . ' = ' . $db->quoteName('m.parent_id'))
             ->where($db->quoteName('m.id') . ' = :id')
