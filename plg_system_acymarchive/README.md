@@ -144,7 +144,7 @@ The plugin reads `#__acym_mail` (`id`, `parent_id`, `language`, `type`) and `#__
 (`visible`, `active`, `sent`, `sending_params`); to render it uses AcyMailing's own classes, which read the
 archived copy in `#__acym_mail_archive` and run AcyMailing's content add-ons as for the original. It loads the mail as a test load, so unlike a normal `MailerHelper::load()` no
 archived copy is written to `#__acym_mail_archive`. It writes no AcyMailing data, changes no campaign, list or subscriber, sends
-nothing and stores nothing. A read error is logged (exception class only) to
+nothing and stores nothing. A read or render error is logged (exception class and code only) to
 `plg_system_acymarchive.php`, and the request is then left to AcyMailing.
 
 ## Limits
@@ -172,7 +172,7 @@ nothing and stores nothing. A read error is logged (exception class only) to
   own parent, an empty language, an A/B test version in the parent's language).
 - `tests/scripts/` (native Joomla 5.4 and 6.x installation, `run-tests.sh all`): installation leaves the
   plugin disabled and creates no AcyMailing table; against a synthetic stand-in for AcyMailing (its
-  two tables, an enabled `com_acym` row, a front entry that answers like the archive view and the
+  mail, campaign and archive tables, an enabled `com_acym` row, a front entry that answers like the archive view and the
   AcyMailing functions the takeover uses) the decisions of `onAfterRoute` for every case above,
   logged-in users, a direct `com_ajax` call, and real guest pages over HTTP with the plugin disabled
   (404) and enabled (200 with the translated subject, visitor replacements, the `view` layout, the

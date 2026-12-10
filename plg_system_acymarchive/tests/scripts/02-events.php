@@ -1,6 +1,6 @@
 <?php
 /**
- * The installed plugin against a synthetic stand-in for AcyMailing: the two AcyMailing tables the plugin reads,
+ * The installed plugin against a synthetic stand-in for AcyMailing: the AcyMailing tables the plugin reads (mails, campaigns and the archive, which must stay empty),
  * an enabled com_acym extension row, a front entry that answers like AcyMailing's archive view (a guest sees a
  * mail only if the mail itself has a visible, active and sent campaign, else 404) and the few AcyMailing
  * functions and classes the takeover uses. AcyMailing itself is not part of the fixture.
@@ -273,7 +273,8 @@ try {
         'With the plugin enabled the English translation answers 200 with its own subject');
     acymarchiveAssert(str_contains($body, 'Hello Stub visitor, body of 11'), 'AcyMailing\'s replacements run for a visitor');
     acymarchiveAssert(str_contains($body, 'data-layout="view"'), 'AcyMailing\'s view layout is selected');
-    acymarchiveAssert(stripos($headers, 'X-Robots-Tag: all') !== false, 'An indexable archive keeps the translation indexable');
+    acymarchiveAssert(stripos($headers, 'X-Robots-Tag: all') !== false && !preg_match('/^X-Robots-Tag:.*noindex/im', $headers),
+        'An indexable archive keeps the translation indexable (no noindex header left)');
     [$status, $body] = $get($view(11, '&layout=listing'));
     acymarchiveAssert($status === 200 && str_contains($body, 'data-layout="view"'), 'A raw layout parameter does not change the view layout of AcyMailing');
     [$status, $body] = $get($view(12));

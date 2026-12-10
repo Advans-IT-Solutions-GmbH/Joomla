@@ -146,7 +146,8 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
             $html = $this->render($mailId);
         } catch (\Throwable $e) {
             // Never show AcyMailing's or the database's error text to a guest: log it and answer 404.
-            $this->log('Rendering mail ' . $mailId . ' failed: ' . $e->getMessage(), Log::WARNING);
+            // Class and code only: the message may hold database text, and a guest can repeat the request.
+            $this->log('Rendering mail ' . $mailId . ' failed: ' . \get_class($e) . ' (' . $e->getCode() . ')', Log::WARNING);
 
             throw new \RuntimeException($this->getApplication()->getLanguage()->_('JERROR_PAGE_NOT_FOUND'), 404);
         }
@@ -234,7 +235,7 @@ final class AcymArchive extends CMSPlugin implements SubscriberInterface
 
         if (strpos($mail->body, 'acym__wysid__template') !== false) {
             acym_addStyle(false, ACYM_CSS . 'libraries/foundation_email.min.css?v='
-                . filemtime(ACYM_MEDIA . 'css' . DS . 'libraries' . DS . 'foundation_email.min.css'));
+                . (int) @filemtime(ACYM_MEDIA . 'css' . DS . 'libraries' . DS . 'foundation_email.min.css'));
         }
 
         acym_addStyle(true, acym_getEmailCssFixes());
