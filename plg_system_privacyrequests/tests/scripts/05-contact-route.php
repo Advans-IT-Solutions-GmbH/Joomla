@@ -182,6 +182,9 @@ try {
     };
     $parent = $category(1, 0);
     $child = $category($parent, 1);
+    // Saving below an unpublished parent stores the child unpublished too: set the states directly.
+    $db->setQuery('UPDATE #__categories SET published = 0 WHERE id = ' . $parent)->execute();
+    $db->setQuery('UPDATE #__categories SET published = 1 WHERE id = ' . $child)->execute();
     $key2 = $key . '-tree';
     $de2 = $article('de-DE', 1);
     $en2 = $article('en-GB', 1, null, $child);
