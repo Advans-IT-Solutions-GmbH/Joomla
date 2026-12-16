@@ -315,7 +315,8 @@ The root is a random key of the component's own (from 1.12.0):
 
 - **Key file** `administrator/components/com_appointments-data/server-key.php` (`ServerKeyFile`), or the
   absolute path in the `configuration.php` property `appointments_key_file`: a PHP guard line that also ends the PHP code (`__halt_compiler()`), then JSON with the
-  roots under random identifiers and `adopted` (data has been sealed with a key of this file). Mode 0600,
+  roots under random identifiers and `adopted` (data has been sealed with a key of this file) and a checksum per root, so an altered root is refused as
+  damaged instead of opening nothing. Mode 0600,
   owner of the website also when written by root on the command line.
 - **`#__appointments_server_key`**, at most one row (`id` 1): `active` names the root in use, `former` the root of an
   unfinished change (`site` for the site secret), `team` the root the purposes `team-*` still use.

@@ -53,7 +53,8 @@ final class ServerKeyFile
         $absolute = preg_match('~\A(?:/|[A-Za-z]:[\\\\/])~', $configured) === 1;
 
         // Only a .php name: a web server that reaches the file then runs the guard line instead of sending the keys.
-        if (!$absolute || !str_ends_with(strtolower($configured), '.php')
+        // In lower case: a handler that tells upper and lower case apart would send a .PHP file as text.
+        if (!$absolute || !str_ends_with($configured, '.php')
             || preg_match('~[\x00-\x1f]|(?:\A|[\\\\/])\.\.(?:[\\\\/]|\z)~', $configured) === 1) {
             throw new ServerKeyException(ServerKeyException::LOCATION);
         }
@@ -84,7 +85,8 @@ final class ServerKeyFile
 
         $data = str_starts_with($content, self::HEADER) ? json_decode(substr($content, \strlen(self::HEADER)), true) : null;
 
-        if (!\is_array($data) || ($data['v'] ?? null) !== self::VERSION || !\is_array($data['keys'] ?? null) || !\is_bool($data['adopted'] ?? null)) {
+        if (!\is_array($data) || ($data['v'] ?? null) !== self::VERSION || !\is_array($data['keys'] ?? null) || !\is_bool($data['adopted'] ?? null)
+            || !\is_array($data['checks'] ?? null)) {
             throw new ServerKeyException(ServerKeyException::DAMAGED);
         }
 
@@ -93,8 +95,11 @@ final class ServerKeyFile
 
         foreach ($data['keys'] as $id => $encoded) {
             $raw = \is_string($encoded) ? base64_decode($encoded, true) : false;
+            $check = $data['checks'][$id] ?? null;
 
-            if (!self::validId((string) $id) || !\is_string($raw) || $raw === '' || \strlen($raw) > 1024) {
+            // A root that was altered still looks like one; only its checksum tells, before anything is opened or sealed with it.
+            if (!self::validId((string) $id) || !\is_string($raw) || $raw === '' || \strlen($raw) > 1024
+                || !\is_string($check) || !hash_equals(self::checksum($raw), $check)) {
                 throw new ServerKeyException(ServerKeyException::DAMAGED);
             }
 
@@ -102,6 +107,12 @@ final class ServerKeyFile
         }
 
         return $ring;
+    }
+
+    /** Detects damage, not forgery: whoever can write the file can write both. It never leaves the file. */
+    private static function checksum(#[\SensitiveParameter] string $root): string
+    {
+        return hash('sha256', 'com_appointments:server-key-check:' . $root);
     }
 
     public static function validId(string $id): bool
@@ -180,7 +191,8 @@ final class ServerKeyFile
         }
 
         $content = self::HEADER . json_encode(['v' => self::VERSION, 'adopted' => $this->adopted,
-            'keys' => (object) array_map('base64_encode', $this->keys)], JSON_THROW_ON_ERROR) . "\n";
+            'keys' => (object) array_map('base64_encode', $this->keys),
+            'checks' => (object) array_map(self::checksum(...), $this->keys)], JSON_THROW_ON_ERROR) . "\n";
         $temporary = $this->path . '.' . bin2hex(random_bytes(8)) . '.tmp.php';
         $mask = umask(0077);
 
@@ -255,12 +267,17 @@ final class ServerKeyFile
 
     /**
      * Removes the file, the files set aside and unfinished temporary files. Only when the data is deleted as well.
+     * The folder may be shared with others, so only names that setAside() and save() create are touched.
      */
     public static function remove(string $path): bool
     {
         $removed = true;
+        $folder = \dirname($path);
+        $name = preg_quote(basename($path, '.php'), '~');
+        $own = '~\A' . $name . '(?:-\d{14}-[a-f0-9]{6}\.php|\.php\.[a-f0-9]{16}\.tmp\.php)\z~D';
+        $found = array_filter(is_dir($folder) ? (@scandir($folder) ?: []) : [], static fn (string $file): bool => preg_match($own, $file) === 1);
 
-        foreach (array_merge([$path], glob(substr($path, 0, -4) . '-*.php') ?: [], glob($path . '.*.tmp.php') ?: []) as $file) {
+        foreach (array_merge([$path], array_map(static fn (string $file): string => $folder . '/' . $file, $found)) as $file) {
             $removed = (!is_file($file) || @unlink($file)) && $removed;
         }
 

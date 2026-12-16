@@ -100,11 +100,23 @@ final class ServerKeyFileTest extends TestCase
         $guard = "<?php defined('_JEXEC') or die; __halt_compiler();\n";
 
         foreach (['', 'text', $guard, $guard . '{', $guard . '{"v":2,"adopted":true,"keys":{}}', $guard . '{"v":1,"keys":{}}',
-            $guard . '{"v":1,"adopted":true,"keys":{"k1":"YQ=="}}',
-            $guard . '{"v":1,"adopted":true,"keys":{"k' . str_repeat('a', 31) . '":""}}'] as $content) {
+            $guard . '{"v":1,"adopted":true,"keys":{}}', $guard . '{"v":1,"adopted":true,"keys":{"k1":"YQ=="},"checks":{}}',
+            $guard . '{"v":1,"adopted":true,"keys":{"k' . str_repeat('a', 31) . '":""},"checks":{}}'] as $content) {
             file_put_contents($this->path(), $content);
             self::assertSame(ServerKeyException::DAMAGED, self::reason(fn () => ServerKeyFile::load($this->path())), $content);
         }
+    }
+
+    public function testAnAlteredRootThatStillLooksLikeOneIsRefused(): void
+    {
+        $file = ServerKeyFile::create($this->path());
+        $encoded = base64_encode($file->root($file->add()));
+        $file->save();
+        $altered = ($encoded[0] === 'A' ? 'B' : 'A') . substr($encoded, 1);
+        file_put_contents($this->path(), str_replace(json_encode($encoded), json_encode($altered), (string) file_get_contents($this->path()), $count));
+
+        self::assertSame(1, $count);
+        self::assertSame(ServerKeyException::DAMAGED, self::reason(fn () => ServerKeyFile::load($this->path())));
     }
 
     public function testAnUnknownIdentifierIsRefused(): void
@@ -133,9 +145,13 @@ final class ServerKeyFileTest extends TestCase
         self::assertSame($content, file_get_contents($aside[0]));
 
         $file->save();
-        file_put_contents($this->folder . '/epochs.php', 'other');
+        file_put_contents($this->path() . '.' . str_repeat('0', 16) . '.tmp.php', 'unfinished');
+        // The folder may hold files of others whose names begin the same way.
+        $others = array_map(fn (string $name): string => $this->folder . '/' . $name,
+            ['epochs.php', 'server-key-other-component.php', 'server-key.php.backup.tmp.php']);
+        array_map(static fn (string $other) => file_put_contents($other, 'other'), $others);
         self::assertTrue(ServerKeyFile::remove($this->path()));
-        self::assertSame([$this->folder . '/epochs.php'], glob($this->folder . '/*'));
+        self::assertEqualsCanonicalizing($others, glob($this->folder . '/*'));
     }
 
     public function testNothingPrintsAKey(): void
@@ -161,6 +177,7 @@ final class ServerKeyFileTest extends TestCase
             'windows' => ['D:\\keys\\server-key.php', 'D:\\keys\\server-key.php'],
             'relative' => ['keys/server-key.php', null],
             'not php' => ['/home/account/keys/server-key.txt', null],
+            'upper case' => ['/home/account/keys/server-key.PHP', null],
             'parent folder' => ['/home/account/../server-key.php', null],
             'control character' => ["/home/account/\n/server-key.php", null],
         ];

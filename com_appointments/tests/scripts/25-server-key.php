@@ -466,6 +466,8 @@ try {
     $cases = [
         'A missing key file' => ['MISSING', static fn () => unlink(KEY_FILE)],
         'A damaged key file' => ['DAMAGED', static fn () => file_put_contents(KEY_FILE, substr($content, 0, -20))],
+        'A key file with an altered key' => ['DAMAGED', static fn () => file_put_contents(KEY_FILE,
+            str_replace($encoded = json_encode($fileKeys()[$rotated['active']]), '"' . ($encoded[1] === 'A' ? 'B' : 'A') . substr($encoded, 2), $content))],
         'A key file of another installation' => ['WRONG_FILE', static fn () => file_put_contents(KEY_FILE,
             str_replace($rotated['active'], 'k' . str_repeat('0', 31), $content))],
         'A key file the website may not read' => ['UNREADABLE', static fn () => chown(KEY_FILE, 'root')],

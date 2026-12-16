@@ -2694,7 +2694,7 @@ by itself, and **System checks** recommends it. With a key of its own, the appoi
 depends on the site secret, so that one can be changed without losing anything.
 
 **Outside the web root.** Move the file to a folder the website can read and write, and name its
-complete path, which must end in `.php`, in `configuration.php`:
+complete path, which must end in `.php` (lower case), in `configuration.php`:
 
 ```php
 public $appointments_key_file = '/home/account/keys/server-key.php';
