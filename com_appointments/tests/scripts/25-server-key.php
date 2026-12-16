@@ -437,6 +437,13 @@ try {
     $html = $post('finish');
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_FINISHED') && $state() === ['active' => $now['active'], 'former' => '', 'team' => '']
         && $opens(appointments_test_keys()), 'Finishing removes the former key');
+    parse_str((string) parse_url($feeds['host'], PHP_URL_QUERY), $query);
+    // A fetch that began before the change was finished: it was given the former key.
+    $late = new FeedService($joomlaDb, $current, $site);
+    $digest = static fn (): string => (string) $db->query("SELECT feed_token FROM {$prefix}appointments_hosts WHERE user_id={$fixture->host}")->fetch_row()[0];
+    $before = $digest();
+    $check($late->download('host', $fixture->host, $query['token'], $time) === null && $digest() === $before,
+        'A fetch that began before the change was finished does not revive the address');
     $guest->request($feeds['host']);
     $check($guest->status === 404, 'A feed address nobody fetched in between no longer works');
     $guest->request($feeds['event']);

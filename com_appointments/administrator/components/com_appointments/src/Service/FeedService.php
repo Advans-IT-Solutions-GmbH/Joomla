@@ -263,7 +263,8 @@ final class FeedService
     /**
      * While a change of the server key is not finished, an address that was issued under the former key is
      * still accepted and its digest stored under the active key: only the caller knows the token, so the
-     * change itself cannot do that. Compare-and-set, so a rotation at the same moment is never undone.
+     * change itself cannot do that. Checked again under the locks: an address is not revived when the change was
+     * finished, or the address rotated, since this request began.
      */
     private function moveToActiveKey(string $scope, int $id, string $stored, string $token): bool
     {
@@ -273,13 +274,44 @@ final class FeedService
         }
 
         $db = $this->db;
-        $query = $this->query()->update($db->quoteName($scope === 'event' ? '#__appointments_eventtypes' : '#__appointments_hosts'))
-            ->set($db->quoteName('feed_token') . ' = ' . $db->quote(FeedToken::digest($this->key(), $scope, $id, $token)))
-            ->where($db->quoteName($scope === 'event' ? 'id' : 'user_id') . ' = ' . $id)
-            ->where($db->quoteName('feed_token') . ' = ' . $db->quote($stored));
-        $db->setQuery($query)->execute();
+        $table = $db->quoteName($scope === 'event' ? '#__appointments_eventtypes' : '#__appointments_hosts');
+        $row = $db->quoteName($scope === 'event' ? 'id' : 'user_id') . ' = ' . $id;
+        $db->transactionStart();
 
-        return true;
+        try {
+            $read = 'SELECT ' . $db->quoteName('feed_token') . ' FROM ' . $table . ' WHERE ' . $row . ' FOR UPDATE';
+
+            // Lock order as in rotate(): hosts, state of the server key, event types.
+            if ($scope === 'host') {
+                $stored = (string) $db->setQuery($read)->loadResult();
+            }
+
+            $this->refreshKeys();
+            $former = ServerKey::latestFormer($db, $this->former);
+
+            if ($scope === 'event') {
+                $stored = (string) $db->setQuery($read)->loadResult();
+            }
+
+            // Another fetch may have moved it in the meantime.
+            $valid = FeedToken::verify($this->key(), $scope, $id, $stored, $token);
+
+            if (!$valid && $former !== null && FeedToken::verify($former->key(KeyProvider::PURPOSE_FEED_TOKEN), $scope, $id, $stored, $token)) {
+                $query = $this->query()->update($table)
+                    ->set($db->quoteName('feed_token') . ' = ' . $db->quote(FeedToken::digest($this->key(), $scope, $id, $token)))
+                    ->where($row);
+                $db->setQuery($query)->execute();
+                $valid = true;
+            }
+
+            $db->transactionCommit();
+
+            return $valid;
+        } catch (\Throwable $e) {
+            $db->transactionRollback();
+
+            throw $e;
+        }
     }
 
     private function credential(string $scope, int $id): ?array

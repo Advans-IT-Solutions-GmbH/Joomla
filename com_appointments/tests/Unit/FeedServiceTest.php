@@ -46,6 +46,8 @@ final class FeedServiceTest extends TestCase
         $db->method('quoteName')->willReturnArgument(0);
         $db->method('quote')->willReturnCallback(static fn ($value): string => "'" . $value . "'");
         $db->method('setQuery')->willReturnSelf();
+        $log->row = $stored;
+        $db->method('loadResult')->willReturnCallback(static fn () => $log->row);
         $db->method('createQuery')->willReturnCallback(static fn () => new class ($log) {
             public function __construct(private \stdClass $log) {}
             public function update($value): self { return $this; }
@@ -64,7 +66,12 @@ final class FeedServiceTest extends TestCase
         }
 
         self::assertSame(["feed_token = '" . FeedToken::digest($active->key(KeyProvider::PURPOSE_FEED_TOKEN), 'event', 1, $token) . "'"], $log->set);
-        self::assertContains("feed_token = '" . $stored . "'", $log->where, 'A rotation at the same moment wins');
+        self::assertSame(['id = 1'], $log->where);
+        $log->row = FeedToken::digest($active->key(KeyProvider::PURPOSE_FEED_TOKEN), 'event', 1, $token);
+        self::assertTrue($move->invoke(new FeedService($db, $active, $former), 'event', 1, $stored, $token), 'Another fetch moved it first');
+        $log->row = FeedToken::unissued();
+        self::assertFalse($move->invoke(new FeedService($db, $active, $former), 'event', 1, $stored, $token), 'A rotation at the same moment wins');
+        self::assertCount(1, $log->set);
     }
 
     public static function formerAddresses(): array

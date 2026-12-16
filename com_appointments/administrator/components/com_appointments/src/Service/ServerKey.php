@@ -112,6 +112,15 @@ final class ServerKey
     }
 
     /**
+     * The former key as latest() gives the current one: null as soon as the change is finished, whatever the
+     * caller was given before.
+     */
+    public static function latestFormer(DatabaseInterface $db, ?KeyProvider $held): ?KeyProvider
+    {
+        return self::$cached === null ? $held : self::fromApplication($db)->former(self::SHARED);
+    }
+
+    /**
      * Keeps a change of the key out until release() or the end of this database connection. For a writer
      * whose value is stored later, by other code (the options form), and for the change itself.
      */
