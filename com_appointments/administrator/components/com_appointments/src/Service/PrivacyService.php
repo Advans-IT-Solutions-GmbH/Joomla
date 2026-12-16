@@ -11,7 +11,6 @@ namespace Advans\Component\Appointments\Administrator\Service;
 use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\PrivacyAddress;
-use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
@@ -180,7 +179,7 @@ final class PrivacyService
 
     private function records(): BookingRecords
     {
-        return new BookingRecords($this->db, new KeyProvider((string) Factory::getApplication()->get('secret', '')));
+        return new BookingRecords($this->db, KeyProvider::fromApplication());
     }
 
     /** Whether the address has any booking, as invitee or as additional guest. */
@@ -224,7 +223,7 @@ final class PrivacyService
             throw new \RuntimeException('Appointment removal is blocked by the configured legal reason.');
         }
         $cleanup = $requestId > 0 ? new PrivacyCleanup($this->db,
-            new KeyProvider((string) Factory::getApplication()->get('secret', '')), $requestId, $address) : null;
+            KeyProvider::fromApplication(), $requestId, $address) : null;
         $cleanup?->retry($address);
         // A guest address is removed from the guest list only; the other person's booking stays.
         // Collected first, because each removal changes the rows the generator pages through.

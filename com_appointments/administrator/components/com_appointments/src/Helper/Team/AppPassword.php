@@ -24,8 +24,8 @@ defined('_JEXEC') or die;
  * shared host, while a fast hash of 160 random bits cannot be searched.
  *
  * The hash and the wrapping key are domain separated and both need a server key
- * from {@see KeyProvider}, which is derived from the site secret in
- * `configuration.php` and never stored in the database. A copy of the database
+ * from {@see KeyProvider}, whose root is in a file of the installation and never
+ * in the database. A copy of the database
  * alone therefore yields neither a usable password test nor a wrapping key.
  *
  * Pure class: no Joomla service, no database, no clock.

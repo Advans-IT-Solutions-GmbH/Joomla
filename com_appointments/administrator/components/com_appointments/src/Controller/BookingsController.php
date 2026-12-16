@@ -123,7 +123,7 @@ class BookingsController extends BaseController
         }
 
         $count = \Advans\Component\Appointments\Administrator\Service\BookingRecords::encryptRemaining(Factory::getContainer()->get(DatabaseInterface::class),
-            new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) $this->app->get('secret', '')), (int) $user->id);
+            \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication(), (int) $user->id);
         \Joomla\CMS\Log\Log::add('Appointment bookings: an administrator (user ' . (int) $user->id . ') encrypted ' . $count . ' bookings of 1.3.',
             \Joomla\CMS\Log\Log::INFO, 'com_appointments');
         $this->app->enqueueMessage(Text::sprintf('COM_APPOINTMENTS_TEAM_E_BOOKINGS_ENCRYPTED', $count));

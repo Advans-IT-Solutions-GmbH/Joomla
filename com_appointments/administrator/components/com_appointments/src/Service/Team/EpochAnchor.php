@@ -35,7 +35,7 @@ defined('_JEXEC') or die;
  *   anchored, the request runs without a lower bound and no row is ever
  *   treated as tampered because of the anchor.
  * - Missing (first use, or deleted) or wrongly signed: rebuilt from the rows of
- *   the database whose MAC verifies, logged once. Never while the site secret
+ *   the database whose MAC verifies, logged once. Never while the server key
  *   looks changed: the file is then kept for the old secret.
  * - recordAfterCommit() never lets the anchor stand above the database: inside
  *   a transaction it only remembers the row, and at the end of the request it
@@ -99,7 +99,7 @@ final class EpochAnchor implements EpochAnchorInterface
             // Read again under the lock: another request may have raised a value.
             $data = $this->load(true);
 
-            // A file kept for the old site secret is never overwritten.
+            // A file kept for the old server key is never overwritten.
             if ($data === null) {
                 return;
             }
@@ -364,7 +364,7 @@ final class EpochAnchor implements EpochAnchorInterface
      * missing or its signature does not match. The caller holds the lock.
      *
      * @return  array<string, array<int, int>>|null  Null when a file exists that must be
-     *          kept as it is (the site secret looks changed).
+     *          kept as it is (the server key looks changed).
      */
     private function load(bool $rebuild): ?array
     {
@@ -397,7 +397,7 @@ final class EpochAnchor implements EpochAnchorInterface
             return $legacyData;
         }
 
-        // After a change of the site secret every signature fails: rebuilding
+        // After a loss of the server key every signature fails: rebuilding
         // would sign whatever the database holds under the wrong secret. Keep
         // the file for the old secret and run without the anchor meanwhile.
         if (($raw !== '' || $legacyRaw !== '') && $this->siteSecretSuspect()) {

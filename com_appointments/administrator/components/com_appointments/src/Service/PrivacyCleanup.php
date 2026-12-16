@@ -202,6 +202,35 @@ final class PrivacyCleanup
             . $table . ' WHERE request_id = 0')->loadResult()];
     }
 
+    /**
+     * Change of the server key: index and payload of one row under the new key, or null when it does not
+     * open under the old one.
+     *
+     * @return array{cleanup_key: string, payload: string}|null
+     */
+    public static function rekey(array $row, KeyProvider $from, KeyProvider $to): ?array
+    {
+        $aad = static fn (string $key): string => 'appointments-privacy-cleanup:' . (int) $row['request_id'] . ':' . (int) $row['booking_id']
+            . ':' . $key . ':' . ((bool) $row['guest'] ? 1 : 0);
+        $packed = base64_decode((string) $row['payload'], true);
+        $size = SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES;
+        $plain = $packed === false || strlen($packed) <= $size ? false : sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(
+            substr($packed, $size), $aad((string) $row['cleanup_key']), substr($packed, 0, $size), $from->key('privacy-cleanup'));
+        $snapshot = $plain === false ? null : json_decode($plain, true, 16);
+
+        if (!is_array($snapshot) || (int) ($snapshot['id'] ?? 0) !== (int) $row['booking_id']) {
+            return null;
+        }
+
+        $index = hash_hmac('sha256', json_encode([(int) $row['booking_id'], (bool) $row['guest'],
+            $snapshot['conference_provider'] ?? null, $snapshot['conference_room'] ?? null], JSON_THROW_ON_ERROR),
+            $to->key('privacy-cleanup-index'));
+        $nonce = random_bytes($size);
+
+        return ['cleanup_key' => $index, 'payload' => base64_encode($nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
+            $plain, $aad($index), $nonce, $to->key('privacy-cleanup')))];
+    }
+
     private function open(array $row): array
     {
         $packed = base64_decode((string) $row['payload'], true);

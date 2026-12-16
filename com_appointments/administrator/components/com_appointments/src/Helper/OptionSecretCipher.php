@@ -16,13 +16,13 @@ defined('_JEXEC') or die;
  * parameters.
  *
  * The value is a sodium secretbox (XSalsa20-Poly1305) with a random nonce per value, like the
- * Close API key (CloseKeyCipher). Its key is derived from the Joomla site secret for this purpose
+ * Close API key (CloseKeyCipher). Its key is derived from the server key for this purpose
  * and then for the option name, so a sealed value cannot be moved to another option. The database
  * never holds the secret in clear once it was saved or migrated.
  *
  * A stored value without the prefix is a clear value from a version before sealing: reveal()
  * returns it unchanged, so an installation keeps working until the update or the next save seals
- * it. Opening never throws: a changed site secret, a truncated or forged value all read as "no
+ * it. Opening never throws: another server key, a truncated or forged value all read as "no
  * usable secret", and the operator enters it again.
  *
  * Pure: no Joomla service, no database, testable without a Joomla bootstrap.
@@ -88,7 +88,7 @@ final class OptionSecretCipher
         }
     }
 
-    /** The sealed secret, or null when the value cannot be opened with this site secret for this option. */
+    /** The sealed secret, or null when the value cannot be opened with this server key for this option. */
     public function open(string $option, string $sealed): ?string
     {
         if ($option === '' || !self::sealed($sealed)) {

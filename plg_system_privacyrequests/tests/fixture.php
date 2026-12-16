@@ -561,7 +561,7 @@ switch ($op) {
         $app->bootComponent('com_appointments');
         $modified = $db->setQuery('SELECT modified_utc FROM #__appointments_bookings WHERE id=' . (int) $argv[3])->loadResult();
         $links = new \Advans\Component\Appointments\Administrator\Helper\SignedLink(
-            new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) $app->get('secret'))
+            \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication()
         );
         $out['url'] = '/index.php?' . http_build_query(['option' => 'com_appointments', 'task' => 'guest.confirm',
             'id' => (int) $argv[3], 'signature' => $links->signGuest((int) $argv[3], $email, (string) $modified)]);

@@ -91,6 +91,9 @@ final class SchedulerService
             return $result;
         }
         $db = $this->db;
+        // A booking saved by a request that still ran with the former server key is moved to the active
+        // one first, so its reminder is never lost. Does nothing unless such a change is unfinished.
+        (new ServerKeyChange($db, ServerKey::fromApplication($db)))->catchUp();
         $conditions = [];
         foreach ($offsets as $offset) {
             $latest = $now->modify('+' . $offset . ' minutes');

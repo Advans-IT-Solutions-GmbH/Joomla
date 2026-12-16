@@ -69,7 +69,7 @@ entropy derived from the booking `uid` through an HMAC with a `KeyProvider` key 
 
 With JWT authentication the component signs a token per participant: a guest token that is valid
 from fifteen minutes before the start until the end plus a grace period, and a moderator token for
-the host. The secret lives in the component settings, sealed with a key derived from the site secret
+the host. The secret lives in the component settings, sealed with a key derived from the server key
 (`OptionSecretCipher`, field `JwtsecretField`: write-only, empty keeps, checkbox deletes), and is
 never rendered or written into a URL that is logged. Whoever stores a sealed value checks first that
 the parameters still fit their TEXT column (`OptionSecretCipher::fits()`, in `script.php` the same

@@ -11,10 +11,14 @@ namespace Advans\Component\Appointments\Administrator\Model;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\CalendarOrganizer;
 use Advans\Component\Appointments\Administrator\Helper\PublicSiteUrl;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyFile;
 use Advans\Component\Appointments\Administrator\Helper\Team\AuditEvent;
 use Advans\Component\Appointments\Administrator\Helper\Team\CipherSuite;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamStates;
 use Advans\Component\Appointments\Administrator\Service\FeedService;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
+use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
 use Advans\Component\Appointments\Administrator\Service\Team\EpochAnchorInterface;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
@@ -49,6 +53,7 @@ class SystemModel extends BaseDatabaseModel
                 (string) $app->get('live_site', '')),
             self::organizerCheck($this->hostEmails(), (string) ComponentHelper::getParams('com_appointments')->get('calendar_organizer_email', ''),
                 (string) $app->get('mailfrom', '')),
+            ...$this->serverKeyChecks(),
         ];
         foreach (['task' => 'COM_APPOINTMENTS_SYSTEM_TASK', 'privacy' => 'COM_APPOINTMENTS_SYSTEM_PRIVACY'] as $group => $label) {
             $query = $this->query()->select($db->quoteName('enabled'))->from($db->quoteName('#__extensions'))
@@ -79,7 +84,75 @@ class SystemModel extends BaseDatabaseModel
         $oldest = $db->setQuery($query)->loadResult();
         $checks[] = ['label' => 'COM_APPOINTMENTS_SYSTEM_AUDIT', 'ok' => true,
             'value' => $oldest ?? Text::_('COM_APPOINTMENTS_SYSTEM_NONE')];
-        return array_merge($checks, $this->teamChecks());
+
+        // The internet calendars cannot be looked at without the server key; its own check says why.
+        return $this->serverKeyError() === null ? array_merge($checks, $this->teamChecks()) : $checks;
+    }
+
+    /** The language key of what makes the server key unusable, or null. */
+    private function serverKeyError(): ?string
+    {
+        try {
+            ServerKey::provider();
+
+            return null;
+        } catch (ServerKeyException $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /**
+     * Which key the installation uses and whether other accounts of the server may read its file. Never
+     * a path, an identifier or a part of a key.
+     *
+     * @return  array<int, array{label: string, ok: bool, value: string, remedy?: string, severity?: string}>
+     */
+    private function serverKeyChecks(): array
+    {
+        $label = 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY';
+        $error = $this->serverKeyError();
+
+        if ($error !== null) {
+            return [['label' => $label, 'ok' => false, 'value' => Text::_($error), 'severity' => 'error']];
+        }
+
+        $key = ServerKey::fromApplication($this->getDatabase());
+        $state = $key->state();
+
+        if ($state === null) {
+            return [$this->check($label, false, Text::_('COM_APPOINTMENTS_SYSTEM_SERVER_KEY_SITE'), 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_SITE_FIX')];
+        }
+
+        $exposed = ServerKeyFile::exposed($key->path());
+
+        return [
+            $this->check($label, $state['former'] === '', Text::_($state['former'] !== '' ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_CHANGING'
+                : ($state['team'] !== '' ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_OWN_TEAM' : 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_OWN')),
+                'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_CHANGING_FIX'),
+            $this->check('COM_APPOINTMENTS_SYSTEM_SERVER_KEY_FILE', !$exposed, Text::_($exposed ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED' : 'COM_APPOINTMENTS_SYSTEM_OK'),
+                'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED_FIX'),
+        ];
+    }
+
+    /**
+     * What the forms of the server key need, or null when there is nothing to offer: for administrators
+     * only, and not while the key is unusable.
+     *
+     * @return  array{own: bool, changing: bool, since: string, feeds: int, obstacles: list<string>}|null
+     */
+    public function getServerKey(): ?array
+    {
+        if (!Factory::getApplication()->getIdentity()->authorise('core.admin', 'com_appointments') || $this->serverKeyError() !== null) {
+            return null;
+        }
+
+        $key = ServerKey::fromApplication($this->getDatabase());
+        $change = new ServerKeyChange($this->getDatabase(), $key);
+        $state = $key->state();
+        $changing = $state !== null && $state['former'] !== '';
+
+        return ['own' => $state !== null, 'changing' => $changing, 'since' => $changing ? $state['changed_utc'] : '',
+            'feeds' => $change->openFeeds(), 'obstacles' => $changing ? [] : $change->obstacles()];
     }
 
     /**
@@ -456,10 +529,10 @@ class SystemModel extends BaseDatabaseModel
     }
 
     /**
-     * Whether the log still verifies with the current site secret, at both ends: the oldest
-     * remaining row (written with the secret of its time) and the head seal (rewritten with
-     * every append). True, false, or null while nothing was logged yet. Every server key comes
-     * from the site secret, so a changed secret shows here; the full chain check is in the log view.
+     * Whether the log still verifies with the current key of the internet calendars, at both ends: the
+     * oldest remaining row (written with the key of its time) and the head seal (rewritten with
+     * every append). True, false, or null while nothing was logged yet. A changed key, or a changed site
+     * secret while the installation still derives from it, shows here; the full chain check is in the log view.
      */
     private function secretUnchanged(TeamServices $services): ?bool
     {

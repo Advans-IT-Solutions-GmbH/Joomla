@@ -448,8 +448,7 @@ namespace {
         return array_merge(...array_map(static fn (FakeClose $close) => $close->requests, array_values($remote)));
     };
     $staffScope = static function (int $id) use ($db): void {
-        $keys = new \Advans\Component\Appointments\Administrator\Helper\KeyProvider(
-            (string) \Joomla\CMS\Factory::getApplication()->get('secret'));
+        $keys = \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication();
         $nonce = random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES);
         $payload = base64_encode($nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
             json_encode(['user_id' => 0, 'address' => str_repeat('a', 64), 'complete' => true,
@@ -966,7 +965,7 @@ namespace {
         'after deleting the key the variable of the profile applies again, so existing configurations keep working');
 
     // A changed site secret: the stored key is unreadable, nothing crashes, the variable still applies.
-    $changed = new CredentialStore($db, 'another-synthetic-site-secret-after-a-change');
+    $changed = new CredentialStore($db, new \Advans\Component\Appointments\Administrator\Helper\KeyProvider('another-synthetic-root-after-a-change'));
     $check($changed->key(1) === null && $changed->status(1) === ['stored' => true, 'readable' => false, 'hint' => ''],
         'a changed site secret makes a stored key unreadable without an error');
     $keyed = [];

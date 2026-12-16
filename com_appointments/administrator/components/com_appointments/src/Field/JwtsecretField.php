@@ -23,7 +23,7 @@ defined('_JEXEC') or die;
  * status of the stored secret, like the Close API key of an event type (ClosekeyField). The stored
  * secret is never rendered. An empty submit keeps it, a new value replaces it, the checkbox deletes
  * it. filter() turns the submitted value into the value to store, sealed with a key derived from the
- * site secret (OptionSecretCipher); the delete checkbox is no form field, so it is never stored. The
+ * server key (OptionSecretCipher); the delete checkbox is no form field, so it is never stored. The
  * field name contains "secret", so Joomla's debug console redacts the submitted value as well.
  */
 class JwtsecretField extends FormField
@@ -70,7 +70,7 @@ class JwtsecretField extends FormField
     /**
      * The value to store for the submitted form (OptionSecretCipher::store()): the checkbox deletes, a
      * new value replaces, an empty submit keeps. A new value that cannot be sealed (too long, or a site
-     * without site secret, never on a working Joomla site) keeps the stored value and tells the operator.
+     * without a usable server key, never on a working Joomla site) keeps the stored value and tells the operator.
      * So does a sealed value with which the submitted options would no longer fit their database
      * column (OptionSecretCipher::choose()): a long clear secret from before sealing grows when the
      * empty submit seals it, and the database would refuse the save or cut the parameters off. When
@@ -90,7 +90,7 @@ class JwtsecretField extends FormField
 
         try {
             if ($cipher === null) {
-                throw new \InvalidArgumentException('No site secret to seal the option with.');
+                throw new \InvalidArgumentException('No server key to seal the option with.');
             }
 
             $sealed = $cipher->store(self::OPTION, is_string($value) ? $value : '', false, $stored);
@@ -152,7 +152,7 @@ class JwtsecretField extends FormField
     private static function cipher(): ?OptionSecretCipher
     {
         try {
-            return new OptionSecretCipher(new KeyProvider((string) Factory::getApplication()->get('secret', '')));
+            return new OptionSecretCipher(KeyProvider::fromApplication());
         } catch (\Throwable $e) {
             return null;
         }

@@ -14,14 +14,15 @@ defined('_JEXEC') or die;
 /**
  * Supplies the component's signing keys.
  *
- * Every key is derived from the Joomla site secret, so it is stable for the
- * life of the installation, unique per site, never written to the database and
- * never rendered into a page. One key is derived per purpose, so a key that is
+ * Every key is derived from one root: the component's own random server key
+ * (ServerKeyFile, Service\ServerKey), or the Joomla site secret on an installation
+ * that has not changed to a key of its own yet. It is unique per site, never
+ * written to the database and never rendered into a page. One key is derived per purpose, so a key that is
  * used for a signed link can never verify a rate-limit bucket and the two
  * cannot be confused in a later refactor.
  *
  * The class is a pure function of its input: no Joomla service, no database,
- * no clock. It is constructed with the secret, not with the application, which
+ * no clock. It is constructed with the root, not with the application, which
  * is what makes it testable without a Joomla bootstrap.
  *
  * @since  1.0.0
@@ -48,7 +49,7 @@ final class KeyProvider
 
     /**
      * Keys the digest of a token feed credential (FeedToken), so the database
-     * holds no usable credential and a row written without the site secret
+     * holds no usable credential and a row written without the server key
      * matches no token.
      */
     public const PURPOSE_FEED_TOKEN = 'feed-token';
@@ -56,7 +57,7 @@ final class KeyProvider
     /**
      * Team calendars, one key per purpose. See
      * `.claude/skills/appointments/references/team-calendars.md`, section
-     * "Server keys". Changing the site secret invalidates every one of them.
+     * "Server keys". They can stay on the former root when the server key changes ($teamRoot).
      */
     public const PURPOSE_TEAM_APP_PASSWORD = 'team-app-password';
     public const PURPOSE_TEAM_DEVICE_KEK = 'team-device-kek';
@@ -78,8 +79,7 @@ final class KeyProvider
     public const PURPOSE_BOOKING_DATA = 'booking-data';
 
     /**
-     * Seals the Close API key of an event type (CloseKeyCipher). Changing the
-     * site secret makes every stored key unreadable; it is then entered again.
+     * Seals the Close API key of an event type (CloseKeyCipher).
      */
     public const PURPOSE_CLOSE_API_KEY = 'close-api-key';
 
@@ -91,27 +91,45 @@ final class KeyProvider
 
     /**
      * Seals secret component options such as the Jitsi JWT signing secret (OptionSecretCipher).
-     * Changing the site secret makes them unreadable; they are then entered again.
      */
     public const PURPOSE_OPTION_SECRET = 'option-secret';
 
-    /**
-     * @var  string
-     */
-    private $siteSecret;
+    /** Metadata of a Close delivery record. */
+    public const PURPOSE_CLOSE_DELIVERY = 'close-delivery-metadata';
+
+    /** Every purpose of the internet calendars starts with this. */
+    private const TEAM_PREFIX = 'team-';
+
+    private string $root;
+
+    private string $teamRoot;
 
     /**
-     * @param   string  $siteSecret  The Joomla site secret of this installation.
+     * @param   string   $root      The server key, or the Joomla site secret of an installation without one.
+     * @param   ?string  $teamRoot  The root of the PURPOSE_TEAM_* keys when it differs: their data is bound to the
+     *                              users' passwords and cannot be sealed again without them.
      *
-     * @throws  \InvalidArgumentException  When the installation has no secret.
+     * @throws  \InvalidArgumentException  When a root is empty.
      */
-    public function __construct(string $siteSecret)
+    public function __construct(#[\SensitiveParameter] string $root, #[\SensitiveParameter] ?string $teamRoot = null)
     {
-        if ($siteSecret === '') {
-            throw new \InvalidArgumentException('The Joomla site secret is not configured.');
+        if ($root === '' || $teamRoot === '') {
+            throw new \InvalidArgumentException('The server key is not configured.');
         }
 
-        $this->siteSecret = $siteSecret;
+        $this->root = $root;
+        $this->teamRoot = $teamRoot ?? $root;
+    }
+
+    /**
+     * The keys of this installation. The only place the component gets its root from.
+     *
+     * @throws  ServerKeyException         When the server key exists but cannot be used.
+     * @throws  \InvalidArgumentException  When there is neither a server key nor a site secret.
+     */
+    public static function fromApplication(): self
+    {
+        return \Advans\Component\Appointments\Administrator\Service\ServerKey::provider();
     }
 
     /**
@@ -129,6 +147,13 @@ final class KeyProvider
             throw new \InvalidArgumentException('A key purpose must not be empty.');
         }
 
-        return hash_hmac('sha256', 'com_appointments:' . $purpose, $this->siteSecret, true);
+        return hash_hmac('sha256', 'com_appointments:' . $purpose,
+            str_starts_with($purpose, self::TEAM_PREFIX) ? $this->teamRoot : $this->root, true);
+    }
+
+    /** Never the root: not in a dump, not in a log of variables. */
+    public function __debugInfo(): array
+    {
+        return [];
     }
 }

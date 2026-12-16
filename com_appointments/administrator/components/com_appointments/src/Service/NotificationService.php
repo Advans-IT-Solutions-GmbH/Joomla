@@ -46,6 +46,9 @@ final class NotificationService
 {
     private ?BookingData $data = null;
 
+    /** The keys $data was built with: a change of the server key replaces them (ServerKey::refresh()). */
+    private ?KeyProvider $dataKeys = null;
+
     /** Address of «My calendars» per language and set of view levels (myCalendarsLink()). */
     private array $myCalendarsLinks = [];
 
@@ -81,6 +84,9 @@ final class NotificationService
         $row = $this->db->setQuery('SELECT ' . implode(', ', $this->db->quoteName(BookingData::readColumns())) . ' FROM '
             . $this->db->quoteName('#__appointments_bookings')
             . ' WHERE ' . $this->db->quoteName('id') . ' = ' . $id . ' LOCK IN SHARE MODE')->loadAssoc();
+        // The lock keeps a change of the server key out until the mails are gone, so from here on their
+        // links are signed with the key that is in use when they arrive.
+        ServerKey::refresh($this->db);
         // Stored encrypted; a list that cannot be opened has no guest to write to.
         $guests = $row ? $this->data()->openLenient($row)['guest_emails'] : null;
 
@@ -89,7 +95,14 @@ final class NotificationService
 
     private function data(): BookingData
     {
-        return $this->data ??= BookingData::fromApplication();
+        $keys = KeyProvider::fromApplication();
+
+        if ($this->data === null || $this->dataKeys !== $keys) {
+            $this->data = BookingData::fromApplication();
+            $this->dataKeys = $keys;
+        }
+
+        return $this->data;
     }
 
     /**
@@ -117,6 +130,7 @@ final class NotificationService
                 . ', purpose ' . $purpose . ').', Log::ERROR, 'com_appointments');
             throw new NotificationException('No valid public site URL is configured (component option or live_site).');
         }
+        ServerKey::refresh($this->db);
         // The fields as they are now (fieldCache).
         $this->fieldCache = [];
         // Callers pass a stored row or a row opened before: opening is idempotent. A field that
@@ -701,7 +715,7 @@ final class NotificationService
     public function links(array $booking, string $language = ''): array
     {
         $base = $this->linkBase();
-        $signed = new SignedLink(new KeyProvider((string) Factory::getApplication()->get('secret')));
+        $signed = new SignedLink(KeyProvider::fromApplication());
         $result = [];
         $names = ['reschedule' => 'reschedule_url', 'cancel' => 'cancel_url', 'erase' => 'erase_url'];
         $frame = $this->frame($booking, $language);
@@ -722,7 +736,7 @@ final class NotificationService
      */
     public function guestLinks(array $booking, string $guest, string $language = ''): array
     {
-        $signed = new SignedLink(new KeyProvider((string) Factory::getApplication()->get('secret')));
+        $signed = new SignedLink(KeyProvider::fromApplication());
 
         return [
             'guest_email' => $guest,

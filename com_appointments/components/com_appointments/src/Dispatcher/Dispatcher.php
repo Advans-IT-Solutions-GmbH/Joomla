@@ -10,6 +10,7 @@
 namespace Advans\Component\Appointments\Site\Dispatcher;
 
 use Advans\Component\Appointments\Administrator\Helper\MenuViews;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
 use Advans\Component\Appointments\Administrator\Service\AttributionTracker;
 use Joomla\CMS\Dispatcher\ComponentDispatcher;
 use Joomla\CMS\Language\Text;
@@ -66,6 +67,11 @@ class Dispatcher extends ComponentDispatcher
             $this->input->set('layout', 'default');
         }
 
-        parent::dispatch();
+        try {
+            parent::dispatch();
+        } catch (ServerKeyException $e) {
+            // The reason is for the administrator only.
+            throw new \RuntimeException(Text::_('COM_APPOINTMENTS_ERROR_UNAVAILABLE'), 503, $e);
+        }
     }
 }

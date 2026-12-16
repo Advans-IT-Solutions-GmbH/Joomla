@@ -58,7 +58,7 @@ class EventtypeModel extends BaseDatabaseModel
     public function getSlots(\DateTimeImmutable $now, \DateTimeImmutable $from, \DateTimeImmutable $to): array
     {
         $app = Factory::getApplication();
-        $keys = new KeyProvider((string) $app->get('secret'));
+        $keys = KeyProvider::fromApplication();
         if (!(new RateLimiter($this->getDatabase(), $keys))->allow('slots', $app->getInput()->server->getString('REMOTE_ADDR'), $now, 60, 60)) {
             throw new \RuntimeException(Text::_('COM_APPOINTMENTS_BOOKING_ERROR_RATE'), 429);
         }

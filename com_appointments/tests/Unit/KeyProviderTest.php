@@ -100,4 +100,19 @@ final class KeyProviderTest extends TestCase
 
         (new KeyProvider(self::SECRET))->key('');
     }
+
+    public function testTheInternetCalendarsCanKeepAnotherRoot(): void
+    {
+        $former = new KeyProvider(self::SECRET);
+        $own = new KeyProvider(str_repeat("\x07", 32), self::SECRET);
+
+        self::assertSame($former->key(KeyProvider::PURPOSE_TEAM_LOG), $own->key(KeyProvider::PURPOSE_TEAM_LOG));
+        self::assertNotSame($former->key(KeyProvider::PURPOSE_BOOKING_DATA), $own->key(KeyProvider::PURPOSE_BOOKING_DATA));
+        self::assertSame((new KeyProvider(str_repeat("\x07", 32)))->key(KeyProvider::PURPOSE_SIGNED_LINK), $own->key(KeyProvider::PURPOSE_SIGNED_LINK));
+    }
+
+    public function testADumpShowsNoRoot(): void
+    {
+        self::assertStringNotContainsString(self::SECRET, print_r(new KeyProvider(self::SECRET, self::SECRET), true));
+    }
 }

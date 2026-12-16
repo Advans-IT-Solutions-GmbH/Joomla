@@ -1,0 +1,236 @@
+<?php
+/**
+ * @package     Appointments Component
+ * @copyright   (C) 2026 Advans IT Solutions GmbH <https://advans.ch>
+ * @license     GNU General Public License version 3 or later; see LICENSE.txt
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+namespace Advans\Component\Appointments\Administrator\Service;
+
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyFile;
+use Joomla\CMS\Factory;
+use Joomla\Database\DatabaseInterface;
+
+defined('_JEXEC') or die;
+
+/**
+ * Decides which root the component's keys are derived from (data-model.md, "Server key").
+ *
+ * `#__appointments_server_key` has at most one row: `active` names the key of the key file the data
+ * is sealed with, `former` the key of a change that is not finished yet, `team` the key the internet
+ * calendars still use. Without a row and without a used key file the installation still derives from
+ * the Joomla site secret, as up to 1.11. Every other combination is refused with a message: the
+ * component never falls back to the site secret and never creates a key while sealed data may exist.
+ *
+ * @since  1.12.0
+ */
+final class ServerKey
+{
+    public const TABLE = '#__appointments_server_key';
+
+    /** Stands for the Joomla site secret where a row names a key. */
+    public const SITE = 'site';
+
+    /** @var array{database: DatabaseInterface, secret: string, provider: KeyProvider, state: ?array}|null */
+    private static ?array $cached = null;
+
+    public function __construct(
+        private readonly DatabaseInterface $db,
+        private readonly string $siteSecret,
+        private readonly string $path
+    ) {
+    }
+
+    public static function fromApplication(?DatabaseInterface $db = null): self
+    {
+        $app = Factory::getApplication();
+
+        return new self($db ?? Factory::getContainer()->get(DatabaseInterface::class), (string) $app->get('secret', ''),
+            ServerKeyFile::path((string) $app->get(ServerKeyFile::CONFIGURATION, ''), JPATH_ADMINISTRATOR));
+    }
+
+    /** The provider of the running request. The state is read once per request and again by refresh(). */
+    public static function provider(): KeyProvider
+    {
+        $app = Factory::getApplication();
+        $db = Factory::getContainer()->get(DatabaseInterface::class);
+        $secret = (string) $app->get('secret', '');
+
+        if (self::$cached === null || self::$cached['database'] !== $db || self::$cached['secret'] !== $secret) {
+            $key = self::fromApplication($db);
+            $state = $key->state();
+            self::$cached = ['database' => $db, 'secret' => $secret, 'provider' => $key->providerFor($state), 'state' => $state];
+        }
+
+        return self::$cached['provider'];
+    }
+
+    /**
+     * Drops the provider of this request when the key was changed since it was read. Called where a
+     * writer has just got a lock it may have waited for during a change (ServerKeyChange takes all host
+     * locks first), so a booking made at that moment is sealed, and its links are signed, with the new key.
+     */
+    public static function refresh(DatabaseInterface $db): void
+    {
+        if (self::$cached !== null && self::$cached['state'] !== self::fromApplication($db)->state()) {
+            self::reset();
+        }
+    }
+
+    /** After a change of the key in the same process. */
+    public static function reset(): void
+    {
+        self::$cached = null;
+    }
+
+    public function path(): string
+    {
+        return $this->path;
+    }
+
+    public function siteProvider(): KeyProvider
+    {
+        return new KeyProvider($this->siteSecret);
+    }
+
+    public function current(): KeyProvider
+    {
+        return $this->providerFor($this->state());
+    }
+
+    /** @param array{active: string, former: string, team: string, changed_utc: string}|null $state */
+    private function providerFor(?array $state): KeyProvider
+    {
+        $file = $this->file($state);
+
+        return $state === null ? $this->siteProvider() : $this->providerOf($state, $file);
+    }
+
+    /** The provider of the key a change replaced, until that change is finished; otherwise null. */
+    public function former(): ?KeyProvider
+    {
+        $state = $this->state();
+
+        if ($state === null || $state['former'] === '') {
+            return null;
+        }
+
+        return new KeyProvider($this->root($state['former'], $this->file($state)));
+    }
+
+    /** @return array{active: string, former: string, team: string, changed_utc: string}|null */
+    public function state(bool $lock = false): ?array
+    {
+        $db = $this->db;
+
+        try {
+            $row = $db->setQuery('SELECT ' . implode(', ', $db->quoteName(['active', 'former', 'team', 'changed_utc'])) . ' FROM '
+                . $db->quoteName(self::TABLE) . ' WHERE ' . $db->quoteName('id') . ' = 1' . ($lock ? ' FOR UPDATE' : ''))->loadAssoc();
+        } catch (\Throwable $e) {
+            // The database of a version without this table: the moment of an update before its script ran,
+            // or a restored older backup. file() refuses it as soon as a used key file says otherwise.
+            if (\in_array($db->replacePrefix(self::TABLE), $db->getTableList(), true)) {
+                throw $e;
+            }
+
+            return null;
+        }
+
+        return \is_array($row) ? array_map('strval', $row) : null;
+    }
+
+    /**
+     * The key file that belongs to the state, or null while there is none to use.
+     *
+     * @param array{active: string, former: string, team: string, changed_utc: string}|null $state
+     */
+    public function file(?array $state): ?ServerKeyFile
+    {
+        $file = ServerKeyFile::load($this->path);
+
+        if ($state === null) {
+            // A used key file without its row: an older database, or a removed row. Deriving from the site
+            // secret here would let whoever can delete one row choose the key.
+            if ($file !== null && $file->adopted()) {
+                throw new ServerKeyException(ServerKeyException::STATE_LOST);
+            }
+
+            return $file;
+        }
+
+        if ($file === null) {
+            throw new ServerKeyException(ServerKeyException::MISSING);
+        }
+
+        foreach (['active', 'former', 'team'] as $use) {
+            if ($state[$use] !== '' && !($use === 'former' && $state[$use] === self::SITE) && !$file->has($state[$use])) {
+                throw new ServerKeyException(ServerKeyException::WRONG_FILE);
+            }
+        }
+
+        return $file;
+    }
+
+    /** @param array{active: string, former: string, team: string, changed_utc: string} $state */
+    public function providerOf(array $state, ServerKeyFile $file): KeyProvider
+    {
+        return new KeyProvider($file->root($state['active']), $state['team'] === '' ? null : $file->root($state['team']));
+    }
+
+    /** @param array{active: string, former: string, team: string} $state */
+    public function store(array $state): void
+    {
+        $db = $this->db;
+        $db->setQuery('REPLACE INTO ' . $db->quoteName(self::TABLE) . ' (' . implode(', ', $db->quoteName(['id', 'active', 'former', 'team', 'changed_utc']))
+            . ') VALUES (1, ' . $db->quote($state['active']) . ', ' . $db->quote($state['former']) . ', ' . $db->quote($state['team']) . ', '
+            . $db->quote(gmdate('Y-m-d H:i:s')) . ')')->execute();
+    }
+
+    public static function install(DatabaseInterface $db): void
+    {
+        $db->setQuery('CREATE TABLE IF NOT EXISTS ' . $db->quoteName(self::TABLE)
+            . " (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, active CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,"
+            . " former VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',"
+            . " team VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '', changed_utc DATETIME NOT NULL)"
+            . ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')->execute();
+    }
+
+    /**
+     * A new installation without any data starts with a key of its own. The caller has established that
+     * no table of an earlier installation was kept.
+     */
+    public function initialise(): void
+    {
+        $state = $this->state();
+
+        if ($state !== null) {
+            $this->file($state);
+
+            return;
+        }
+
+        // A file of an earlier installation may belong to a database that is restored later: never overwritten.
+        ServerKeyFile::setAside($this->path);
+        $file = ServerKeyFile::create($this->path);
+        $id = $file->add();
+        $file->save();
+        $this->store(['active' => $id, 'former' => '', 'team' => '']);
+        // Only now: marked as used without its row, the file would lock out an installation that stopped here.
+        $file->adopt();
+        $file->save();
+        self::reset();
+    }
+
+    /** The root behind an identifier of the state. */
+    public function root(string $id, ?ServerKeyFile $file): string
+    {
+        if ($id === self::SITE) {
+            return $this->siteSecret;
+        }
+
+        return $file?->root($id) ?? throw new ServerKeyException(ServerKeyException::MISSING);
+    }
+}

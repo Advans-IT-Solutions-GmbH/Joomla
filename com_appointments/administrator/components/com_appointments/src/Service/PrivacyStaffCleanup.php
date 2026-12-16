@@ -10,7 +10,6 @@ namespace Advans\Component\Appointments\Administrator\Service;
 
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\PrivacyAddress;
-use Joomla\CMS\Factory;
 use Joomla\CMS\User\User;
 use Joomla\Database\DatabaseInterface;
 
@@ -172,9 +171,37 @@ final class PrivacyStaffCleanup
         return false;
     }
 
+    /**
+     * Change of the server key: the stored scope of one request under the new key, or null when it does
+     * not open under the old one. The captured address is stored as a keyed digest only, so it is
+     * computed again from the address of the request. Where that no longer matches (Core has
+     * pseudonymised it), the digest is replaced by one that matches nothing, as it did before.
+     */
+    public static function rekey(int $requestId, string $payload, ?string $email, KeyProvider $from, KeyProvider $to): ?string
+    {
+        $aad = 'appointments-privacy-staff:' . $requestId;
+        $packed = base64_decode($payload, true);
+        $size = SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES;
+        $plain = $packed === false || strlen($packed) <= $size ? false : sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(
+            substr($packed, $size), $aad, substr($packed, 0, $size), $from->key('privacy-staff'));
+        $scope = $plain === false ? null : json_decode($plain, true, 8);
+
+        if (!is_array($scope) || !is_string($scope['address'] ?? null)) {
+            return null;
+        }
+
+        $digest = static fn (KeyProvider $keys): string => hash_hmac('sha256', mb_strtolower(trim((string) $email), 'UTF-8'),
+            $keys->key('privacy-staff-address'));
+        $scope['address'] = $email !== null && hash_equals($digest($from), $scope['address']) ? $digest($to) : bin2hex(random_bytes(32));
+        $nonce = random_bytes($size);
+
+        return base64_encode($nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
+            json_encode($scope, JSON_THROW_ON_ERROR), $aad, $nonce, $to->key('privacy-staff')));
+    }
+
     public static function pending(DatabaseInterface $db, int $requestId, bool $required = false): bool
     {
-        $service = new self($db, new KeyProvider((string) Factory::getApplication()->get('secret')), $requestId);
+        $service = new self($db, KeyProvider::fromApplication(), $requestId);
         $scope = $service->read();
         return $scope === null ? $required || $service->priorCoreRemoval()
             : $scope['attempt'] === null || $scope['attempt_pending']

@@ -36,6 +36,11 @@ $sections = [
         'COM_APPOINTMENTS_CONFIG_AUDIT_RETENTION_DESC',
     ]],
     'privacy' => ['COM_APPOINTMENTS_HELP_PRIVACY_TITLE', ['COM_APPOINTMENTS_HELP_PRIVACY_DESC', 'COM_APPOINTMENTS_CONFIG_ERASE_MODE_DESC']],
+    // The root of all keys of the component (ServerKey, ServerKeyChange, the form in the system check).
+    'server-key' => ['COM_APPOINTMENTS_HELP_SERVER_KEY_TITLE', [
+        'COM_APPOINTMENTS_HELP_SERVER_KEY_DESC', 'COM_APPOINTMENTS_HELP_SERVER_KEY_FILE',
+        'COM_APPOINTMENTS_HELP_SERVER_KEY_BACKUP', 'COM_APPOINTMENTS_HELP_SERVER_KEY_CHANGE',
+    ]],
     // The Default Captcha of the Global Configuration on the booking form (BookingCaptcha, BookingController).
     'captcha' => ['COM_APPOINTMENTS_HELP_CAPTCHA_TITLE', ['COM_APPOINTMENTS_HELP_CAPTCHA_DESC', 'COM_APPOINTMENTS_HELP_CAPTCHA_CHECK']],
     'mail' => ['COM_APPOINTMENTS_HELP_MAIL_TITLE', ['COM_APPOINTMENTS_HELP_MAIL_DESC']],

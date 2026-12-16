@@ -122,7 +122,7 @@ function services(): TeamServices
 
     return new TeamServices(
         $GLOBALS['joomlaDb'],
-        new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) (new JConfig())->secret),
+        \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication(),
         $params,
         static fn (): \DateTimeImmutable => new \DateTimeImmutable('now', new \DateTimeZone('UTC'))
     );

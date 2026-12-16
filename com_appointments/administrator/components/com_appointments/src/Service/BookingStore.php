@@ -8,6 +8,7 @@
 
 namespace Advans\Component\Appointments\Administrator\Service;
 
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\BookingGuard;
 use Advans\Component\Appointments\Administrator\Helper\SlotTakenException;
 use Advans\Component\Appointments\Administrator\Helper\SlotRules;
@@ -27,6 +28,9 @@ defined('_JEXEC') or die;
 final class BookingStore
 {
     private ?BookingData $data = null;
+
+    /** The keys $data was built with: a change of the server key replaces them (ServerKey::refresh()). */
+    private ?KeyProvider $dataKeys = null;
 
     public function __construct(private DatabaseInterface $db)
     {
@@ -117,6 +121,8 @@ final class BookingStore
             throw new \RuntimeException('The booking host lock row is missing.');
         }
 
+        // This lock may have waited for a change of the server key.
+        ServerKey::refresh($db);
     }
 
     public function changeState(int $bookingId, int $state, \DateTimeImmutable $now, ?SignedLink $links = null, string $signature = '', string $reason = ''): array
@@ -587,17 +593,28 @@ final class BookingStore
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
         $query->select('*')->from($db->quoteName('#__appointments_bookings'))->where($db->quoteName('id') . ' = ' . $bookingId);
 
-        return $this->open($db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null);
+        $row = $db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null;
+        // removeGuest() takes no host lock, so it may have waited for a change of the server key here.
+        ServerKey::refresh($db);
+
+        return $this->open($row);
     }
 
     private function data(): BookingData
     {
-        return $this->data ??= BookingData::fromApplication();
+        $keys = KeyProvider::fromApplication();
+
+        if ($this->data === null || $this->dataKeys !== $keys) {
+            $this->data = BookingData::fromApplication();
+            $this->dataKeys = $keys;
+        }
+
+        return $this->data;
     }
 
     /**
      * A booking row with its personal fields in clear. A field that cannot be
-     * decrypted (another site secret, a changed byte) is blank, and only its
+     * decrypted (another server key, a changed byte) is blank, and only its
      * column name is logged: a state change, a reschedule or an erasure still
      * works on such a row, and erasure removes it.
      */

@@ -17,6 +17,8 @@ defined('_JEXEC') or die;
  * privacy request adapter is enabled. The connection-scoped lock name equals the adapter's
  * own operation lock, so both cooperate: the same connection re-enters it, any other
  * connection is refused without waiting. The database releases it if the connection ends.
+ * That shared name is why this class, unlike the rest of the component, takes the Joomla site
+ * secret and not the server key: it protects nothing stored and is never persisted.
  */
 final class PrivacyOperationLock
 {

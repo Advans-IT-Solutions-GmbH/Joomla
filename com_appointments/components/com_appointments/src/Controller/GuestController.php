@@ -123,7 +123,7 @@ class GuestController extends BaseController
     private function limit(): void
     {
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $limiter = new RateLimiter(Factory::getContainer()->get(DatabaseInterface::class), new KeyProvider((string) $this->app->get('secret')));
+        $limiter = new RateLimiter(Factory::getContainer()->get(DatabaseInterface::class), KeyProvider::fromApplication());
 
         if (!$limiter->allow('guest', $this->input->server->getString('REMOTE_ADDR'), $now, 60, 900)) {
             throw new \RuntimeException(Text::_('COM_APPOINTMENTS_BOOKING_ERROR_RATE'), 429);
@@ -162,7 +162,7 @@ class GuestController extends BaseController
 
     private function links(): SignedLink
     {
-        return new SignedLink(new KeyProvider((string) $this->app->get('secret')));
+        return new SignedLink(KeyProvider::fromApplication());
     }
 
     /**

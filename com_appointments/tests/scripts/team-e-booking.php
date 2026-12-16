@@ -32,6 +32,8 @@ use Joomla\CMS\Factory;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 return static function (TeamSuite $suite): void {
     $suite->test('Event types carry an optional target calendar', static function () use ($suite) {
         $result = $suite->db->query("SHOW COLUMNS FROM {$suite->prefix}appointments_eventtypes LIKE 'calendar_id'");
@@ -96,7 +98,7 @@ return static function (TeamSuite $suite): void {
     try {
         $suite->test('The migration seals whole rows of 1.3 and leaves a row with a sealed field alone', static function () use ($suite, $fixture) {
             $db = Factory::getContainer()->get(DatabaseInterface::class);
-            $keys = new KeyProvider((string) (new JConfig())->secret);
+            $keys = appointments_test_keys();
             $event = $fixture->event();
             $created = '2026-01-05 08:00:00';
             $insert = static function (array $fields) use ($suite, $event, $created): int {
@@ -148,7 +150,7 @@ return static function (TeamSuite $suite): void {
 
         $suite->test('After the migration window no booking becomes unreadable, and only the administrator action encrypts it', static function () use ($suite, $fixture) {
             $db = Factory::getContainer()->get(DatabaseInterface::class);
-            $keys = new KeyProvider((string) (new JConfig())->secret);
+            $keys = appointments_test_keys();
             $event = $fixture->event();
             $created = '2026-01-05 08:00:00';
             $uid = bin2hex(random_bytes(32));
@@ -209,7 +211,7 @@ return static function (TeamSuite $suite): void {
 
         $suite->test('An audit SQL failure rolls back legacy encryption and a retry records each booking once', static function () use ($suite, $fixture) {
             $db = Factory::getContainer()->get(DatabaseInterface::class);
-            $keys = new KeyProvider((string) (new JConfig())->secret);
+            $keys = appointments_test_keys();
             $event = $fixture->event();
             $cutoff = time() - (BookingData::MIGRATION_LIMIT_DAYS + 10) * 86400;
             $created = gmdate('Y-m-d H:i:s', $cutoff - 86400);
@@ -351,7 +353,7 @@ return static function (TeamSuite $suite): void {
             try {
                 $suite->db->query("UPDATE {$suite->prefix}appointments_bookings SET " . $set($copied) . ",conference_state='ok' WHERE id={$attackerId}");
                 $failed = [];
-                $opened = (new BookingData(new KeyProvider((string) (new JConfig())->secret)))->openLenient($fixture->stored($attackerId), $failed);
+                $opened = (new BookingData(appointments_test_keys()))->openLenient($fixture->stored($attackerId), $failed);
                 $page = $attacker['browser']->request('/index.php?option=com_appointments&view=booking');
 
                 return in_array('conference_url', $failed, true) && $opened['conference_url'] === null
@@ -406,7 +408,7 @@ return static function (TeamSuite $suite): void {
         $config = new JConfig();
         $params = new Registry($originalParams);
         $params->set('teamcal_enabled', '1');
-        $team = new TeamServices($db, new KeyProvider((string) $config->secret), $params,
+        $team = new TeamServices($db, appointments_test_keys(), $params,
             static fn (): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC')));
         $admin = $fixture->host;
         $user = 0;

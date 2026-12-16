@@ -146,7 +146,7 @@ class HtmlView extends BaseHtmlView
         $this->prepare(true);
         $app = Factory::getApplication();
         $this->renderedAt = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->getTimestamp();
-        $this->formSignature = (new FormGuard(new KeyProvider((string) $app->get('secret'))))->sign(
+        $this->formSignature = (new FormGuard(KeyProvider::fromApplication()))->sign(
             (int) $this->item->id, $this->renderedAt, Session::getFormToken()
         );
         $this->privacyLink = PrivacyLink::resolve($this->params);

@@ -9,6 +9,7 @@
 namespace Advans\Component\Appointments\Tests\Unit;
 
 use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -22,7 +23,7 @@ final class CloseKeyCipherTest extends TestCase
 
     public function testTheStoredValueIsNotThePlainKey(): void
     {
-        $sealed = (new CloseKeyCipher(self::SECRET))->seal(7, self::KEY);
+        $sealed = (new CloseKeyCipher(new KeyProvider(self::SECRET)))->seal(7, self::KEY);
 
         $this->assertStringStartsWith('v1:', $sealed);
         $this->assertNotSame(self::KEY, $sealed);
@@ -36,7 +37,7 @@ final class CloseKeyCipherTest extends TestCase
 
     public function testEverySealUsesAFreshNonce(): void
     {
-        $cipher = new CloseKeyCipher(self::SECRET);
+        $cipher = new CloseKeyCipher(new KeyProvider(self::SECRET));
         $first = $cipher->seal(7, self::KEY);
         $second = $cipher->seal(7, self::KEY);
 
@@ -46,24 +47,24 @@ final class CloseKeyCipherTest extends TestCase
         $this->assertSame(self::KEY, $cipher->open(7, $second));
     }
 
-    public function testAnotherSiteSecretFailsGracefully(): void
+    public function testAnotherServerKeyFailsGracefully(): void
     {
-        $sealed = (new CloseKeyCipher(self::SECRET))->seal(7, self::KEY);
+        $sealed = (new CloseKeyCipher(new KeyProvider(self::SECRET)))->seal(7, self::KEY);
 
-        // A changed site secret must not crash anything: the key is simply unreadable and is entered again.
-        $this->assertNull((new CloseKeyCipher(self::SECRET . '-changed'))->open(7, $sealed));
+        // A changed server key must not crash anything: the key is simply unreadable and is entered again.
+        $this->assertNull((new CloseKeyCipher(new KeyProvider(self::SECRET . '-changed')))->open(7, $sealed));
     }
 
     public function testTheSealedValueIsBoundToItsEventType(): void
     {
-        $cipher = new CloseKeyCipher(self::SECRET);
+        $cipher = new CloseKeyCipher(new KeyProvider(self::SECRET));
 
         $this->assertNull($cipher->open(8, $cipher->seal(7, self::KEY)));
     }
 
     public function testTamperedOrMalformedValuesAreRejected(): void
     {
-        $cipher = new CloseKeyCipher(self::SECRET);
+        $cipher = new CloseKeyCipher(new KeyProvider(self::SECRET));
         $sealed = $cipher->seal(7, self::KEY);
         $raw = base64_decode(substr($sealed, 3));
         $raw[30] = $raw[30] === 'a' ? 'b' : 'a';
@@ -82,13 +83,13 @@ final class CloseKeyCipherTest extends TestCase
             $this->assertFalse(CloseKeyCipher::valid($key), 'Accepted an unusable key of ' . strlen($key) . ' bytes');
         }
         $this->expectException(\InvalidArgumentException::class);
-        (new CloseKeyCipher(self::SECRET))->seal(7, 'api_with:colon');
+        (new CloseKeyCipher(new KeyProvider(self::SECRET)))->seal(7, 'api_with:colon');
     }
 
     public function testAnEventTypeIsRequired(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        (new CloseKeyCipher(self::SECRET))->seal(0, self::KEY);
+        (new CloseKeyCipher(new KeyProvider(self::SECRET)))->seal(0, self::KEY);
     }
 
     public function testTheHintShowsNoMoreThanTheLastFourCharacters(): void
@@ -98,9 +99,9 @@ final class CloseKeyCipherTest extends TestCase
         $this->assertSame('', CloseKeyCipher::hint('api_short1'));
     }
 
-    public function testAnEmptySiteSecretIsRefused(): void
+    public function testAnEmptyRootIsRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        new CloseKeyCipher('');
+        new CloseKeyCipher(new KeyProvider(''));
     }
 }

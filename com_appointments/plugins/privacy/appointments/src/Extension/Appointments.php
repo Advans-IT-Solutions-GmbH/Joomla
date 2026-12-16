@@ -353,7 +353,7 @@ final class Appointments extends CMSPlugin implements SubscriberInterface
     private function staffScope(int $requestId): PrivacyStaffCleanup
     {
         return new PrivacyStaffCleanup($this->getDatabase(),
-            new KeyProvider((string) $this->getApplication()->get('secret')), $requestId);
+            KeyProvider::fromApplication(), $requestId);
     }
 
     /**

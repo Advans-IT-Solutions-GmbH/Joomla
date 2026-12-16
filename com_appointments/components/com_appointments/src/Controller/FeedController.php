@@ -12,6 +12,7 @@ use Advans\Component\Appointments\Administrator\Helper\FeedCalendar;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Service\FeedService;
 use Advans\Component\Appointments\Administrator\Service\RateLimiter;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
@@ -36,7 +37,7 @@ class FeedController extends BaseController
         }
         $db = Factory::getContainer()->get(DatabaseInterface::class);
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $keys = new KeyProvider((string) $this->app->get('secret'));
+        $keys = KeyProvider::fromApplication();
         $ip = $this->input->server->getString('REMOTE_ADDR');
         if (!(new RateLimiter($db, $keys))->allow('feed', $ip, $now, 60, 300)) {
             $this->app->setHeader('Retry-After', '300', true);
@@ -45,7 +46,7 @@ class FeedController extends BaseController
         }
         $token = $this->input->get('token', '', 'raw');
         try {
-            $calendar = (new FeedService($db, $keys))->download(
+            $calendar = (new FeedService($db, $keys, ServerKey::fromApplication($db)->former()))->download(
                 $this->input->getString('scope', ''), $this->input->getInt('id', 0),
                 is_string($token) ? $token : '', $now
             );

@@ -178,7 +178,7 @@ class ManageModel extends BaseDatabaseModel
             throw new \InvalidArgumentException(Text::_('COM_APPOINTMENTS_BOOKING_ERROR_DATE'), 400);
         }
         $app = Factory::getApplication();
-        $keys = new KeyProvider((string) $app->get('secret'));
+        $keys = KeyProvider::fromApplication();
         if (!(new RateLimiter($this->getDatabase(), $keys))->allow('slots', $app->getInput()->server->getString('REMOTE_ADDR'), $now, 60, 60)) {
             throw new \RuntimeException(Text::_('COM_APPOINTMENTS_BOOKING_ERROR_RATE'), 429);
         }
@@ -309,7 +309,7 @@ class ManageModel extends BaseDatabaseModel
 
     private function links(): SignedLink
     {
-        return new SignedLink(new KeyProvider((string) Factory::getApplication()->get('secret')));
+        return new SignedLink(KeyProvider::fromApplication());
     }
 
     /** The receipt keys of booking $id in this session, so an erasure can reach every one of them. */

@@ -64,7 +64,7 @@ See the component README, "Email templates", and the repository-wide language co
    and a new title into their fields,
    fills origin and campaign fields only while empty, adds a contact to the lead of a known company domain and,
    when configured, creates a review task only when a present value was replaced or kept (never for new leads or mere fills). The API key is entered per event type by `core.admin`
-   only, stored sealed with the site secret and never rendered or logged. The profile's
+   only, stored sealed with the server key and never rendered or logged. The profile's
    environment variable remains the fallback. Website erasure and privacy requests drop only the local
    link and never wait for Close; Close data subject requests are handled in Close.
 2. **The component owns the calendar.** It does not read a user's existing mailbox or calendar to

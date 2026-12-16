@@ -53,7 +53,7 @@ final class TeamServices
     {
         return new self(
             Factory::getContainer()->get(DatabaseInterface::class),
-            new KeyProvider((string) Factory::getApplication()->get('secret', '')),
+            KeyProvider::fromApplication(),
             ComponentHelper::getParams('com_appointments'),
             static fn (): \DateTimeImmutable => new \DateTimeImmutable('now', new \DateTimeZone('UTC'))
         );

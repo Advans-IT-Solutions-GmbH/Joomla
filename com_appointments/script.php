@@ -91,6 +91,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
     private const MODULE_PROFILE_KEY = 'mod_appointments.lastvisit';
 
     private const APPOINTMENT_TABLES = [
+        'server_key',
         'close_delivery',
         'close_limits',
         'close_missed',
@@ -287,6 +288,9 @@ class Com_appointmentsInstallerScript extends InstallerScript
         if ($type !== 'install' && $type !== 'update') {
             return true;
         }
+
+        // Before anything below seals or opens a value.
+        $this->ensureServerKey($type);
 
         // A fresh installation has fresh tables, so an epoch anchor left behind by
         // an earlier installation would close the new calendars and users.
@@ -525,6 +529,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
                 $db->setQuery('DROP TABLE IF EXISTS ' . $db->quoteName('#__appointments_' . $table))->execute();
             }
             $this->removeEpochAnchor();
+            $this->removeServerKey();
         } else {
             $app->enqueueMessage(Text::_('COM_APPOINTMENTS_UNINSTALL_DATA_RETAINED'), 'warning');
         }
@@ -628,6 +633,54 @@ class Com_appointmentsInstallerScript extends InstallerScript
         $db->setQuery($query)->execute();
 
         return true;
+    }
+
+    /**
+     * The state table of the server key and, on a new installation without kept tables, the key itself.
+     * An update and an installation over kept tables never create a key: their data is sealed already, so
+     * an administrator changes it in the system check. Without a writable folder the component works with
+     * the site secret as before and says so.
+     */
+    private function ensureServerKey(string $type): void
+    {
+        // A new installation registers the component's namespace only after this script.
+        $source = JPATH_ADMINISTRATOR . '/components/com_appointments/src/';
+
+        foreach (['Helper/KeyProvider', 'Helper/ServerKeyException', 'Helper/ServerKeyFile', 'Service/ServerKey'] as $class) {
+            if (!class_exists('\\Advans\\Component\\Appointments\\Administrator\\' . str_replace('/', '\\', $class))) {
+                require_once $source . $class . '.php';
+            }
+        }
+
+        $db = Factory::getContainer()->get(DatabaseInterface::class);
+        \Advans\Component\Appointments\Administrator\Service\ServerKey::install($db);
+
+        if ($type !== 'install' || $this->hasExistingAppointmentsTables) {
+            return;
+        }
+
+        try {
+            \Advans\Component\Appointments\Administrator\Service\ServerKey::fromApplication($db)->initialise();
+        } catch (\Throwable $e) {
+            $app = Factory::getApplication();
+            $app->getLanguage()->load('com_appointments', JPATH_ADMINISTRATOR);
+            $app->enqueueMessage(Text::_('COM_APPOINTMENTS_INSTALL_SERVER_KEY_FAILED'), 'warning');
+        }
+    }
+
+    /** The key file goes with the data it opens, and only with it. */
+    private function removeServerKey(): void
+    {
+        try {
+            $removed = \Advans\Component\Appointments\Administrator\Helper\ServerKeyFile::remove(
+                \Advans\Component\Appointments\Administrator\Service\ServerKey::fromApplication()->path());
+        } catch (\Throwable $e) {
+            $removed = false;
+        }
+
+        if (!$removed) {
+            Factory::getApplication()->enqueueMessage(Text::_('COM_APPOINTMENTS_UNINSTALL_SERVER_KEY_NOT_REMOVED'), 'warning');
+        }
     }
 
     /**
@@ -784,10 +837,11 @@ class Com_appointmentsInstallerScript extends InstallerScript
         }
 
         $db = Factory::getContainer()->get(DatabaseInterface::class);
-        $keys = new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) Factory::getApplication()->get('secret', ''));
         $until = microtime(true) + 120;
 
         try {
+            $keys = \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication();
+
             // An update starts the time-limited migration window: only while its
             // keyed token is valid may clear text be read and encrypted.
             if ($type === 'update' && method_exists($class, 'begin')) {
@@ -890,7 +944,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
                 }
             }
 
-            $keys = new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) Factory::getApplication()->get('secret', ''));
+            $keys = \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication();
             (new \Advans\Component\Appointments\Administrator\Service\FeedService($db, $keys))->convertLegacy();
             $mark('done');
         } catch (\Throwable $e) {
@@ -902,7 +956,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
 
     /**
      * Up to 1.8 the Jitsi JWT signing secret was stored in clear in the component options (and
-     * rendered into the options page). Seal a clear value with a key derived from the site secret
+     * rendered into the options page). Seal a clear value with a key derived from the server key
      * (OptionSecretCipher), as every save of the options does since. Idempotent: a sealed or empty
      * value stays as it is. Until this succeeded, the clear value keeps working, so a failure never
      * fails the installation; the next save of the options or installation of the package seals it.
@@ -928,7 +982,7 @@ class Com_appointmentsInstallerScript extends InstallerScript
             }
 
             $cipher = new \Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher(
-                new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) Factory::getApplication()->get('secret', ''))
+                \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication()
             );
             $sealed = $cipher->migrate($option, $params[$option]);
 

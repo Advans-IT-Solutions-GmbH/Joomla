@@ -23,6 +23,8 @@ use Advans\Component\Appointments\Administrator\Service\Team\GrantService;
 use Advans\Component\Appointments\Administrator\Service\Team\KeyService;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 return static function (TeamSuite $suite): void {
     $suite->test('No recovery key and no user key exist after installation', static function () use ($suite) {
         return $suite->count("SELECT COUNT(*) FROM {$suite->prefix}appointments_keyring") === 0
@@ -372,7 +374,7 @@ PHP;
 
                     $administration = new TeamServices(
                         \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class),
-                        new KeyProvider((string) \Joomla\CMS\Factory::getApplication()->get('secret')),
+                        appointments_test_keys(),
                         new \Joomla\Registry\Registry($params),
                         static fn (): \DateTimeImmutable => new \DateTimeImmutable('now', new \DateTimeZone('UTC'))
                     );

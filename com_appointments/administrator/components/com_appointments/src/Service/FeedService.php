@@ -13,7 +13,6 @@ use Advans\Component\Appointments\Administrator\Helper\FeedCalendar;
 use Advans\Component\Appointments\Administrator\Helper\FeedToken;
 use Advans\Component\Appointments\Administrator\Helper\IcsWriter;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
-use Joomla\CMS\Factory;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
 
@@ -28,8 +27,11 @@ defined('_JEXEC') or die;
  */
 final class FeedService
 {
-    /** Without keys, they are derived from the site secret of the running application. */
-    public function __construct(private DatabaseInterface $db, private ?KeyProvider $keys = null)
+    /**
+     * Without keys, those of the running application are used. `$former` are the keys an unfinished change
+     * of the server key replaced (ServerKey::former()); only download() needs them.
+     */
+    public function __construct(private DatabaseInterface $db, private ?KeyProvider $keys = null, private ?KeyProvider $former = null)
     {
     }
 
@@ -89,7 +91,9 @@ final class FeedService
         $scope = $validScope ? $scope : 'event';
         $id = $validScope && $id > 0 ? $id : 0;
         $credential = $this->credential($scope, $id);
-        $authenticated = FeedToken::verify($this->key(), $scope, $id, (string) ($credential['feed_token'] ?? ''), $token);
+        $stored = (string) ($credential['feed_token'] ?? '');
+        $authenticated = FeedToken::verify($this->key(), $scope, $id, $stored, $token)
+            || $this->moveToActiveKey($scope, $id, $stored, $token);
 
         if (!$authenticated || !$validScope || $id === 0) {
             return null;
@@ -248,6 +252,28 @@ final class FeedService
             'filename' => 'appointment-' . $id . '.ics'];
     }
 
+    /**
+     * While a change of the server key is not finished, an address that was issued under the former key is
+     * still accepted and its digest stored under the active key: only the caller knows the token, so the
+     * change itself cannot do that. Compare-and-set, so a rotation at the same moment is never undone.
+     */
+    private function moveToActiveKey(string $scope, int $id, string $stored, string $token): bool
+    {
+        if ($this->former === null || $id === 0
+            || !FeedToken::verify($this->former->key(KeyProvider::PURPOSE_FEED_TOKEN), $scope, $id, $stored, $token)) {
+            return false;
+        }
+
+        $db = $this->db;
+        $query = $this->query()->update($db->quoteName($scope === 'event' ? '#__appointments_eventtypes' : '#__appointments_hosts'))
+            ->set($db->quoteName('feed_token') . ' = ' . $db->quote(FeedToken::digest($this->key(), $scope, $id, $token)))
+            ->where($db->quoteName($scope === 'event' ? 'id' : 'user_id') . ' = ' . $id)
+            ->where($db->quoteName('feed_token') . ' = ' . $db->quote($stored));
+        $db->setQuery($query)->execute();
+
+        return true;
+    }
+
     private function credential(string $scope, int $id): ?array
     {
         $db = $this->db;
@@ -323,7 +349,7 @@ final class FeedService
 
     private function key(): string
     {
-        $this->keys ??= new KeyProvider((string) Factory::getApplication()->get('secret', ''));
+        $this->keys ??= KeyProvider::fromApplication();
 
         return $this->keys->key(KeyProvider::PURPOSE_FEED_TOKEN);
     }

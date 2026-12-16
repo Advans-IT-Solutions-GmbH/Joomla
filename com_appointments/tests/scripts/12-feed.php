@@ -115,9 +115,9 @@ $digests = static function (int $event) use ($fixture): array {
     return [$eventRow['feed_token'], $hostRow['feed_token']];
 };
 // The expected digest, derived independently of the component: "h1:" plus HMAC-SHA256 under
-// the server key of purpose feed-token (HMAC of "com_appointments:feed-token" with the site secret),
+// the server key of purpose feed-token,
 // over scope, id and token.
-$feedKey = hash_hmac('sha256', 'com_appointments:feed-token', (string) (new JConfig())->secret, true);
+$feedKey = appointments_test_keys()->key('feed-token');
 $digest = static fn (string $scope, int $id, string $token): string => 'h1:' . hash_hmac('sha256', $scope . ':' . $id . ':' . $token, $feedKey);
 // Writes a stored value straight into the database.
 $store = static function (string $scope, int $id, string $value) use ($fixture): void {

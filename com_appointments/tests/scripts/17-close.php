@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 function closePhpReadiness(): array
 {
     $ini = php_ini_loaded_file();
@@ -266,7 +268,7 @@ $check = static function (bool $ok, string $label) use (&$failed): void {
     echo ($ok ? 'PASS ' : 'FAIL ') . $label . "\n";
     $failed += $ok ? 0 : 1;
 };
-$rateKey = (new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((new JConfig())->secret))
+$rateKey = (appointments_test_keys())
     ->key(\Advans\Component\Appointments\Administrator\Helper\KeyProvider::PURPOSE_RATE_LIMIT);
 $rateBuckets = implode(',', array_map(static fn (string $ip): string => "'" . hash_hmac('sha256', 'booking:' . $ip, $rateKey) . "'",
     ['127.0.0.1', '::1']));

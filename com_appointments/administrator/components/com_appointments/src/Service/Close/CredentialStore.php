@@ -9,17 +9,18 @@
 namespace Advans\Component\Appointments\Administrator\Service\Close;
 
 use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
-use Joomla\CMS\Factory;
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
 use Joomla\Database\DatabaseInterface;
 
 defined('_JEXEC') or die;
 
 /**
- * The Close API key of each event type (booking page), sealed with the site secret.
+ * The Close API key of each event type (booking page), sealed with the server key.
  *
  * Only this class reads or writes the table. It never returns, logs or puts the key into an
  * exception message; the status for the form carries at most the last four characters. A value that
- * cannot be opened (for example after a change of the site secret) reads as "no key", so the profile's
+ * cannot be opened (for example with another server key) reads as "no key", so the profile's
  * environment variable applies again until the key is entered anew.
  */
 final class CredentialStore
@@ -28,12 +29,12 @@ final class CredentialStore
 
     private ?CloseKeyCipher $cipher = null;
 
-    public function __construct(private DatabaseInterface $db, ?string $siteSecret = null)
+    public function __construct(private DatabaseInterface $db, ?KeyProvider $keys = null)
     {
         try {
-            $this->cipher = new CloseKeyCipher($siteSecret ?? (string) Factory::getApplication()->get('secret', ''));
-        } catch (\InvalidArgumentException $e) {
-            // No site secret: nothing can be sealed or opened, every stored value reads as unreadable.
+            $this->cipher = new CloseKeyCipher($keys ?? KeyProvider::fromApplication());
+        } catch (\InvalidArgumentException|ServerKeyException $e) {
+            // No usable server key: nothing can be sealed or opened, every stored value reads as unreadable.
             $this->cipher = null;
         }
     }
@@ -59,7 +60,7 @@ final class CredentialStore
      * Stores or replaces the key. An empty or unusable value is refused and the stored key is kept.
      *
      * @throws \InvalidArgumentException When the value is unusable. The message never contains it.
-     * @throws \RuntimeException         When the site has no secret to seal it with.
+     * @throws \RuntimeException         When there is no server key to seal it with.
      */
     public function put(int $eventType, string $apiKey, int $user): void
     {
@@ -68,7 +69,7 @@ final class CredentialStore
         }
 
         if ($this->cipher === null) {
-            throw new \RuntimeException('The site secret is not configured.');
+            throw new \RuntimeException('The server key is not available.');
         }
 
         $db = $this->db;

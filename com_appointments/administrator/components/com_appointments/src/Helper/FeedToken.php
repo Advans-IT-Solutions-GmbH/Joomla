@@ -16,7 +16,7 @@ defined('_JEXEC') or die;
  * of it, "h1:" plus HMAC-SHA256 (hex) under the server key of
  * KeyProvider::PURPOSE_FEED_TOKEN over the feed's scope, its id and the token,
  * never the token itself: a copy of the database alone cannot open a feed, a
- * value written into the database without the site secret matches no token,
+ * value written into the database without the server key matches no token,
  * and a digest copied to another feed's row matches nothing there.
  *
  * A stored value without the prefix is a clear-text token from before 1.5.0.

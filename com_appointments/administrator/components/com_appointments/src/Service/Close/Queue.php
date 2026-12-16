@@ -8,6 +8,7 @@
 
 namespace Advans\Component\Appointments\Administrator\Service\Close;
 
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Joomla\CMS\Component\ComponentHelper;
@@ -108,7 +109,7 @@ final class Queue
             profile VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
             paused_until BIGINT NOT NULL DEFAULT 0
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')->execute();
-        // The Close API key of each event type, only as a value sealed with the site secret (CredentialStore).
+        // The Close API key of each event type, only as a value sealed with the server key (CredentialStore).
         $db->setQuery('CREATE TABLE IF NOT EXISTS ' . $db->quoteName('#__appointments_close_credentials') . ' (
             eventtype_id INT UNSIGNED NOT NULL PRIMARY KEY,
             secret VARCHAR(2048) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -212,6 +213,7 @@ final class Queue
             throw new \RuntimeException('Close delivery is already running.');
         }
         try {
+            ServerKey::refresh($this->db);
             $this->db->transactionStart();
             try {
                 $booking = $this->booking($id);
@@ -299,6 +301,7 @@ final class Queue
             throw new \RuntimeException('Close delivery is already running.');
         }
         try {
+            ServerKey::refresh($this->db);
             $settings = new Settings($this->params);
             $states = $retryBlocked ? "'pending','retry','blocked'" : "'pending','retry'";
             $due = ' WHERE state IN (' . $states . ')'
@@ -767,7 +770,7 @@ final class Queue
 
     /**
      * The filled, replaced, kept and differing values of a booking as stored: a sodium secretbox keyed
-     * for this booking from the site secret, sealed also when nothing changed, so '' only means "not
+     * for this booking from the server key, sealed also when nothing changed, so '' only means "not
      * recorded". The values that need the review task (Client::review()) come first, so they are never
      * the ones dropped: values are cut and entries dropped from the end until the record fits its column.
      *
@@ -828,9 +831,9 @@ final class Queue
         return $valid;
     }
 
-    private function changesKey(int $id): string
+    private static function changesKey(int $id, ?KeyProvider $keys = null): string
     {
-        $base = (new KeyProvider((string) Factory::getApplication()->get('secret', '')))->key(KeyProvider::PURPOSE_CLOSE_CHANGES);
+        $base = ($keys ?? KeyProvider::fromApplication())->key(KeyProvider::PURPOSE_CLOSE_CHANGES);
         try {
             return sodium_crypto_generichash('com_appointments:close-changes:booking:' . $id, $base, SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
         } finally {
@@ -853,7 +856,7 @@ final class Queue
 
     /**
      * One client per profile and key: the key stored for the booking's event type, or the profile's
-     * variable when there is none (or it cannot be opened, for example after a site secret change).
+     * variable when there is none (or it cannot be opened, for example with another server key).
      * Event types with the same key share the client and its verified organisation.
      */
     private function client(Profile $profile, int $eventType): Client
@@ -967,7 +970,7 @@ final class Queue
         $this->db->setQuery('INSERT INTO ' . $table . ' (profile, paused_until) VALUES (' . $this->db->quote($profile) . ', ' . $until . ')')->execute();
     }
 
-    private static function mac(array $row): string
+    private static function mac(array $row, ?KeyProvider $keys = null): string
     {
         unset($row['mac']);
         foreach (array_keys(self::MATCH_COLUMNS) as $column) {
@@ -977,8 +980,46 @@ final class Queue
         }
         ksort($row);
         $row = array_map(static fn ($value): string => (string) $value, $row);
-        $key = (new KeyProvider((string) Factory::getApplication()->get('secret', '')))->key('close-delivery-metadata');
+        $key = ($keys ?? KeyProvider::fromApplication())->key(KeyProvider::PURPOSE_CLOSE_DELIVERY);
         return hash_hmac('sha256', json_encode($row, JSON_THROW_ON_ERROR), $key);
+    }
+
+    /**
+     * Change of the server key: one delivery record as it must be stored under the new key, or null when it is not
+     * authentic under the old one. State, counters and remote identifiers stay, so nothing is delivered again.
+     *
+     * @param  array<string, mixed>  $row  The complete row.
+     * @return array{mac: string, changes?: string}|null
+     */
+    public static function rekey(array $row, KeyProvider $from, KeyProvider $to): ?array
+    {
+        if (!hash_equals(self::mac($row, $from), (string) ($row['mac'] ?? ''))) {
+            return null;
+        }
+
+        $update = [];
+        $sealed = (string) ($row['changes'] ?? '');
+
+        if ($sealed !== '') {
+            $raw = str_starts_with($sealed, 'v1:') ? base64_decode(substr($sealed, 3), true) : false;
+
+            if (!is_string($raw) || strlen($raw) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES) {
+                return null;
+            }
+
+            $plain = sodium_crypto_secretbox_open(substr($raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES),
+                substr($raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), self::changesKey((int) $row['booking_id'], $from));
+
+            if ($plain === false) {
+                return null;
+            }
+
+            $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+            $update['changes'] = 'v1:' . base64_encode($nonce
+                . sodium_crypto_secretbox($plain, $nonce, self::changesKey((int) $row['booking_id'], $to)));
+        }
+
+        return $update + ['mac' => self::mac(array_replace($row, $update), $to)];
     }
 
     private static function verify(array $row): void
@@ -995,7 +1036,13 @@ final class Queue
 
     private function lockName(): string
     {
-        $database = (string) $this->db->setQuery('SELECT DATABASE()')->loadResult();
-        return 'appointments-close-' . substr(hash('sha256', $database . '|' . $this->db->getPrefix()), 0, 32);
+        return self::lockFor($this->db);
+    }
+
+    /** The name of the lock a running transfer holds; a change of the server key takes it as well. */
+    public static function lockFor(DatabaseInterface $db): string
+    {
+        $database = (string) $db->setQuery('SELECT DATABASE()')->loadResult();
+        return 'appointments-close-' . substr(hash('sha256', $database . '|' . $db->getPrefix()), 0, 32);
     }
 }

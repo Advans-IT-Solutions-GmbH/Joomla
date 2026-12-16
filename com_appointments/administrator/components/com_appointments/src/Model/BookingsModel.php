@@ -96,7 +96,7 @@ class BookingsModel extends ListModel
         $key = $this->getStoreId('encrypted') . ':' . $order . ':' . $direction . ':' . (int) $byName;
 
         if (!isset($this->matched[$key])) {
-            $records = new BookingRecords($db, new KeyProvider((string) Factory::getApplication()->get('secret', '')));
+            $records = new BookingRecords($db, KeyProvider::fromApplication());
             $found = $search === '' ? null : $records->search($query, $search);
             $ids = $found['ids'] ?? null;
             $candidates = clone $query;

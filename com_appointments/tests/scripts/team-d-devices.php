@@ -37,6 +37,8 @@ use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
 use Advans\Component\Appointments\Administrator\Table\TemplateTable;
 use Joomla\Registry\Registry;
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 /**
  * A browser session with its own cookie jar that verifies the test certificate
  * like the suite does and does not follow redirects.
@@ -236,7 +238,7 @@ return static function (TeamSuite $suite): void {
     $joomla = \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
     $enabled = new TeamServices(
         $joomla,
-        new KeyProvider((string) \Joomla\CMS\Factory::getApplication()->get('secret')),
+        appointments_test_keys(),
         new Registry(['teamcal_enabled' => 1]),
         static fn (): \DateTimeImmutable => new \DateTimeImmutable('now', new \DateTimeZone('UTC'))
     );
