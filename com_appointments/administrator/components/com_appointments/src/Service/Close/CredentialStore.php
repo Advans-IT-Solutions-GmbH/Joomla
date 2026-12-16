@@ -11,6 +11,7 @@ namespace Advans\Component\Appointments\Administrator\Service\Close;
 use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\Database\DatabaseInterface;
 
 defined('_JEXEC') or die;
@@ -27,15 +28,18 @@ final class CredentialStore
 {
     public const TABLE = '#__appointments_close_credentials';
 
-    private ?CloseKeyCipher $cipher = null;
+    public function __construct(private DatabaseInterface $db, private ?KeyProvider $keys = null)
+    {
+    }
 
-    public function __construct(private DatabaseInterface $db, ?KeyProvider $keys = null)
+    /** Built for each use: a change of the server key replaces the provider of the application. */
+    private function cipher(): ?CloseKeyCipher
     {
         try {
-            $this->cipher = new CloseKeyCipher($keys ?? KeyProvider::fromApplication());
+            return new CloseKeyCipher($this->keys ?? KeyProvider::fromApplication());
         } catch (\InvalidArgumentException|ServerKeyException $e) {
             // No usable server key: nothing can be sealed or opened, every stored value reads as unreadable.
-            $this->cipher = null;
+            return null;
         }
     }
 
@@ -44,14 +48,14 @@ final class CredentialStore
     {
         $sealed = $this->sealed($eventType);
 
-        return $sealed === null || $this->cipher === null ? null : $this->cipher->open($eventType, $sealed);
+        return $sealed === null ? null : $this->cipher()?->open($eventType, $sealed);
     }
 
     /** @return array{stored: bool, readable: bool, hint: string} */
     public function status(int $eventType): array
     {
         $sealed = $this->sealed($eventType);
-        $key = $sealed === null || $this->cipher === null ? null : $this->cipher->open($eventType, $sealed);
+        $key = $sealed === null ? null : $this->cipher()?->open($eventType, $sealed);
 
         return ['stored' => $sealed !== null, 'readable' => $key !== null, 'hint' => $key === null ? '' : CloseKeyCipher::hint($key)];
     }
@@ -68,15 +72,13 @@ final class CredentialStore
             throw new \InvalidArgumentException('The Close API key is not usable.');
         }
 
-        if ($this->cipher === null) {
-            throw new \RuntimeException('The server key is not available.');
-        }
-
         $db = $this->db;
-        $sealed = $this->cipher->seal($eventType, $apiKey);
         $db->transactionStart();
 
         try {
+            // Keeps a change of the server key out until the value is stored, then seals with the key in use.
+            ServerKey::refresh($db);
+            $sealed = ($this->cipher() ?? throw new \RuntimeException('The server key is not available.'))->seal($eventType, $apiKey);
             // Parent before child, the lock order of EventtypeModel::delete(): a deletion that finished after the
             // event type was saved must not leave a key behind that no form can remove any more.
             $exists = $db->setQuery('SELECT id FROM ' . $db->quoteName('#__appointments_eventtypes') . ' WHERE id = ' . $eventType

@@ -537,7 +537,9 @@ final class ConferenceService
         }
 
         // This lock may have waited for a change of the server key.
-        ServerKey::refresh($this->db);
+        if ($this->keys === null) {
+            ServerKey::refresh($this->db);
+        }
     }
 
     private function booking(int $id, bool $lock): ?array

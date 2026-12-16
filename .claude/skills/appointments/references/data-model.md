@@ -329,15 +329,25 @@ Not in the component parameters: Joomla's Options screen drops a parameter its f
 print a declared one into its HTML, and the database must not hold the key to its own data.
 
 Change (`ServerKeyChange`): `start()` saves the file first, then in one transaction locks all host rows
-(the first lock of every booking writer), moves bookings, Close credentials and deliveries, privacy records and
-options, compares, and stores the row. `catchUp()` moves stragglers, `finish()` drops the former root.
+(the first lock of every booking writer), writes the state row, and only then reads and moves bookings,
+Close credentials and deliveries, privacy records and options, and compares. `catchUp()` moves stragglers,
+`finish()` drops the former root. The state row is the lock between writers and a change:
+`ServerKey::refresh()` reads it `LOCK IN SHARE MODE`, so a change waits for every writer that has sealed
+something and not committed yet, and a writer that comes during the change waits and then gets the new key.
+Lock order: hosts, state row, everything else. The options are stored by Joomla after the field has
+sealed its value, so `JwtsecretField::filter()` holds the named lock of a change (`ServerKey::hold()`)
+until the request ends. The reminders move only the booking they are about to send (`catchUpBooking()`).
 Rules for new code:
 
 - A new column or table sealed or signed with a server key must be added to `ServerKeyChange` (move,
   `catchUp()` and `verifyAll()`), or a change loses it.
-- Code that seals after waiting for a lock calls `ServerKey::refresh()` right after the lock and does not
-  keep a provider from before it.
+- Code that seals or signs a stored value does so inside a transaction, calls `ServerKey::refresh()` there first
+  (after the host lock, before any other lock) and does not keep a provider from before it. A service that was
+  given its provider uses `ServerKey::latest()`.
+- A row in one of these tables that holds nothing sealed (`rememberCopy()`, request 0) must be passed over by the
+  change, not refused.
 - The team tables are bound to user passwords as well, so they are never moved: they keep their root (`team`).
+  Their first rows (recovery key, user key) are refused when a change finished since the request began.
 
 `KeyProvider` takes the root as a constructor argument, not the application, so it is a pure class
 and is unit tested without a Joomla bootstrap.

@@ -42,6 +42,7 @@ final class PrivacyCleanup
             'id', 'uid', 'host_user_id', 'eventtype_id', 'start_utc', 'end_utc', 'sequence', 'modified_utc',
             'conference_provider', 'conference_room',
         ]));
+        $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-cleanup');
         $key = hash_hmac('sha256', json_encode([(int) $booking['id'], $guest,
             $snapshot['conference_provider'] ?? null, $snapshot['conference_room'] ?? null], JSON_THROW_ON_ERROR),
             $this->keys->key('privacy-cleanup-index'));
@@ -204,12 +205,16 @@ final class PrivacyCleanup
 
     /**
      * Change of the server key: index and payload of one row under the new key, or null when it does not
-     * open under the old one.
+     * open under the old one. A row of rememberCopy() holds nothing sealed and stays as it is.
      *
      * @return array{cleanup_key: string, payload: string}|null
      */
     public static function rekey(array $row, KeyProvider $from, KeyProvider $to): ?array
     {
+        if ((int) $row['request_id'] === 0) {
+            return ['cleanup_key' => (string) $row['cleanup_key'], 'payload' => (string) $row['payload']];
+        }
+
         $aad = static fn (string $key): string => 'appointments-privacy-cleanup:' . (int) $row['request_id'] . ':' . (int) $row['booking_id']
             . ':' . $key . ':' . ((bool) $row['guest'] ? 1 : 0);
         $packed = base64_decode((string) $row['payload'], true);

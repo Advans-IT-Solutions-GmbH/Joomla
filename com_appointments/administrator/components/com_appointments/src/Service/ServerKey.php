@@ -34,6 +34,10 @@ final class ServerKey
     /** Stands for the Joomla site secret where a row names a key. */
     public const SITE = 'site';
 
+    /** Locks of state(): writers share it, a change of the key needs it alone. */
+    public const SHARED = 'LOCK IN SHARE MODE';
+    public const EXCLUSIVE = 'FOR UPDATE';
+
     /** @var array{database: DatabaseInterface, secret: string, provider: KeyProvider, state: ?array}|null */
     private static ?array $cached = null;
 
@@ -61,23 +65,69 @@ final class ServerKey
 
         if (self::$cached === null || self::$cached['database'] !== $db || self::$cached['secret'] !== $secret) {
             $key = self::fromApplication($db);
-            $state = $key->state();
-            self::$cached = ['database' => $db, 'secret' => $secret, 'provider' => $key->providerFor($state), 'state' => $state];
+            self::remember($db, $key, $key->state());
         }
 
         return self::$cached['provider'];
     }
 
+    /** @param array{active: string, former: string, team: string, changed_utc: string}|null $state */
+    private static function remember(DatabaseInterface $db, self $key, ?array $state): void
+    {
+        self::$cached = ['database' => $db, 'secret' => $key->siteSecret, 'provider' => $key->providerFor($state), 'state' => $state];
+    }
+
     /**
-     * Drops the provider of this request when the key was changed since it was read. Called where a
-     * writer has just got a lock it may have waited for during a change (ServerKeyChange takes all host
-     * locks first), so a booking made at that moment is sealed, and its links are signed, with the new key.
+     * Called by every writer, inside its transaction, before it seals or signs anything. The shared lock on
+     * the state keeps a change of the key out until that transaction ends, and a writer that had to wait
+     * for a change gets the new key: what it writes then is never sealed with a key that is on its way out.
+     *
+     * Lock order: hosts, then this state, then everything else (ServerKeyChange takes them in the same order).
      */
     public static function refresh(DatabaseInterface $db): void
     {
-        if (self::$cached !== null && self::$cached['state'] !== self::fromApplication($db)->state()) {
-            self::reset();
+        $key = self::fromApplication($db);
+        $state = $key->state(self::SHARED);
+
+        if (self::$cached === null || self::$cached['state'] !== $state) {
+            self::remember($db, $key, $state);
         }
+    }
+
+    /**
+     * For a service that was given its provider earlier: refresh(), then the provider to seal with. It is
+     * the given one unless the key of $purpose was replaced since (the internet calendars keep theirs). A
+     * provider that does not come from the running application is kept.
+     */
+    public static function latest(DatabaseInterface $db, KeyProvider $held, string $purpose): KeyProvider
+    {
+        if (self::$cached === null) {
+            return $held;
+        }
+
+        self::refresh($db);
+        $current = self::$cached['provider'];
+
+        return hash_equals($held->key($purpose), $current->key($purpose)) ? $held : $current;
+    }
+
+    /**
+     * Keeps a change of the key out until release() or the end of this database connection. For a writer
+     * whose value is stored later, by other code (the options form), and for the change itself.
+     */
+    public static function hold(DatabaseInterface $db, int $seconds): bool
+    {
+        return (int) $db->setQuery('SELECT GET_LOCK(' . $db->quote(self::lockName($db)) . ', ' . max(0, $seconds) . ')')->loadResult() === 1;
+    }
+
+    public static function release(DatabaseInterface $db): void
+    {
+        $db->setQuery('SELECT RELEASE_LOCK(' . $db->quote(self::lockName($db)) . ')')->loadResult();
+    }
+
+    private static function lockName(DatabaseInterface $db): string
+    {
+        return 'appointments-server-key-' . substr(hash('sha256', $db->setQuery('SELECT DATABASE()')->loadResult() . '|' . $db->getPrefix()), 0, 32);
     }
 
     /** After a change of the key in the same process. */
@@ -110,9 +160,9 @@ final class ServerKey
     }
 
     /** The provider of the key a change replaced, until that change is finished; otherwise null. */
-    public function former(): ?KeyProvider
+    public function former(string $lock = ''): ?KeyProvider
     {
-        $state = $this->state();
+        $state = $this->state($lock);
 
         if ($state === null || $state['former'] === '') {
             return null;
@@ -121,14 +171,18 @@ final class ServerKey
         return new KeyProvider($this->root($state['former'], $this->file($state)));
     }
 
-    /** @return array{active: string, former: string, team: string, changed_utc: string}|null */
-    public function state(bool $lock = false): ?array
+    /**
+     * @param  string  $lock  SHARED or EXCLUSIVE inside a transaction; both also see the latest committed state.
+     *
+     * @return array{active: string, former: string, team: string, changed_utc: string}|null
+     */
+    public function state(string $lock = ''): ?array
     {
         $db = $this->db;
 
         try {
             $row = $db->setQuery('SELECT ' . implode(', ', $db->quoteName(['active', 'former', 'team', 'changed_utc'])) . ' FROM '
-                . $db->quoteName(self::TABLE) . ' WHERE ' . $db->quoteName('id') . ' = 1' . ($lock ? ' FOR UPDATE' : ''))->loadAssoc();
+                . $db->quoteName(self::TABLE) . ' WHERE ' . $db->quoteName('id') . ' = 1' . ($lock === '' ? '' : ' ' . $lock))->loadAssoc();
         } catch (\Throwable $e) {
             // The database of a version without this table: the moment of an update before its script ran,
             // or a restored older backup. file() refuses it as soon as a used key file says otherwise.

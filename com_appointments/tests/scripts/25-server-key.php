@@ -19,7 +19,9 @@ use Advans\Component\Appointments\Administrator\Service\BookingStore;
 use Advans\Component\Appointments\Administrator\Service\ConferenceService;
 use Advans\Component\Appointments\Administrator\Service\NotificationService;
 use Advans\Component\Appointments\Administrator\Service\ServerKey;
+use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
+use Joomla\CMS\Component\ComponentHelper;
 
 const KEY_FILE = '/var/www/html/administrator/components/com_appointments-data/server-key.php';
 const SYSTEM_PAGE = '/administrator/index.php?option=com_appointments&view=system';
@@ -169,6 +171,9 @@ try {
     $second = $fixture->booking($event, $day . ' 11:00:00')['booking'];
     $check($state() === null && !is_file(KEY_FILE) && $first['conference_state'] === 'ok',
         'An installation without a key of its own keeps working with the site secret, and nothing creates a key by itself');
+    // What remembers that a copy for the guest was written holds no key: no request, a plain generation.
+    $db->query("INSERT INTO {$prefix}appointments_privacy_cleanup (request_id,booking_id,cleanup_key,guest,payload) VALUES (0,{$first['id']},'"
+        . hash('sha256', 'fixture-copy') . "',0,'fixture-generation')");
     $db->query("INSERT INTO {$prefix}appointments_close_credentials (eventtype_id,secret,modified_utc) VALUES ({$event},'"
         . $db->real_escape_string((new CloseKeyCipher($site))->seal($event, 'fixture-credential')) . "','2026-01-01 00:00:00')");
     $feeds = [];
@@ -206,7 +211,7 @@ try {
         && $dump(['ratelimit']) === $before && $state() === null, 'One booking that does not open stops the change and takes back the ones before it');
     $db->query("UPDATE {$prefix}appointments_bookings SET invitee_email='" . $db->real_escape_string($stored['invitee_email']) . "' WHERE id={$second['id']}");
     $before = $dump(['ratelimit']);
-    $db->query("CREATE TRIGGER suite_server_key BEFORE INSERT ON {$prefix}appointments_server_key FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Injected failure'");
+    $db->query("CREATE TRIGGER suite_server_key BEFORE UPDATE ON {$prefix}appointments_close_credentials FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Injected failure'");
 
     try {
         $html = $post('start');
@@ -215,7 +220,7 @@ try {
     }
 
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_ERROR_UNEXPECTED') && !str_contains($html, 'Injected failure')
-        && $dump(['ratelimit']) === $before && $opens($site), 'A database error at the last step takes everything back and shows no details');
+        && $dump(['ratelimit']) === $before && $state() === null && $opens($site), 'A database error after the bookings were moved takes everything back and shows no details');
     $folder = dirname(KEY_FILE);
     array_map('unlink', glob(KEY_FILE . '*') ?: []);
     chown($folder, 'root');
@@ -238,6 +243,7 @@ try {
     // --- The change, with bookings arriving at the same time ---------------------------------------------
     // This process plays a request that began before the change: it has the former keys and options in memory.
     $check(hash_equals($site->key('signed-link'), KeyProvider::fromApplication()->key('signed-link')), 'The request that began before the change holds the former key');
+    ComponentHelper::getParams('com_appointments')->loadArray($params());
     $eventRow = $db->query("SELECT * FROM {$prefix}appointments_eventtypes WHERE id={$event}")->fetch_assoc();
     ConferenceService::forComponent($joomlaDb);
     $early = new AppointmentsHttp('http://localhost', 'server-key-early');
@@ -284,6 +290,9 @@ try {
         && (new OptionSecretCipher($current))->open('conference_jitsi_jwt_secret', (string) $params()['conference_jitsi_jwt_secret']) === $jwtSecret
         && BookingData::migrationDone((string) $params()[BookingData::MIGRATION_OPTION], $current), 'The credentials and options are sealed with the new key');
 
+    $check((int) $db->query("SELECT COUNT(*) FROM {$prefix}appointments_privacy_cleanup WHERE request_id=0 AND payload='fixture-generation'")->fetch_row()[0] === 1,
+        'A row that holds nothing sealed does not stop the change and stays as it is');
+
     $start = new DateTimeImmutable($day . ' 14:00:00', new DateTimeZone('UTC'));
     $time = new DateTimeImmutable('now', new DateTimeZone('UTC'));
     $late = (new BookingStore($joomlaDb))->create($eventRow, ['invitee_name' => 'Late Invitee', 'invitee_first_name' => 'Late', 'invitee_last_name' => 'Invitee',
@@ -293,8 +302,8 @@ try {
     $mails = AppointmentsMail::snapshot();
     (new NotificationService($joomlaDb))->send($late, 'confirmation', $time);
     $lateRow = $bookings($current)[(int) $late['id']] ?? [];
-    $check(($lateRow['invitee_email'] ?? '') === 'late@example.test' && ($lateRow['conference_state'] ?? '') === 'ok',
-        'A request that began before the change and saves after it seals with the new key and gets its video link');
+    $check(($lateRow['invitee_email'] ?? '') === 'late@example.test', 'A request that began before the change and saves after it seals with the new key');
+    $check(($lateRow['conference_state'] ?? '') === 'ok', 'Its booking gets the video link');
     $linkOf = static function (array $messages, string $to, string $action): string {
         foreach ($messages as $mime) {
             $text = html_entity_decode(AppointmentsMail::decoded($mime), ENT_QUOTES | ENT_HTML5);
@@ -310,6 +319,56 @@ try {
     $mailed = $linkOf(AppointmentsMail::messagesSince($mails), 'late@example.test', 'cancel');
     $mailed === '' || $guest->request($mailed);
     $check($mailed !== '' && $guest->status === 200, 'The links in its email are valid');
+
+    // --- Writers that come late --------------------------------------------------------------------------------
+    $key = ServerKey::fromApplication($joomlaDb);
+    $blocked = static function (string $lock) use ($holder, $prefix): bool {
+        $holder->query('SET SESSION innodb_lock_wait_timeout=1');
+        $holder->query('START TRANSACTION');
+
+        try {
+            $holder->query("SELECT active FROM {$prefix}appointments_server_key WHERE id=1 " . $lock);
+
+            return false;
+        } catch (mysqli_sql_exception $e) {
+            return $e->getCode() === 1205;
+        } finally {
+            $holder->query('ROLLBACK');
+        }
+    };
+    $joomlaDb->transactionStart();
+    ServerKey::refresh($joomlaDb);
+    $check($blocked('FOR UPDATE') && !$blocked('LOCK IN SHARE MODE'), 'A writer keeps a change of the key out until it commits, but no other writer');
+    $joomlaDb->transactionRollback();
+    $check(!$blocked('FOR UPDATE'), 'After it ended, a change can start');
+
+    $holder->query('START TRANSACTION');
+    $holder->query("SELECT GET_LOCK('" . $db->real_escape_string($name = 'appointments-server-key-'
+        . substr(hash('sha256', (new JConfig())->db . '|' . $prefix), 0, 32)) . "', 0)");
+    $before = $dump(['ratelimit']);
+    $html = $post('finish');
+    $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_ERROR_BUSY') && $dump(['ratelimit']) === $before, 'While the options are being saved no change runs');
+    $holder->query("SELECT RELEASE_LOCK('{$name}')");
+    $holder->query('COMMIT');
+
+    // A value written with the former key by a request the locks did not reach is moved, one booking at a time.
+    $sealed = (new BookingData($site))->seal($bookings($current)[(int) $second['id']]);
+    $set = implode(', ', array_map(static fn (string $column): string => $column . ' = ' . ($sealed[$column] === null ? 'NULL'
+        : "'" . $db->real_escape_string($sealed[$column]) . "'"), BookingData::COLUMNS));
+    $db->query("UPDATE {$prefix}appointments_bookings SET {$set} WHERE id={$second['id']}");
+    $change = new ServerKeyChange($joomlaDb, $key);
+    $joomlaDb->transactionStart();
+    $change->catchUpBooking($fixture->stored((int) $second['id']));
+    $untouched = $fixture->stored((int) $first['id']);
+    $change->catchUpBooking($untouched);
+    $joomlaDb->transactionCommit();
+    $check($bookings($current) === $after + $bookings($current) && $fixture->stored((int) $first['id']) === $untouched,
+        'A late booking under the former key is moved unchanged, the others are not written');
+    $setParams(['conference_jitsi_jwt_secret' => (new OptionSecretCipher($site))->seal('conference_jitsi_jwt_secret', $jwtSecret),
+        BookingData::MIGRATION_OPTION => BookingData::migrationDoneMarker($site)]);
+    $change->catchUp();
+    $check((new OptionSecretCipher($current))->open('conference_jitsi_jwt_secret', (string) $params()['conference_jitsi_jwt_secret']) === $jwtSecret
+        && BookingData::migrationDone((string) $params()[BookingData::MIGRATION_OPTION], $current), 'Options that were saved from an older form are moved as well');
 
     $html = $guest->request($oldLink);
     $check($guest->status === 404 && str_contains($plain($html), 'This link is no longer valid. This click has not changed anything about your appointment.')
@@ -426,6 +485,7 @@ try {
     $db->query('DROP TRIGGER IF EXISTS suite_server_key');
     $db->query("DELETE FROM {$prefix}appointments_close_credentials WHERE secret LIKE 'v%' AND modified_utc='2026-01-01 00:00:00'");
     $db->query("DELETE FROM {$prefix}appointments_close_delivery");
+    $db->query("DELETE FROM {$prefix}appointments_privacy_cleanup WHERE payload='fixture-generation'");
     $fixture->cleanup();
 }
 

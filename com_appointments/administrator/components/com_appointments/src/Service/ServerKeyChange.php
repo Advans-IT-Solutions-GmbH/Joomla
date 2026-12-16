@@ -35,10 +35,11 @@ defined('_JEXEC') or die;
  * that was running with the old key, and the addresses of token feeds, of which only a digest is
  * stored (FeedService moves each one when it is fetched).
  *
- * Bookings may arrive at any time. Every writer of a booking locks its host first, so a change locks all
- * hosts before it reads: a booking that is being saved is finished and moved with the others, one that
- * comes later waits and is then sealed with the new key (ServerKey::refresh()). No number of bookings is
- * assumed anywhere. A running transfer to Close makes the change refuse to start.
+ * Bookings may arrive at any time. A change locks all hosts, then writes the state row, before it reads
+ * anything. Every writer holds a shared lock on that row until it commits (ServerKey::refresh()): what is
+ * being saved is finished and moved with the rest, what comes later waits and is sealed with the new key.
+ * No number of bookings is assumed anywhere. A running transfer to Close or save of the options makes the
+ * change refuse to start.
  *
  * Nothing here sends mail, changes a state, a sequence or `modified_utc`, or touches a transfer to
  * Close. Links signed with the old key stop working, the next mail carries new ones.
@@ -47,8 +48,6 @@ defined('_JEXEC') or die;
  */
 final class ServerKeyChange
 {
-    private const LOCK = 'appointments-server-key-';
-
     /** Tables whose rows are bound to the keys of the internet calendars. */
     private const TEAM_TABLES = ['keyring', 'user_keys', 'calendars', 'calendar_keys', 'calendar_grants', 'calendar_key_wraps',
         'calendar_objects', 'calendar_busy', 'devices', 'invitations', 'teamlog', 'eventtype_calendars'];
@@ -111,23 +110,28 @@ final class ServerKeyChange
             $file->keep(...array_filter([$before['active'] ?? '', $before['team'] ?? '']));
             $active = $file->add();
             $team = $before['team'] ?? '';
-
-            if ($team === '' && $this->teamUsed()) {
-                $team = $former === ServerKey::SITE ? $file->takeOver($this->key->root(ServerKey::SITE, null)) : $former;
-            }
-
-            $state = ['active' => $active, 'former' => $former, 'team' => $team];
-            $to = $this->key->providerOf($state + ['changed_utc' => ''], $file);
+            // Whether the internet calendars need their key is only certain inside the transaction, so it is kept ready.
+            $spare = $team !== '' ? $team : ($former === ServerKey::SITE ? $file->takeOver($this->key->root(ServerKey::SITE, null)) : $former);
             // Written before the transaction: data is never sealed with a key that is not on disk yet.
             $file->save();
 
-            $result = $this->transaction(function () use ($before, $state, $from, $to, $team): array {
+            $result = $this->transaction(function () use ($before, $active, $former, $from, $file, $spare, &$team): array {
                 $this->lockHosts();
 
-                if ($this->key->state(true) !== $before) {
+                if ($this->key->state(ServerKey::EXCLUSIVE) !== $before) {
                     throw new ServerKeyException(ServerKeyException::BUSY);
                 }
 
+                // Before anything is read: waits for every writer that holds the state and keeps new ones waiting.
+                $state = ['active' => $active, 'former' => $former, 'team' => $team];
+                $this->key->store($state);
+
+                if ($team === '' && $this->teamUsed()) {
+                    $state['team'] = $team = $spare;
+                    $this->key->store($state);
+                }
+
+                $to = $this->key->providerOf($state + ['changed_utc' => ''], $file);
                 $bookings = $this->bookings($from, $to);
                 $close = $this->credentials($from, $to) + $this->deliveries($from, $to);
                 $this->privacyStaff($from, $to);
@@ -140,12 +144,12 @@ final class ServerKeyChange
 
                 // Short-lived counters under the old key count for nobody any more.
                 $this->db->setQuery('DELETE FROM ' . $this->db->quoteName('#__appointments_ratelimit'))->execute();
-                $this->key->store($state);
 
                 return ['bookings' => $bookings, 'close' => $close];
             });
 
             ServerKey::reset();
+            $file->keep(...array_filter([$active, $former === ServerKey::SITE ? '' : $former, $team]));
             // From here on a missing row means a lost state, not an installation without a key.
             $file->adopt();
             $file->save();
@@ -174,7 +178,7 @@ final class ServerKeyChange
             $this->transaction(function () use ($state): void {
                 $this->lockHosts();
 
-                if ($this->key->state(true) !== $state) {
+                if ($this->key->state(ServerKey::EXCLUSIVE) !== $state) {
                     throw new ServerKeyException(ServerKeyException::BUSY);
                 }
 
@@ -205,11 +209,66 @@ final class ServerKeyChange
 
         return $this->transaction(function () use ($former, $current): int {
             $this->lockHosts();
+            $this->key->state(ServerKey::EXCLUSIVE);
+            $this->options($former, $current, true);
 
             return $this->bookings($former, $current, true) + $this->credentials($former, $current, true)
                 + $this->deliveries($former, $current, true) + $this->privacyStaff($former, $current, true)
                 + $this->privacyCleanup($former, $current, true);
         });
+    }
+
+    /**
+     * One booking that is still sealed with the former key, sealed with the active one; any other row comes back
+     * unchanged. Inside the transaction of a caller that holds the host lock (the reminders).
+     *
+     * @param  array<string, mixed>  $row  The stored row, read FOR UPDATE.
+     *
+     * @return array<string, mixed>
+     */
+    public function catchUpBooking(array $row): array
+    {
+        if (($former = $this->key->former(ServerKey::SHARED)) === null) {
+            return $row;
+        }
+
+        $new = new BookingData($this->key->current());
+        $failed = [];
+        $new->openLenient($row, $failed);
+
+        if ($failed === []) {
+            return $row;
+        }
+
+        $failed = [];
+        $opened = (new BookingData($former))->openLenient($row, $failed);
+
+        return $failed === [] ? array_replace($row, $this->storeSealed($row, $new->seal($opened))) : $row;
+    }
+
+    /**
+     * Writes the sealed fields of one booking, and nothing else.
+     *
+     * @return array<string, string>  The columns written.
+     */
+    private function storeSealed(array $row, array $sealed): array
+    {
+        $db = $this->db;
+        $fields = [];
+
+        foreach (BookingData::COLUMNS as $column) {
+            if ($row[$column] !== null) {
+                $fields[$column] = (string) $sealed[$column];
+            }
+        }
+
+        if ($fields !== []) {
+            $db->setQuery('UPDATE ' . $db->quoteName('#__appointments_bookings') . ' SET ' . implode(', ', array_map(
+                static fn (string $column, string $value): string => $db->quoteName($column) . ' = ' . $db->quote($value), array_keys($fields), $fields))
+                . ' WHERE ' . $db->quoteName('id') . ' = ' . (int) $row['id'])->execute();
+        }
+
+        return $fields;
     }
 
     /** Feeds that exist while the former key is still accepted for their addresses. */
@@ -291,20 +350,7 @@ final class ServerKeyChange
 
             // Compared as a digest, so no clear copy of all bookings is held.
             $expected[$id] = self::fingerprint($opened);
-            $set = [];
-
-            if (array_filter(BookingData::COLUMNS, static fn (string $column): bool => $row[$column] !== null) !== []) {
-                $sealed = $new->seal($opened);
-
-                foreach (BookingData::COLUMNS as $column) {
-                    if ($row[$column] !== null) {
-                        $set[] = $db->quoteName($column) . ' = ' . $db->quote($sealed[$column]);
-                    }
-                }
-
-                $db->setQuery('UPDATE ' . $table . ' SET ' . implode(', ', $set) . ' WHERE ' . $db->quoteName('id') . ' = ' . $id)->execute();
-                $moved++;
-            }
+            $moved += $this->storeSealed($row, $new->seal($opened)) === [] ? 0 : 1;
         }
 
         $found = 0;
@@ -500,12 +546,21 @@ final class ServerKeyChange
         return $moved;
     }
 
-    /** The sealed Jitsi secret and the keyed end marker of the booking migration; every other option stays. */
-    private function options(KeyProvider $from, KeyProvider $to): void
+    /**
+     * The sealed Jitsi secret and the keyed end marker of the booking migration; every other option stays.
+     *
+     * @param bool $partly  Only what a form that was open during the change brought back (catchUp()).
+     */
+    private function options(KeyProvider $from, KeyProvider $to, bool $partly = false): void
     {
         $params = $this->params(true);
         $before = $params;
         $jwt = (string) ($params[self::JWT_OPTION] ?? '');
+
+        if ($partly && ($jwt === '' || (new OptionSecretCipher($to))->open(self::JWT_OPTION, $jwt) !== null
+            || (new OptionSecretCipher($from))->open(self::JWT_OPTION, $jwt) === null)) {
+            $jwt = '';
+        }
 
         if ($jwt !== '') {
             $plain = (new OptionSecretCipher($from))->open(self::JWT_OPTION, $jwt);
@@ -523,7 +578,9 @@ final class ServerKeyChange
         }
 
         // No row is in clear any more (obstacles()), so a marker of either kind becomes the end marker.
-        if ((string) ($params[BookingData::MIGRATION_OPTION] ?? '') !== '') {
+        $marker = (string) ($params[BookingData::MIGRATION_OPTION] ?? '');
+
+        if ($marker !== '' && (!$partly || BookingData::migrationDone($marker, $from))) {
             $params[BookingData::MIGRATION_OPTION] = BookingData::migrationDoneMarker($to);
         }
 
@@ -654,7 +711,7 @@ final class ServerKeyChange
     }
 
     /**
-     * One change at a time, and none while a transfer to Close is running.
+     * One change at a time, and none while the options are being saved or a transfer to Close is running.
      *
      * @template T
      * @param callable(): T $work
@@ -663,9 +720,8 @@ final class ServerKeyChange
     private function exclusive(callable $work): mixed
     {
         $db = $this->db;
-        $name = $db->quote(self::LOCK . substr(hash('sha256', $db->setQuery('SELECT DATABASE()')->loadResult() . '|' . $db->getPrefix()), 0, 32));
 
-        if ((int) $db->setQuery('SELECT GET_LOCK(' . $name . ', 0)')->loadResult() !== 1) {
+        if (!ServerKey::hold($db, 0)) {
             throw new ServerKeyException(ServerKeyException::BUSY);
         }
 
@@ -682,7 +738,7 @@ final class ServerKeyChange
                 $db->setQuery('SELECT RELEASE_LOCK(' . $transfer . ')')->loadResult();
             }
         } finally {
-            $db->setQuery('SELECT RELEASE_LOCK(' . $name . ')')->loadResult();
+            ServerKey::release($db);
         }
     }
 }

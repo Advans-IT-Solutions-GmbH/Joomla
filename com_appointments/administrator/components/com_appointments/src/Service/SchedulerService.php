@@ -91,9 +91,6 @@ final class SchedulerService
             return $result;
         }
         $db = $this->db;
-        // A booking saved by a request that still ran with the former server key is moved to the active
-        // one first, so its reminder is never lost. Does nothing unless such a change is unfinished.
-        (new ServerKeyChange($db, ServerKey::fromApplication($db)))->catchUp();
         $conditions = [];
         foreach ($offsets as $offset) {
             $latest = $now->modify('+' . $offset . ' minutes');
@@ -112,6 +109,7 @@ final class SchedulerService
         $candidates = $db->setQuery($query)->loadAssocList();
         $store = new BookingStore($db);
         $mail = new NotificationService($db);
+        $keyChange = new ServerKeyChange($db, ServerKey::fromApplication($db));
 
         foreach ($candidates as $candidate) {
             // Use the lifecycle's host-first order. Cancellation/rescheduling cannot
@@ -127,6 +125,8 @@ final class SchedulerService
                     $result['skipped']++;
                     continue;
                 }
+                // Still sealed with the former server key: moved first, so its reminder is never lost.
+                $booking = $keyChange->catchUpBooking($booking);
                 $markers = ReminderOffsets::markers($booking['reminder_sent_utc']);
                 $due = ReminderOffsets::due($booking['start_utc'], $now, $offsets, $markers);
                 foreach ($due as $offset) {

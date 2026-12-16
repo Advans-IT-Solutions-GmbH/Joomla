@@ -81,12 +81,12 @@ final class NotificationService
             return is_string($copy) ? $copy : null;
         }
 
+        // Keeps a change of the server key out until the mails are gone, so from here on their links are
+        // signed with the key that is in use when they arrive. Before the booking is locked, as everywhere.
+        ServerKey::refresh($this->db);
         $row = $this->db->setQuery('SELECT ' . implode(', ', $this->db->quoteName(BookingData::readColumns())) . ' FROM '
             . $this->db->quoteName('#__appointments_bookings')
             . ' WHERE ' . $this->db->quoteName('id') . ' = ' . $id . ' LOCK IN SHARE MODE')->loadAssoc();
-        // The lock keeps a change of the server key out until the mails are gone, so from here on their
-        // links are signed with the key that is in use when they arrive.
-        ServerKey::refresh($this->db);
         // Stored encrypted; a list that cannot be opened has no guest to write to.
         $guests = $row ? $this->data()->openLenient($row)['guest_emails'] : null;
 

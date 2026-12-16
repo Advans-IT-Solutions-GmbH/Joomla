@@ -32,7 +32,7 @@ final class PrivacyStaffCleanup
     {
         $current = $this->read();
         $userId = (int) ($user->id ?? 0);
-        $address = hash_hmac('sha256', mb_strtolower(trim($email), 'UTF-8'), $this->keys->key('privacy-staff-address'));
+        $address = $this->addressDigest($email);
         if ($userId > 0 && !PrivacyAddress::matches((string) $user->email, $email)) {
             throw new \UnexpectedValueException('The account does not match the Core request address.');
         }
@@ -43,9 +43,19 @@ final class PrivacyStaffCleanup
                 // An older interrupted request may already have lost its original account.
                 throw new \UnexpectedValueException('The original staff scope is unavailable; operator recovery is required.');
             }
-            $payload = $this->seal(['user_id' => $userId, 'address' => $address, 'complete' => !$this->hasRows($userId)]);
-            $this->db->setQuery('INSERT IGNORE INTO ' . $this->db->quoteName('#__appointments_privacy_staff')
-                . ' (request_id, payload) VALUES (' . $this->requestId . ', ' . $this->db->quote($payload) . ')')->execute();
+            $this->db->transactionStart(true);
+            try {
+                // Keeps a change of the server key out until the scope is stored.
+                $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-staff');
+                $address = $this->addressDigest($email);
+                $payload = $this->seal(['user_id' => $userId, 'address' => $address, 'complete' => !$this->hasRows($userId)]);
+                $this->db->setQuery('INSERT IGNORE INTO ' . $this->db->quoteName('#__appointments_privacy_staff')
+                    . ' (request_id, payload) VALUES (' . $this->requestId . ', ' . $this->db->quote($payload) . ')')->execute();
+                $this->db->transactionCommit(true);
+            } catch (\Throwable $error) {
+                $this->db->transactionRollback(true);
+                throw $error;
+            }
             $current = $this->read();
         }
         // Validate the winner of a concurrent first binding; never replace a captured account.
@@ -62,6 +72,11 @@ final class PrivacyStaffCleanup
             $current['complete'] = $current['complete'] && !$this->hasRows($userId);
             $this->write($current);
         }
+    }
+
+    private function addressDigest(string $email): string
+    {
+        return hash_hmac('sha256', mb_strtolower(trim($email), 'UTF-8'), $this->keys->key('privacy-staff-address'));
     }
 
     public function userId(): int

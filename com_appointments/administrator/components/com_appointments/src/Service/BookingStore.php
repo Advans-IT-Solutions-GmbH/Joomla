@@ -592,12 +592,10 @@ final class BookingStore
         $db = $this->db;
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
         $query->select('*')->from($db->quoteName('#__appointments_bookings'))->where($db->quoteName('id') . ' = ' . $bookingId);
-
-        $row = $db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null;
-        // removeGuest() takes no host lock, so it may have waited for a change of the server key here.
+        // removeGuest() takes no host lock, so it waits for a change of the server key here, before it locks the booking.
         ServerKey::refresh($db);
 
-        return $this->open($row);
+        return $this->open($db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null);
     }
 
     private function data(): BookingData

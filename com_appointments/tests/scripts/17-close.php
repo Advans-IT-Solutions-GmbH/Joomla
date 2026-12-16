@@ -445,10 +445,11 @@ try {
     $sealed = $db->query("SELECT secret FROM {$prefix}appointments_close_credentials WHERE eventtype_id={$event}")->fetch_assoc()['secret'] ?? '';
     $check(str_starts_with($sealed, 'v1:') && !str_contains($sealed, 'DummyOnly') && !str_contains((string) base64_decode(substr($sealed, 3)), 'DummyOnly')
         && $credentials->key($event) === $closeKey && $credentials->status($event) === ['stored' => true, 'readable' => true, 'hint' => 'UvWx'],
-        'The installed table holds the key of an event type only sealed with the site secret');
-    $changedSecret = new \Advans\Component\Appointments\Administrator\Service\Close\CredentialStore($joomlaDb, 'changed-' . bin2hex(random_bytes(16)));
+        'The installed table holds the key of an event type only sealed with the server key');
+    $changedSecret = new \Advans\Component\Appointments\Administrator\Service\Close\CredentialStore($joomlaDb,
+        new \Advans\Component\Appointments\Administrator\Helper\KeyProvider(random_bytes(32)));
     $check($changedSecret->key($event) === null && $changedSecret->status($event) === ['stored' => true, 'readable' => false, 'hint' => ''],
-        'After a change of the site secret the stored key is unreadable without an error and must be entered again');
+        'With another server key the stored key is unreadable without an error and must be entered again');
 
     $local = $book($event);
     $check($queue->run()['disabled'] === 1 && $requests === [] && $link((int) $local['id']) === null,

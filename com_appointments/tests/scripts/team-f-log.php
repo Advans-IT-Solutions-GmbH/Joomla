@@ -28,6 +28,7 @@ return static function (TeamSuite $suite): void {
         $prelude = <<<'PHP'
 <?php
 require '/var/www/html/tests/scripts/appointments-joomla.php';
+require_once '/var/www/html/tests/scripts/appointments-serverkey.php';
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\Team\AuditEvent;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamStates;

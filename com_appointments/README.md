@@ -2717,8 +2717,8 @@ and a ticked confirmation. Make a backup of database and files first.
    booking with its state before, all in one database transaction. Any difference, unreadable value or
    error takes everything back. No email, cancellation or Close transfer is triggered, and times,
    status, sequence and modification date of the bookings stay as they are. A booking that arrives in
-   the meantime waits for a moment and is saved with the new key. While a Close transfer is running,
-   the change refuses to start.
+   the meantime waits for a moment and is saved with the new key. While a Close transfer is running or
+   the options are being saved, the change refuses to start.
 2. Until **Finish change**, the previous key stays available for what could not be moved at once: the
    secret addresses of token feeds, of which only a digest is stored. Each one moves when it is
    fetched. Finishing checks that everything opens with the new key and removes the previous one. Feed

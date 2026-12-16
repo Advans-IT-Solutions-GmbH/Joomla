@@ -20,6 +20,7 @@ use Advans\Component\Appointments\Administrator\Helper\Team\KeyContext;
 use Advans\Component\Appointments\Administrator\Helper\Team\StoredObject;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamException;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamStates;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\User\UserFactoryInterface;
@@ -118,10 +119,20 @@ final class KeyService implements KeyServiceInterface
             'created_utc' => $this->nowSql(),
         ];
 
+        $db = $this->services->db();
+        $db->transactionStart(true);
+
         try {
+            $this->requireCurrentKey();
             $this->insert('#__appointments_keyring', $row + ['row_mac' => $this->rowMac('keyring', $row)], ['public_key', 'row_mac']);
+            $db->transactionCommit(true);
         } catch (\Throwable $e) {
+            $this->rollback();
             CipherSuite::wipe($pair['secret']);
+
+            if ($e instanceof TeamException) {
+                throw $e;
+            }
 
             // A concurrent creation won the primary key.
             throw new TeamException('COM_APPOINTMENTS_TEAM_B_ERROR_RECOVERY_EXISTS', 409);
@@ -1188,6 +1199,7 @@ final class KeyService implements KeyServiceInterface
         $db->transactionStart(true);
 
         try {
+            $this->requireCurrentKey();
             $query = $this->query()
                 ->select($db->quoteName(['user_id', 'key_version', 'public_key', 'password_wrapped', 'password_salt', 'pwhash_opslimit', 'pwhash_memlimit', 'device_epoch', 'row_mac']))
                 ->from($db->quoteName('#__appointments_user_keys'))
@@ -1448,6 +1460,21 @@ final class KeyService implements KeyServiceInterface
     private static function hex(string $bytes): string
     {
         return "X'" . bin2hex($bytes) . "'";
+    }
+
+    /**
+     * Before the first rows of the internet calendars are written, inside their transaction: keeps a change of
+     * the server key out until it ends. If one was completed since this request began, its rows would be
+     * signed with a key that is on its way out, so the request is refused and can simply be repeated. Once
+     * any row exists, a change leaves the key of the internet calendars as it is (ServerKeyChange::start()).
+     */
+    private function requireCurrentKey(): void
+    {
+        $held = $this->services->keyProvider();
+
+        if (ServerKey::latest($this->services->db(), $held, KeyProvider::PURPOSE_TEAM_LOG) !== $held) {
+            throw new TeamException('COM_APPOINTMENTS_TEAM_B_ERROR_KEY_OPERATION', 500);
+        }
     }
 
     /**

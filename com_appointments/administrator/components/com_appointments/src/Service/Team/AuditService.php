@@ -14,6 +14,7 @@ use Advans\Component\Appointments\Administrator\Helper\Team\AuditEvent;
 use Advans\Component\Appointments\Administrator\Helper\Team\AuditVerification;
 use Advans\Component\Appointments\Administrator\Helper\Team\CipherSuite;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamStates;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Log\Log;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Database\QueryInterface;
@@ -162,7 +163,6 @@ final class AuditService implements AuditServiceInterface
     public function prune(\DateTimeImmutable $nowUtc): int
     {
         $db = $this->db();
-        $key = $this->key();
         $cutoff = $nowUtc->setTimezone(new \DateTimeZone('UTC'))
             ->modify('-' . TeamStates::LOG_RETENTION_MONTHS . ' months')->format('Y-m-d H:i:s');
         $table = $db->quoteName('#__appointments_teamlog');
@@ -170,7 +170,8 @@ final class AuditService implements AuditServiceInterface
         $db->transactionStart(true);
 
         try {
-            $head = $this->lockHead();
+            $key = $this->writeKey();
+            $head = $this->lockHead($key);
             $prunedThrough = (int) $head['pruned_through_id'];
 
             // Only an intact chain is pruned: otherwise rows that a database
@@ -494,7 +495,6 @@ final class AuditService implements AuditServiceInterface
     private function append(string $event, array $context, ?string $knownPredecessor = null): void
     {
         $db = $this->db();
-        $key = $this->key();
         $id = static fn (mixed $value): ?int => \is_int($value) || (\is_string($value) && ctype_digit($value))
             ? ((int) $value > 0 ? (int) $value : null) : null;
         $details = isset($context['details']) && \is_array($context['details'])
@@ -510,13 +510,15 @@ final class AuditService implements AuditServiceInterface
             'calendar_id'     => $id($context['calendar_id'] ?? null),
             'object_ref'      => $objectRef === '' ? null : $objectRef,
             'details'         => $details === null ? null : self::encodeDetails($details),
-            'ip_hash'         => isset($context['ip']) && \is_string($context['ip']) ? self::addressHash($key, $context['ip']) : null,
+            'ip_hash'         => null,
             'prev_hash'       => null,
         ];
         $db->transactionStart(true);
 
         try {
-            $head = $this->lockHead();
+            $key = $this->writeKey();
+            $row['ip_hash'] = isset($context['ip']) && \is_string($context['ip']) ? self::addressHash($key, $context['ip']) : null;
+            $head = $this->lockHead($key);
             // The time is taken under the lock, so ids and times ascend together
             // and pruning can remove an exact prefix.
             $row['occurred_utc'] = $this->time();
@@ -669,10 +671,19 @@ final class AuditService implements AuditServiceInterface
             return;
         }
 
-        $db->setQuery('INSERT IGNORE INTO ' . $db->quoteName('#__appointments_teamlog_head') . ' ('
-            . implode(',', $db->quoteName(['id', 'last_id', 'last_hash', 'pruned_through_id', 'pruned_through_hash', 'modified_utc']))
-            . ') VALUES (' . self::HEAD_ID . ', 0, ' . $this->binary(self::emptyHead($this->key())) . ', 0, NULL, '
-            . $db->quote($this->time()) . ')')->execute();
+        $db->transactionStart(true);
+
+        try {
+            $db->setQuery('INSERT IGNORE INTO ' . $db->quoteName('#__appointments_teamlog_head') . ' ('
+                . implode(',', $db->quoteName(['id', 'last_id', 'last_hash', 'pruned_through_id', 'pruned_through_hash', 'modified_utc']))
+                . ') VALUES (' . self::HEAD_ID . ', 0, ' . $this->binary(self::emptyHead($this->writeKey())) . ', 0, NULL, '
+                . $db->quote($this->time()) . ')')->execute();
+            $db->transactionCommit(true);
+        } catch (\Throwable $e) {
+            $db->transactionRollback(true);
+
+            throw $e;
+        }
     }
 
     /**
@@ -682,7 +693,7 @@ final class AuditService implements AuditServiceInterface
      *
      * @return  array<string, mixed>
      */
-    private function lockHead(): array
+    private function lockHead(string $key): array
     {
         $db = $this->db();
         $table = $db->quoteName('#__appointments_teamlog_head');
@@ -690,7 +701,6 @@ final class AuditService implements AuditServiceInterface
         $head = $db->setQuery($select)->loadAssoc();
 
         if (!$head) {
-            $key = $this->key();
             $rows = (int) $db->setQuery($this->query()->select('COUNT(*)')->from($db->quoteName('#__appointments_teamlog')))->loadResult();
             $restart = $rows > 0 || $this->teamDataExists() || $this->anchoredLastId() > 0;
 
@@ -810,6 +820,12 @@ final class AuditService implements AuditServiceInterface
     private function key(): string
     {
         return $this->services->keyProvider()->key(KeyProvider::PURPOSE_TEAM_LOG);
+    }
+
+    /** For writing, inside the transaction and before the head is locked: keeps a change of the server key out. */
+    private function writeKey(): string
+    {
+        return ServerKey::latest($this->db(), $this->services->keyProvider(), KeyProvider::PURPOSE_TEAM_LOG)->key(KeyProvider::PURPOSE_TEAM_LOG);
     }
 
     private function time(): string

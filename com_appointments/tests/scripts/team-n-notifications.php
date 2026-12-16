@@ -93,8 +93,7 @@ return static function (TeamSuite $suite): void {
     $anchorDir = is_dir(\dirname($anchorFile));
     $fixture = new AppointmentsFixture('team-n');
     $joomla = Factory::getContainer()->get(DatabaseInterface::class);
-    $secret = (string) (new JConfig())->secret;
-    $team = new TeamServices($joomla, appointments_test_keys(), new Registry(array_replace($options, ['teamcal_enabled' => 1])),
+        $team = new TeamServices($joomla, appointments_test_keys(), new Registry(array_replace($options, ['teamcal_enabled' => 1])),
         static fn (): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC')));
     $teamOff = new TeamServices($joomla, appointments_test_keys(), new Registry(array_replace($options, ['teamcal_enabled' => 0])),
         static fn (): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC')));
