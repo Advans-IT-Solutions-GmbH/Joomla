@@ -13,8 +13,8 @@ defined('_JEXEC') or die;
 /**
  * The file that holds the component's own server keys (data-model.md, "Server key").
  *
- * A PHP file whose first line stops every direct request, followed by JSON that is read as data and
- * never included. It holds random 32-byte roots, each under a random identifier. Which of them is in
+ * A PHP file whose first line stops every direct request and ends the PHP code, followed by JSON that is
+ * read as data and never included. It holds random 32-byte roots, each under a random identifier. Which of them is in
  * use is not decided here but by the row of `#__appointments_server_key`, so that switching keys
  * commits together with the data sealed with them.
  *
@@ -24,7 +24,7 @@ defined('_JEXEC') or die;
  */
 final class ServerKeyFile
 {
-    private const HEADER = "<?php defined('_JEXEC') or die;\n";
+    private const HEADER = "<?php defined('_JEXEC') or die; __halt_compiler();\n";
 
     private const VERSION = 1;
 

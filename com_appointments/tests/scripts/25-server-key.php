@@ -17,6 +17,8 @@ use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
 use Advans\Component\Appointments\Administrator\Helper\SignedLink;
 use Advans\Component\Appointments\Administrator\Service\BookingStore;
 use Advans\Component\Appointments\Administrator\Service\ConferenceService;
+use Advans\Component\Appointments\Administrator\Service\FeedService;
+use Advans\Component\Appointments\Administrator\Service\InvalidBookingLinkException;
 use Advans\Component\Appointments\Administrator\Service\NotificationService;
 use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
@@ -47,7 +49,7 @@ $setParams = static function (array $changes) use ($db, $prefix, $params): void 
     $db->query("UPDATE {$prefix}extensions SET params='{$json}' WHERE element='com_appointments' AND type='component'");
 };
 $fileKeys = static function (): array {
-    $data = json_decode(substr((string) file_get_contents(KEY_FILE), strlen("<?php defined('_JEXEC') or die;\n")), true);
+    $data = json_decode(substr((string) file_get_contents(KEY_FILE), strlen("<?php defined('_JEXEC') or die; __halt_compiler();\n")), true);
 
     return is_array($data['keys'] ?? null) ? $data['keys'] : [];
 };
@@ -144,7 +146,7 @@ try {
     $check($admin->status === 200 && $says($page, 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_OWN') && !str_contains($page, 'server-key.php')
         && !str_contains($page, $fresh['active']), 'The system check names the kind of key, but neither path nor identifier');
     $direct = $guest->request('/administrator/components/com_appointments-data/server-key.php');
-    $check(!$leaks($direct) && trim($direct) === '', 'A direct request of the key file returns nothing');
+    $check($guest->status === 200 && !$leaks($direct) && trim($direct) === '', 'A direct request of the key file returns an empty page, not an error');
 
     // --- An installation from before: everything derives from the site secret --------------------------
     $db->query('SET FOREIGN_KEY_CHECKS=0');
@@ -159,7 +161,8 @@ try {
     $db->query("UPDATE {$prefix}appointments_teamlog_head SET last_id=0, pruned_through_id=0, pruned_through_hash=NULL, last_hash=X'"
         . bin2hex(AuditService::emptyHead($site->key('team-log'))) . "'");
     array_map('unlink', glob(dirname(KEY_FILE) . '/{server-key,epochs}*', GLOB_BRACE) ?: []);
-    $jwtSecret = 'fixture-signing-secret';
+    // Looks like a sealed value itself, which is a valid secret.
+    $jwtSecret = 'sealed:v1:fixture-signing-secret';
     $setParams(['public_site_url' => 'http://localhost', 'legacy_feeds' => '1', 'reminder_offsets' => '4000',
         BookingData::MIGRATION_OPTION => BookingData::migrationDoneMarker($site),
         'conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com', 'conference_jitsi_auth' => 'jwt',
@@ -319,6 +322,30 @@ try {
     $mailed = $linkOf(AppointmentsMail::messagesSince($mails), 'late@example.test', 'cancel');
     $mailed === '' || $guest->request($mailed);
     $check($mailed !== '' && $guest->status === 200, 'The links in its email are valid');
+
+    // A request that checked its link before the change and waited for the lock: its verifier holds the former key.
+    $refused = static function (callable $change): bool {
+        try {
+            $change();
+
+            return false;
+        } catch (InvalidBookingLinkException) {
+            return true;
+        }
+    };
+    $store = new BookingStore($joomlaDb);
+    $former = new SignedLink($site);
+    $untouched = $fixture->stored((int) $first['id']);
+    $signature = static fn (string $action): string => $former->sign((int) $first['id'], $action, $first['modified_utc']);
+    $check($refused(static fn () => $store->changeState((int) $first['id'], 2, $time, $former, $signature('cancel')))
+        && $refused(static fn () => $store->reschedule((int) $first['id'], $start->modify('+2 hours'), $time, $former, $signature('reschedule')))
+        && $refused(static fn () => $store->erase((int) $first['id'], $time, 'self_service', false, null, $former, $signature('erase')))
+        && $refused(static fn () => $store->removeGuest((int) $first['id'], $time, 'self_service', null, $former,
+            $former->signGuest((int) $first['id'], 'guest@example.test', $first['modified_utc'])))
+        && $fixture->stored((int) $first['id']) === $untouched, 'A link of the former key authorises nothing once the change is complete');
+    $rotated = (new FeedService($joomlaDb, $site))->rotate('event', $other = $fixture->event(), $time);
+    $check($db->query("SELECT feed_token FROM {$prefix}appointments_eventtypes WHERE id={$other}")->fetch_row()[0]
+        === 'h1:' . hash_hmac('sha256', 'event:' . $other . ':' . $rotated, $current->key('feed-token')), 'A new feed address is stored under the new key');
 
     // --- Writers that come late --------------------------------------------------------------------------------
     $key = ServerKey::fromApplication($joomlaDb);

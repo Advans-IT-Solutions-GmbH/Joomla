@@ -141,11 +141,19 @@ final class FeedService
         $column = $scope === 'event' ? 'id' : 'user_id';
         $db->transactionStart();
         try {
+            // Keeps a change of the server key out until the new address is stored. Lock order: hosts, state
+            // of the server key, event types.
+            if ($scope === 'event') {
+                $this->refreshKeys();
+            }
             $query = $this->query()->select($db->quoteName('feed_token'))
                 ->from($db->quoteName($table))->where($db->quoteName($column) . ' = ' . $id);
             $stored = $db->setQuery((string) $query . ' FOR UPDATE')->loadResult();
             if ($stored === null) {
                 throw new \DomainException('COM_APPOINTMENTS_FEEDS_ERROR_NOT_FOUND');
+            }
+            if ($scope === 'host') {
+                $this->refreshKeys();
             }
             $key = $this->key();
             $token = FeedToken::rotate($key, $scope, $id, (string) $stored);
@@ -345,6 +353,11 @@ final class FeedService
         return $this->query()->select($db->quoteName(['b.id', 'b.eventtype_id', 'b.sequence', 'b.state',
             'b.start_utc', 'b.end_utc', 'b.modified_utc']))->select(BookingData::lightSelect($db, 'b'))
             ->from($db->quoteName('#__appointments_bookings', 'b'));
+    }
+
+    private function refreshKeys(): void
+    {
+        $this->keys = ServerKey::latest($this->db, $this->keys ?? KeyProvider::fromApplication(), KeyProvider::PURPOSE_FEED_TOKEN);
     }
 
     private function key(): string

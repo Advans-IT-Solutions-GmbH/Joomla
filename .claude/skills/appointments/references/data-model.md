@@ -314,7 +314,7 @@ name is shared with `plg_system_privacyrequests` and protects nothing stored.
 The root is a random key of the component's own (from 1.12.0):
 
 - **Key file** `administrator/components/com_appointments-data/server-key.php` (`ServerKeyFile`), or the
-  absolute path in the `configuration.php` property `appointments_key_file`: a PHP guard line, then JSON with the
+  absolute path in the `configuration.php` property `appointments_key_file`: a PHP guard line that also ends the PHP code (`__halt_compiler()`), then JSON with the
   roots under random identifiers and `adopted` (data has been sealed with a key of this file). Mode 0600,
   owner of the website also when written by root on the command line.
 - **`#__appointments_server_key`**, at most one row (`id` 1): `active` names the root in use, `former` the root of an
@@ -344,6 +344,8 @@ Rules for new code:
 - Code that seals or signs a stored value does so inside a transaction, calls `ServerKey::refresh()` there first
   (after the host lock, before any other lock) and does not keep a provider from before it. A service that was
   given its provider uses `ServerKey::latest()`.
+- Whatever authorises a change of stored data is verified after that `refresh()`, with the provider in use then
+  (`BookingStore::links()`): the verifier a controller passes in may hold the former key.
 - A row in one of these tables that holds nothing sealed (`rememberCopy()`, request 0) must be passed over by the
   change, not refused.
 - The team tables are bound to user passwords as well, so they are never moved: they keep their root (`team`).

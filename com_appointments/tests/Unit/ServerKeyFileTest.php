@@ -73,7 +73,7 @@ final class ServerKeyFileTest extends TestCase
         $file->add();
         $file->save();
 
-        self::assertStringStartsWith("<?php defined('_JEXEC') or die;", (string) file_get_contents($this->path()));
+        self::assertStringStartsWith("<?php defined('_JEXEC') or die; __halt_compiler();\n", (string) file_get_contents($this->path()));
         self::assertFalse(ServerKeyFile::exposed($this->path()));
 
         if (DIRECTORY_SEPARATOR === '/') {
@@ -97,7 +97,7 @@ final class ServerKeyFileTest extends TestCase
     {
         self::assertNull(ServerKeyFile::load($this->path()));
         mkdir($this->folder);
-        $guard = "<?php defined('_JEXEC') or die;\n";
+        $guard = "<?php defined('_JEXEC') or die; __halt_compiler();\n";
 
         foreach (['', 'text', $guard, $guard . '{', $guard . '{"v":2,"adopted":true,"keys":{}}', $guard . '{"v":1,"keys":{}}',
             $guard . '{"v":1,"adopted":true,"keys":{"k1":"YQ=="}}',

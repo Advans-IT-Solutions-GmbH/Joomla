@@ -75,8 +75,11 @@ final class OptionSecretCipher
         return $this->box($option, $secret);
     }
 
-    /** The sealed form of any non-empty secret, without the length bound of new input. */
-    private function box(string $option, string $secret): string
+    /**
+     * The sealed form of any non-empty secret, without the length bound of new input. Always seals, also a
+     * secret that itself looks like a sealed value: for one that was just opened (change of the server key).
+     */
+    public function box(string $option, string $secret): string
     {
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         $key = $this->subkey($option);

@@ -54,6 +54,9 @@ final class ServerKeyChange
 
     private const JWT_OPTION = 'conference_jitsi_jwt_secret';
 
+    /** Rows read at once from the tables that grow with the bookings. */
+    private const PAGE = 200;
+
     public function __construct(private readonly DatabaseInterface $db, private readonly ServerKey $key)
     {
     }
@@ -318,15 +321,12 @@ final class ServerKeyChange
      */
     private function bookings(KeyProvider $from, KeyProvider $to, bool $partly = false): int
     {
-        $db = $this->db;
-        $table = $db->quoteName('#__appointments_bookings');
-        $select = 'SELECT * FROM ' . $table . ' ORDER BY ' . $db->quoteName('id');
         $old = new BookingData($from);
         $new = new BookingData($to);
         $expected = [];
         $moved = 0;
 
-        foreach ($db->setQuery($select . ' FOR UPDATE')->loadAssocList() as $row) {
+        foreach ($this->rows('#__appointments_bookings', 'id') as $row) {
             $id = (int) $row['id'];
             $failed = [];
 
@@ -355,7 +355,7 @@ final class ServerKeyChange
 
         $found = 0;
 
-        foreach ($db->setQuery($select . ' FOR UPDATE')->loadAssocList() as $row) {
+        foreach ($this->rows('#__appointments_bookings', 'id') as $row) {
             $id = (int) $row['id'];
 
             if ($partly && !isset($expected[$id])) {
@@ -377,6 +377,31 @@ final class ServerKeyChange
         }
 
         return $moved;
+    }
+
+    /**
+     * Every row of a table, locked until the transaction ends, read in pages: a long history does not have to fit
+     * into memory.
+     *
+     * @param  string  $key  The numeric primary key.
+     *
+     * @return \Generator<array<string, mixed>>
+     */
+    private function rows(string $table, string $key): \Generator
+    {
+        $db = $this->db;
+        $last = 0;
+
+        do {
+            $page = $db->setQuery('SELECT * FROM ' . $db->quoteName($table) . ' WHERE ' . $db->quoteName($key) . ' > ' . $last
+                . ' ORDER BY ' . $db->quoteName($key) . ' LIMIT ' . self::PAGE . ' FOR UPDATE')->loadAssocList();
+
+            foreach ($page as $row) {
+                $last = (int) $row[$key];
+
+                yield $row;
+            }
+        } while (\count($page) === self::PAGE);
     }
 
     /** Every column of an opened booking, so also times, state, sequence, reminders and `modified_utc`. */
@@ -432,7 +457,7 @@ final class ServerKeyChange
         $table = $db->quoteName(Queue::TABLE);
         $moved = 0;
 
-        foreach ($db->setQuery('SELECT * FROM ' . $table . ' FOR UPDATE')->loadAssocList() as $row) {
+        foreach ($this->rows(Queue::TABLE, 'booking_id') as $row) {
             $id = (int) $row['booking_id'];
 
             if ($partly && Queue::rekey($row, $to, $to) !== null) {
@@ -569,8 +594,8 @@ final class ServerKeyChange
                 throw new ServerKeyException(ServerKeyException::DATA_UNREADABLE, 'extensions ' . self::JWT_OPTION);
             }
 
-            // migrate() seals a value of any length, also one stored before a limit existed.
-            $params[self::JWT_OPTION] = (new OptionSecretCipher($to))->migrate(self::JWT_OPTION, $plain);
+            // box() seals a value of any length, also one stored before a limit existed.
+            $params[self::JWT_OPTION] = (new OptionSecretCipher($to))->box(self::JWT_OPTION, $plain);
 
             if ((new OptionSecretCipher($to))->open(self::JWT_OPTION, $params[self::JWT_OPTION]) !== $plain) {
                 throw new ServerKeyException(ServerKeyException::DEVIATION, 'extensions ' . self::JWT_OPTION);
@@ -629,7 +654,7 @@ final class ServerKeyChange
         $db = $this->db;
         $data = new BookingData($keys);
 
-        foreach ($db->setQuery('SELECT * FROM ' . $db->quoteName('#__appointments_bookings') . ' FOR UPDATE')->loadAssocList() as $row) {
+        foreach ($this->rows('#__appointments_bookings', 'id') as $row) {
             $failed = [];
             $data->openLenient($row, $failed);
 
@@ -646,7 +671,7 @@ final class ServerKeyChange
             }
         }
 
-        foreach ($db->setQuery('SELECT * FROM ' . $db->quoteName(Queue::TABLE) . ' FOR UPDATE')->loadAssocList() as $row) {
+        foreach ($this->rows(Queue::TABLE, 'booking_id') as $row) {
             if (Queue::rekey($row, $keys, $keys) === null) {
                 throw new ServerKeyException(ServerKeyException::DATA_UNREADABLE, 'close_delivery ' . (int) $row['booking_id']);
             }

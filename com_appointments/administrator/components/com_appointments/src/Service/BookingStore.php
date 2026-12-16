@@ -157,7 +157,7 @@ final class BookingStore
             $query->select('*')->from($db->quoteName('#__appointments_bookings'))->where($db->quoteName('id') . ' = ' . $bookingId);
             $booking = $this->open($db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null);
 
-            if ($links !== null && (!$booking || !$links->verify($bookingId, 'cancel', $booking['modified_utc'], $signature))) {
+            if ($links !== null && (!$booking || !$this->links()->verify($bookingId, 'cancel', $booking['modified_utc'], $signature))) {
                 throw new InvalidBookingLinkException();
             }
 
@@ -216,7 +216,7 @@ final class BookingStore
         try {
             $this->lockHost($host);
             $booking = $this->lockedBooking($bookingId);
-            if ($links !== null && (!$booking || !$links->verify($bookingId, 'reschedule', $booking['modified_utc'], $signature))) {
+            if ($links !== null && (!$booking || !$this->links()->verify($bookingId, 'reschedule', $booking['modified_utc'], $signature))) {
                 throw new InvalidBookingLinkException();
             }
             if (!$booking || $booking['anonymised_utc'] !== null || !in_array((int) $booking['state'], [0, 1], true)
@@ -297,7 +297,7 @@ final class BookingStore
         try {
             $this->lockHost($host);
             $booking = $this->lockedBooking($bookingId);
-            if ($links !== null && (!$booking || !$links->verify($bookingId, 'erase', $booking['modified_utc'], $signature))) {
+            if ($links !== null && (!$booking || !$this->links()->verify($bookingId, 'erase', $booking['modified_utc'], $signature))) {
                 throw new InvalidBookingLinkException();
             }
             if (!$booking || ($booking['anonymised_utc'] !== null && !($delete && $path === 'admin'))) {
@@ -438,7 +438,7 @@ final class BookingStore
             $guests = PrivacyAddress::guestList($booking['guest_emails'] ?? null);
             if ($links !== null) {
                 $address = $booking && $booking['anonymised_utc'] === null
-                    ? $links->guestFor($bookingId, $guests, (string) $booking['modified_utc'], $signature) : null;
+                    ? $this->links()->guestFor($bookingId, $guests, (string) $booking['modified_utc'], $signature) : null;
                 if ($address === null) {
                     throw new InvalidBookingLinkException();
                 }
@@ -596,6 +596,15 @@ final class BookingStore
         ServerKey::refresh($db);
 
         return $this->open($db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null);
+    }
+
+    /**
+     * Verifies a link inside the locked transaction. The caller's verifier may hold a key that was replaced while
+     * this request waited for the lock; a link signed with that key no longer authorises anything.
+     */
+    private function links(): SignedLink
+    {
+        return new SignedLink(KeyProvider::fromApplication());
     }
 
     private function data(): BookingData
