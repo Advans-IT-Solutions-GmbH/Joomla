@@ -90,10 +90,23 @@ final class FeedService
         $validScope = in_array($scope, ['event', 'host'], true);
         $scope = $validScope ? $scope : 'event';
         $id = $validScope && $id > 0 ? $id : 0;
-        $credential = $this->credential($scope, $id);
-        $stored = (string) ($credential['feed_token'] ?? '');
-        $authenticated = FeedToken::verify($this->key(), $scope, $id, $stored, $token)
-            || $this->moveToActiveKey($scope, $id, $stored, $token);
+        $this->db->transactionStart();
+
+        try {
+            // The key in use now, not when this request began: a retired one must not open a feed any more. The
+            // credential is read without a lock, so the order of the locks does not matter here.
+            $this->refreshKeys();
+            $credential = $this->credential($scope, $id);
+            $stored = (string) ($credential['feed_token'] ?? '');
+            $authenticated = FeedToken::verify($this->key(), $scope, $id, $stored, $token);
+            $this->db->transactionCommit();
+        } catch (\Throwable $e) {
+            $this->db->transactionRollback();
+
+            throw $e;
+        }
+
+        $authenticated = $authenticated || $this->moveToActiveKey($scope, $id, $stored, $token);
 
         if (!$authenticated || !$validScope || $id === 0) {
             return null;

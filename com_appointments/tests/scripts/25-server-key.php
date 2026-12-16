@@ -450,8 +450,11 @@ try {
     $late = new FeedService($joomlaDb, $current, $site);
     $digest = static fn (): string => (string) $db->query("SELECT feed_token FROM {$prefix}appointments_hosts WHERE user_id={$fixture->host}")->fetch_row()[0];
     $before = $digest();
-    $check($late->download('host', $fixture->host, $query['token'], $time) === null && $digest() === $before,
-        'A fetch that began before the change was finished does not revive the address');
+    // One that began before the change itself: the former key is the only one it knows.
+    $older = new FeedService($joomlaDb, $site);
+    $check($late->download('host', $fixture->host, $query['token'], $time) === null
+        && $older->download('host', $fixture->host, $query['token'], $time) === null && $digest() === $before,
+        'A fetch that began before the change or before its end neither opens nor revives the address');
     $guest->request($feeds['host']);
     $check($guest->status === 404, 'A feed address nobody fetched in between no longer works');
     $guest->request($feeds['event']);
