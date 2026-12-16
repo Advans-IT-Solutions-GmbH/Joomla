@@ -158,6 +158,12 @@ final class ServerKeyFile
         $this->keys = array_intersect_key($this->keys, array_flip($ids));
     }
 
+    /** Whether the file holds a key that is not named. */
+    public function holdsOthers(string ...$ids): bool
+    {
+        return array_diff_key($this->keys, array_flip($ids)) !== [];
+    }
+
     public function count(): int
     {
         return \count($this->keys);

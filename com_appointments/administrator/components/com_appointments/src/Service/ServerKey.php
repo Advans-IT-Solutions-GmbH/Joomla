@@ -198,7 +198,7 @@ final class ServerKey
             return $this->siteProvider();
         }
 
-        if (!$file->adopted()) {
+        if (!$file->adopted() || $file->holdsOthers(...self::named($state))) {
             $this->adopt();
         }
 
@@ -209,7 +209,9 @@ final class ServerKey
      * Marks the key file as used. The row commits with the data and the mark follows it: set before the commit, an
      * interruption would lock out an installation whose data still opens with the previous key. Because the
      * process can stop between the two, every request that finds a row and a file without the mark sets it,
-     * so a row that is lost later is always noticed. Not while a change is running: it sets the mark itself.
+     * so a row that is lost later is always noticed. It also drops keys the row does not name: a retired key
+     * whose removal failed, or one of a change that never started. Not while a change is running: that sets
+     * the mark itself, and its new key is in the file before the row names it.
      */
     private function adopt(): void
     {
@@ -219,9 +221,11 @@ final class ServerKey
 
         try {
             // Read again under the lock, so a file that was written in the meantime is never replaced.
-            $file = $this->file($this->state(self::SHARED));
+            $state = $this->state(self::SHARED);
+            $file = $state === null ? null : $this->file($state);
 
-            if ($file !== null && !$file->adopted() && $this->state(self::SHARED) !== null) {
+            if ($file !== null && (!$file->adopted() || $file->holdsOthers(...self::named($state)))) {
+                $file->keep(...self::named($state));
                 $file->adopt();
                 $file->save();
             }
@@ -230,6 +234,26 @@ final class ServerKey
         } finally {
             self::release($this->db);
         }
+    }
+
+    /**
+     * The identifiers of the key file the row names.
+     *
+     * @param array{active: string, former: string, team: string, changed_utc: string} $state
+     *
+     * @return list<string>
+     */
+    private static function named(array $state): array
+    {
+        return array_values(array_diff([$state['active'], $state['former'], $state['team']], ['', self::SITE]));
+    }
+
+    /** Whether the key file still holds a key the row does not name, because it could not be written. */
+    public function holdsRetired(): bool
+    {
+        $state = $this->state();
+
+        return $state !== null && ($this->file($state)?->holdsOthers(...self::named($state)) ?? false);
     }
 
     /** The provider of the key a change replaced, until that change is finished; otherwise null. */

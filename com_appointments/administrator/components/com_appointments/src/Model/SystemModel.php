@@ -124,13 +124,16 @@ class SystemModel extends BaseDatabaseModel
         }
 
         $exposed = ServerKeyFile::exposed($key->path());
+        // Every request tries to remove it (ServerKey::adopt()): it is only left when the file cannot be written.
+        $retired = !$exposed && $key->holdsRetired();
 
         return [
             $this->check($label, $state['former'] === '', Text::_($state['former'] !== '' ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_CHANGING'
                 : ($state['team'] !== '' ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_OWN_TEAM' : 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_OWN')),
                 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_CHANGING_FIX'),
-            $this->check('COM_APPOINTMENTS_SYSTEM_SERVER_KEY_FILE', !$exposed, Text::_($exposed ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED' : 'COM_APPOINTMENTS_SYSTEM_OK'),
-                'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED_FIX'),
+            $this->check('COM_APPOINTMENTS_SYSTEM_SERVER_KEY_FILE', !$exposed && !$retired,
+                Text::_($exposed ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED' : ($retired ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_RETIRED' : 'COM_APPOINTMENTS_SYSTEM_OK')),
+                $retired ? 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_RETIRED_FIX' : 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED_FIX'),
         ];
     }
 

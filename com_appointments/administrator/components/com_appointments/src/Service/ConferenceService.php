@@ -444,7 +444,8 @@ final class ConferenceService
      * used as it is until the update or the next save seals it. A sealed value that cannot be opened
      * (another server key) or an installation without a usable key yields an empty secret, which the
      * Jitsi provider refuses as a configuration error, never a token signed with the wrong key. The options
-     * of a request that was running during a change of the server key are still sealed with the former one.
+     * of a request that was running during a change of the server key, or from Joomla's cache, can still be sealed
+     * with a former one: then the stored option is read.
      */
     private function jwtSecret(): string
     {
@@ -457,8 +458,16 @@ final class ConferenceService
         try {
             $secret = (new OptionSecretCipher($this->keyProvider()))->open('conference_jitsi_jwt_secret', $stored);
 
-            if ($secret === null && $this->keys === null && ($former = ServerKey::fromApplication($this->db)->former()) !== null) {
-                $secret = (new OptionSecretCipher($former))->open('conference_jitsi_jwt_secret', $stored);
+            if ($secret === null && $this->keys === null) {
+                $params = json_decode((string) $this->db->setQuery('SELECT ' . $this->db->quoteName('params') . ' FROM '
+                    . $this->db->quoteName('#__extensions') . ' WHERE ' . $this->db->quoteName('type') . ' = ' . $this->db->quote('component')
+                    . ' AND ' . $this->db->quoteName('element') . ' = ' . $this->db->quote('com_appointments'))->loadResult(), true);
+                $stored = (string) ($params['conference_jitsi_jwt_secret'] ?? '');
+                $secret = (new OptionSecretCipher($this->keyProvider()))->open('conference_jitsi_jwt_secret', $stored);
+
+                if ($secret === null && ($former = ServerKey::fromApplication($this->db)->former()) !== null) {
+                    $secret = (new OptionSecretCipher($former))->open('conference_jitsi_jwt_secret', $stored);
+                }
             }
 
             return $secret ?? '';

@@ -18,6 +18,8 @@ use Advans\Component\Appointments\Administrator\Helper\Team\CipherSuite;
 use Advans\Component\Appointments\Administrator\Service\Close\CredentialStore;
 use Advans\Component\Appointments\Administrator\Service\Close\Queue;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
+use Joomla\CMS\Cache\CacheControllerFactoryInterface;
+use Joomla\CMS\Factory;
 use Joomla\Database\DatabaseInterface;
 
 defined('_JEXEC') or die;
@@ -152,6 +154,7 @@ final class ServerKeyChange
             });
 
             ServerKey::reset();
+            $this->forgetCachedOptions();
             $file->keep(...array_filter([$active, $former === ServerKey::SITE ? '' : $former, $team]));
             // From here on a missing row means a lost state, not an installation without a key.
             $file->adopt();
@@ -197,6 +200,9 @@ final class ServerKeyChange
                 $this->key->store(['active' => $state['active'], 'former' => '', 'team' => $state['team']]);
             });
             ServerKey::reset();
+            $this->forgetCachedOptions();
+            // If the file cannot be written, the administrator is told, and the next request that can removes the
+            // former key (ServerKey::adopt()). Nothing uses it any more, and the system checks name it until then.
             $file->keep(...array_filter([$state['active'], $state['team']]));
             $file->adopt();
             $file->save();
@@ -632,6 +638,17 @@ final class ServerKeyChange
 
         if ($this->params() != $params) {
             throw new ServerKeyException(ServerKeyException::DEVIATION, 'extensions');
+        }
+    }
+
+    /** Joomla caches the options of all components: they would still hold the secret under the former key. */
+    private function forgetCachedOptions(): void
+    {
+        try {
+            Factory::getContainer()->get(CacheControllerFactoryInterface::class)
+                ->createCacheController('callback', ['defaultgroup' => '_system'])->clean('_system');
+        } catch (\Throwable) {
+            // ConferenceService reads the stored option itself when the cached one does not open.
         }
     }
 

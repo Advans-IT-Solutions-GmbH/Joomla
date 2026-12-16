@@ -464,6 +464,9 @@ try {
     $html = $post('finish');
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_FINISHED') && $state() === ['active' => $now['active'], 'former' => '', 'team' => '']
         && $opens(appointments_test_keys()), 'Finishing removes the former key');
+    // Options from Joomla's cache, or of a request that began before the change.
+    $cached = new ConferenceService($joomlaDb, new Registry(['conference_jitsi_jwt_secret' => (new OptionSecretCipher($site))->seal('conference_jitsi_jwt_secret', $jwtSecret)]));
+    $check((new ReflectionMethod($cached, 'jwtSecret'))->invoke($cached) === $jwtSecret, 'Options cached before the change do not disturb the video links');
     parse_str((string) parse_url($feeds['host'], PHP_URL_QUERY), $query);
     // A fetch that began before the change was finished: it was given the former key.
     $late = new FeedService($joomlaDb, $current, $site);
@@ -501,6 +504,26 @@ try {
     file_put_contents(KEY_FILE, str_replace('"adopted":true', '"adopted":false', $content, $marks));
     $admin->request(SYSTEM_PAGE);
     $check($marks === 1 && file_get_contents(KEY_FILE) === $content, 'The next request marks a key file in use that was not marked yet');
+    // A retired key whose removal failed: named while the folder cannot be written, then removed by itself.
+    $data = json_decode(substr($content, strpos($content, "\n") + 1), true);
+    $data['keys'][$extra = 'k' . str_repeat('1', 31)] = base64_encode($root = random_bytes(32));
+    $data['checks'][$extra] = hash('sha256', 'com_appointments:server-key-check:' . $root);
+    file_put_contents(KEY_FILE, strstr($content, "\n", true) . "\n" . json_encode($data) . "\n");
+    chown($folder, 'root');
+
+    try {
+        $html = $admin->request(SYSTEM_PAGE);
+        $guest->request(appointments_page($event));
+        $kept = count($fileKeys());
+    } finally {
+        chown($folder, $owner[0]);
+    }
+
+    $check($kept === 2 && $guest->status === 200 && $says($html, 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_RETIRED_FIX'),
+        'A retired key that could not be removed is named in the system check and disturbs nothing');
+    $html = $admin->request(SYSTEM_PAGE);
+    $check(file_get_contents(KEY_FILE) === $content && !$says($html, 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_RETIRED_FIX'),
+        'As soon as the folder can be written, the next request removes it');
     $page = appointments_page($event);
     $row = $db->query("SELECT * FROM {$prefix}appointments_server_key")->fetch_assoc();
     $before = $dump(['server_key', 'ratelimit']);

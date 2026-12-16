@@ -323,6 +323,9 @@ The root is a random key of the component's own (from 1.12.0):
   Identifiers only. The row commits together with the data sealed under it, which a file cannot.
 - `adopted` is set right after the commit, not before: before it, an interruption would lock out an installation
   whose data still opens with the previous key. A request that finds a row and a file without the mark sets it.
+  The same step drops keys the row does not name (a removal that failed); until it can, the system checks name them.
+- Joomla caches the component options, so the Jitsi secret in them can be sealed with a former key: a change empties
+  that cache, and `ConferenceService` reads the stored option when the cached one does not open.
 - **No row and no adopted file**: the installation derives from the Joomla site secret, as up to 1.11.
 - **Every other combination** (file missing, damaged or of another database, adopted file without a row)
   throws `ServerKeyException` with a language key. Never fall back, never create a key there: with one
