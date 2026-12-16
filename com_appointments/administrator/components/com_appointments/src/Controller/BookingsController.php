@@ -208,13 +208,14 @@ class BookingsController extends BaseController
         $rows = [];
         foreach ($ids as $id) {
             $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
-            $booking = $db->setQuery($query->select('*')->from($db->quoteName('#__appointments_bookings'))
-                ->where($db->quoteName('id') . ' = ' . $id))->loadAssoc();
+            $query->select('*')->from($db->quoteName('#__appointments_bookings'))->where($db->quoteName('id') . ' = ' . $id);
+            [$data, $booking] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+                \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication(), $db->setQuery($query)->loadAssoc()]);
             if (!$booking || !$user->authorise('core.edit', 'com_appointments.eventtype.' . (int) $booking['eventtype_id'])) {
                 throw new \RuntimeException(Text::_('JERROR_ALERTNOAUTHOR'), 403);
             }
             // Personal fields are encrypted at rest: compare and mail the opened row.
-            $rows[] = \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication()->openLenient($booking);
+            $rows[] = $data->openLenient($booking);
         }
         $this->setRedirect(Route::_('index.php?option=com_appointments&view=bookings', false));
         $success = true;

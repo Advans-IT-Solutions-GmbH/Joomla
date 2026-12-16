@@ -60,9 +60,10 @@ class ManageModel extends BaseDatabaseModel
         $query->select('b.*')->select($db->quoteName('e.title'))->from($db->quoteName('#__appointments_bookings', 'b'))
             ->join('INNER', $db->quoteName('#__appointments_eventtypes', 'e'), $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
             ->where($db->quoteName('b.id') . ' = ' . $id);
-        $booking = $db->setQuery($query)->loadObject();
+        [$data, $booking] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+            \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication(), $db->setQuery($query)->loadObject()]);
         // Personal fields are encrypted at rest; one that cannot be decrypted is shown empty.
-        $booking = $booking ? \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication()->openObject($booking) : null;
+        $booking = $booking ? $data->openObject($booking) : null;
 
         if (!$booking || $booking->anonymised_utc !== null) {
             throw $this->invalid();

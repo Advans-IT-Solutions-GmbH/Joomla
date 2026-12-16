@@ -347,6 +347,9 @@ Rules for new code:
 - Code that seals or signs a stored value does so inside a transaction, calls `ServerKey::refresh()` there first
   (after the host lock, before any other lock) and does not keep a provider from before it. A service that was
   given its provider uses `ServerKey::latest()`.
+- Code that reads sealed rows without such a transaction (a page, a feed, an export) loads them and takes
+  `BookingData::fromApplication()` in one `ServerKey::reading()`, batch by batch. A provider from before the
+  read can be the former one, and lenient opening would show the new rows with empty fields.
 - Whatever authorises a change of stored data is verified after that `refresh()`, with the provider in use then
   (`BookingStore::links()`): the verifier a controller passes in may hold the former key.
 - A row in one of these tables that holds nothing sealed (`rememberCopy()`, request 0) must be passed over by the

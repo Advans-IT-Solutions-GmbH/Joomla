@@ -34,9 +34,29 @@ final class BookingRecords
     /** Bookings the last findByEmail() could not open. */
     private int $unreadable = 0;
 
-    public function __construct(private DatabaseInterface $db, KeyProvider $keys)
+    public function __construct(private DatabaseInterface $db, private KeyProvider $keys)
     {
         $this->data = BookingData::forToken($keys, self::token($db));
+    }
+
+    /**
+     * One batch of sealed rows, with $this->data for the server key they are sealed with: the key can be
+     * changed between two batches.
+     *
+     * @return  array<int, array<string, mixed>>
+     */
+    private function batch($query): array
+    {
+        return ServerKey::reading($this->db, function () use ($query): array {
+            $keys = ServerKey::latest($this->db, $this->keys, KeyProvider::PURPOSE_BOOKING_DATA);
+
+            if ($keys !== $this->keys) {
+                $this->keys = $keys;
+                $this->data = BookingData::forToken($keys, self::token($this->db));
+            }
+
+            return $this->db->setQuery($query)->loadAssocList();
+        });
     }
 
     /**
@@ -401,7 +421,7 @@ final class BookingRecords
                 ->where($db->quoteName('anonymised_utc') . ' IS NULL')
                 ->where('(' . $db->quoteName('invitee_email') . ' IS NOT NULL OR ' . $db->quoteName('guest_emails') . ' IS NOT NULL)')
                 ->order($db->quoteName('id'))->setLimit($batch);
-            $rows = $db->setQuery($query)->loadAssocList();
+            $rows = $this->batch($query);
 
             foreach ($rows as $row) {
                 $last = (int) $row['id'];
@@ -448,7 +468,7 @@ final class BookingRecords
 
         do {
             $query->setLimit($batch, $offset);
-            $rows = $db->setQuery($query)->loadAssocList();
+            $rows = $this->batch($query);
             $offset += \count($rows);
 
             foreach ($rows as $row) {
@@ -489,7 +509,7 @@ final class BookingRecords
         // origin of a booking can be large).
         do {
             $query->setLimit(min($batch, self::SEARCH_LIMIT - $offset), $offset);
-            $page = $db->setQuery($query)->loadAssocList();
+            $page = $this->batch($query);
             $offset += \count($page);
 
             foreach ($page as $row) {

@@ -15,11 +15,13 @@ use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
 use Advans\Component\Appointments\Administrator\Helper\SignedLink;
+use Advans\Component\Appointments\Administrator\Service\BookingRecords;
 use Advans\Component\Appointments\Administrator\Service\BookingStore;
 use Advans\Component\Appointments\Administrator\Service\ConferenceService;
 use Advans\Component\Appointments\Administrator\Service\FeedService;
 use Advans\Component\Appointments\Administrator\Service\InvalidBookingLinkException;
 use Advans\Component\Appointments\Administrator\Service\NotificationService;
+use Advans\Component\Appointments\Administrator\Service\PrivacyService;
 use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
@@ -355,6 +357,21 @@ try {
     $check($copy['invitee_email'] === $after[(int) $first['id']]['invitee_email'] && $copy['invitee_name'] === $after[(int) $first['id']]['invitee_name'],
         'A calendar worker that began before the change writes complete entries');
 
+    // Readers that chose their key before the change: rows and key always belong together.
+    $stale = static function () use ($joomlaDb, $site): void {
+        (new ReflectionProperty(ServerKey::class, 'cached'))->setValue(null, ['database' => $joomlaDb,
+            'secret' => (string) (new JConfig())->secret, 'provider' => $site, 'state' => null]);
+    };
+    $stale();
+    $ics = (string) preg_replace('/\r\n[ \t]/', '', (new FeedService($joomlaDb, $site))->export((int) $late['id'])['body']);
+    $stale();
+    $found = iterator_to_array((new PrivacyService($joomlaDb, new Registry($params())))->bookings('late@example.test'), false);
+    $stale();
+    $records = new BookingRecords($joomlaDb, $site);
+    $matches = iterator_to_array($records->findByEmail('late@example.test', 1), false);
+    $check(str_contains($ics, 'late@example.test') && array_column($found, 'id') == [$late['id']] && $found[0]['invitee_name'] === $lateRow['invitee_name']
+        && array_column($matches, 'id') == [$late['id']] && $records->unreadable() === 0, 'An export that began before the change is complete');
+
     // --- Writers that come late --------------------------------------------------------------------------------
     $key = ServerKey::fromApplication($joomlaDb);
     $blocked = static function (string $lock) use ($holder, $prefix): bool {
@@ -371,6 +388,8 @@ try {
             $holder->query('ROLLBACK');
         }
     };
+    $check(ServerKey::reading($joomlaDb, static fn (): bool => $blocked('FOR UPDATE')) && !$blocked('FOR UPDATE'),
+        'A reader keeps a change of the key out until its rows are read');
     $joomlaDb->transactionStart();
     ServerKey::refresh($joomlaDb);
     $check($blocked('FOR UPDATE') && !$blocked('LOCK IN SHARE MODE'), 'A writer keeps a change of the key out until it commits, but no other writer');

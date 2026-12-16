@@ -250,8 +250,8 @@ final class FeedService
     {
         $db = $this->db;
         $query = $this->bookingQuery()->where($db->quoteName('b.id') . ' = ' . $id);
-        $row = $db->setQuery($query)->loadAssoc();
-        $row = $row ? $this->open($row) : null;
+        [$data, $row] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssoc()]);
+        $row = $row ? $data->openLenient($row) : null;
         if (!$row) {
             throw new \DomainException('COM_APPOINTMENTS_FEEDS_ERROR_NOT_FOUND', 404);
         }
@@ -370,9 +370,11 @@ final class FeedService
             ->where($db->quoteName('b.start_utc') . ' < ' . $db->quote($end->format('Y-m-d H:i:s')))
             ->where('(' . $db->quoteName('b.state') . ' IN (0,1) OR (' . $db->quoteName('b.state') . ' = 2 AND '
                 . $db->quoteName('b.modified_utc') . ' >= ' . $db->quote($now->modify('-30 days')->format('Y-m-d H:i:s')) . '))');
-        $rows = $db->setQuery($query)->loadAssocList();
+        [$data, $rows] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
         $entries = [];
-        foreach (array_map([$this, 'open'], $rows) as $row) {
+        foreach ($rows as $row) {
+            // Personal fields are encrypted at rest; one that cannot be decrypted is left out of the entry.
+            $row = $data->openLenient($row);
             if ($row['start_utc'] >= $horizons[$row['eventtype_id']]) {
                 continue;
             }
@@ -382,12 +384,6 @@ final class FeedService
         }
 
         return $entries;
-    }
-
-    /** Personal fields are encrypted at rest; one that cannot be decrypted is left out of the entry. */
-    private function open(array $row): array
-    {
-        return BookingData::fromApplication()->openLenient($row);
     }
 
     private function bookingQuery()

@@ -35,15 +35,17 @@ class BookingModel extends BaseDatabaseModel
             throw new \RuntimeException(Text::_('JERROR_ALERTNOAUTHOR'), 403);
         }
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
-        $item = $db->setQuery($query->select($db->quoteName('b') . '.*')->select($db->quoteName('e.title', 'eventtype_title'))
+        $query->select($db->quoteName('b') . '.*')->select($db->quoteName('e.title', 'eventtype_title'))
             ->from($db->quoteName('#__appointments_bookings', 'b'))
             ->join('INNER', $db->quoteName('#__appointments_eventtypes', 'e') . ' ON '
                 . $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
-            ->where($db->quoteName('b.id') . ' = ' . $id)->where($db->quoteName('b.eventtype_id') . ' = ' . $event))->loadObject();
+            ->where($db->quoteName('b.id') . ' = ' . $id)->where($db->quoteName('b.eventtype_id') . ' = ' . $event);
+        [$data, $item] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+            \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication(), $db->setQuery($query)->loadObject()]);
         if (!$item) {
             throw new \RuntimeException(Text::_('JERROR_PAGE_NOT_FOUND'), 404);
         }
         // Personal fields are encrypted at rest; one that cannot be decrypted is shown empty.
-        return \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication()->openObject($item);
+        return $data->openObject($item);
     }
 }

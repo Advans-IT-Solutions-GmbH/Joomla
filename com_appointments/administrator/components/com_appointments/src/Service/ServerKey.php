@@ -95,6 +95,35 @@ final class ServerKey
     }
 
     /**
+     * Runs a read of sealed rows that no writer protects (a page, a feed, an export). Rows and provider belong
+     * together: a change of the key is kept out from the choice of the provider until the rows are read, or
+     * a field sealed with the new key would be opened with the former one and shown empty. $read loads the rows and
+     * takes its provider (BookingData::fromApplication()); what it returned can be opened afterwards.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $read
+     *
+     * @return T
+     */
+    public static function reading(DatabaseInterface $db, callable $read): mixed
+    {
+        $db->transactionStart(true);
+
+        try {
+            self::refresh($db);
+            $result = $read();
+            $db->transactionCommit(true);
+
+            return $result;
+        } catch (\Throwable $e) {
+            $db->transactionRollback(true);
+
+            throw $e;
+        }
+    }
+
+    /**
      * For a service that was given its provider earlier: refresh(), then the provider to seal with. It is
      * the given one unless the key of $purpose was replaced since (the internet calendars keep theirs). A
      * provider that does not come from the running application is kept.

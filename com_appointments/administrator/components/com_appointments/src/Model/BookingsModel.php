@@ -18,6 +18,7 @@ use Advans\Component\Appointments\Administrator\Helper\Attribution;
 use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Service\BookingRecords;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 
 defined('_JEXEC') or die;
 
@@ -128,13 +129,13 @@ class BookingsModel extends ListModel
      */
     public function getItems()
     {
-        $items = parent::getItems();
+        // Built first: its search reads in batches of its own.
+        $this->_getListQuery();
+        [$data, $items] = ServerKey::reading($this->getDatabase(), fn (): array => [BookingData::fromApplication(), parent::getItems()]);
 
         if (!is_array($items)) {
             return $items;
         }
-
-        $data = BookingData::fromApplication();
 
         foreach ($items as $item) {
             foreach ($data->openLenient((array) $item) as $field => $value) {
@@ -274,7 +275,6 @@ class BookingsModel extends ListModel
     public function exportRows(): \Generator
     {
         $db = $this->getDatabase();
-        $data = BookingData::fromApplication();
         $last = 0;
         do {
             $this->exporting = true;
@@ -287,7 +287,7 @@ class BookingsModel extends ListModel
 
             $query = $query->clear('order')->order($db->quoteName('b.id') . ' ASC')
                 ->where($db->quoteName('b.id') . ' > ' . $last)->setLimit(200);
-            $rows = $db->setQuery($query)->loadAssocList();
+            [$data, $rows] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
             foreach ($rows as $row) {
                 $last = (int) $row['id'];
                 // Opened right before the output; a field that cannot be decrypted is exported empty.

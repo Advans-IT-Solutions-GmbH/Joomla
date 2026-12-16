@@ -126,8 +126,7 @@ final class PrivacyService
                 . $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
             ->where($db->quoteName('b.id') . ' IN (' . implode(',', array_map('intval', $ids)) . ')')
             ->order($db->quoteName('b.id') . ' ASC');
-        $data = BookingData::fromApplication();
-        $stored = $db->setQuery($query)->loadAssocList();
+        [$data, $stored] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
 
         // Opened one row at a time: the sealed row is released before the next one is opened, so a
         // batch never holds its ciphertext and all its opened rows (with their origins) at once.

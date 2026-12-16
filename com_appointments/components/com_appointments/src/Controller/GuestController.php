@@ -145,10 +145,11 @@ class GuestController extends BaseController
             ->join('INNER', $db->quoteName('#__appointments_eventtypes', 'e'), $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
             ->where($db->quoteName('b.id') . ' = ' . $id)
             ->where($db->quoteName('b.anonymised_utc') . ' IS NULL');
-        $row = $db->setQuery($query)->loadAssoc() ?: null;
+        [$data, $row] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+            \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication(), $db->setQuery($query)->loadAssoc() ?: null]);
 
         // The guest list is encrypted at rest; one that cannot be decrypted matches no link.
-        return $row === null ? null : \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication()->openLenient($row);
+        return $row === null ? null : $data->openLenient($row);
     }
 
     /** '&Itemid=…' of the page frame (ManageMenuItem::frame), or '' for none. */

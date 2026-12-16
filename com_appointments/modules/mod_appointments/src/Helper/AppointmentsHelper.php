@@ -109,15 +109,17 @@ class AppointmentsHelper
             ->setLimit($limit);
 
         try {
-            $data = BookingData::fromApplication();
+            [$data, $rows] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+                BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
         } catch (\Throwable $e) {
             // Without a usable server key the administrator's home page still opens, only without names.
             $data = null;
+            $rows = $db->setQuery($query)->loadAssocList();
         }
 
         $items = [];
 
-        foreach ($db->setQuery($query)->loadAssocList() as $row) {
+        foreach ($rows as $row) {
             // A name that cannot be decrypted is shown empty, like in the bookings list.
             $opened = $data?->openLenient($row);
             $items[] = [

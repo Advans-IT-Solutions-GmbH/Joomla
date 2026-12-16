@@ -95,12 +95,12 @@ final class PrivacyCleanup
                 $id = (int) $row['booking_id'];
                 $guest = (bool) $row['guest'];
                 $snapshot = $this->open($row);
-                $current = $this->db->setQuery('SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings')
-                    . ' WHERE id = ' . $id)->loadAssoc();
+                [$data, $current] = ServerKey::reading($this->db, fn (): array => [BookingData::fromApplication(),
+                    $this->db->setQuery('SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings') . ' WHERE id = ' . $id)->loadAssoc()]);
                 if ($current && $current['anonymised_utc'] === null) {
                     // A primary booking which is still live belongs to the normal removal
                     // pass. An additional guest must never destroy its owner's conference.
-                    if (!$guest || PrivacyAddress::isGuest(BookingData::fromApplication()->open($current)['guest_emails'], $address)) {
+                    if (!$guest || PrivacyAddress::isGuest($data->open($current)['guest_emails'], $address)) {
                         continue;
                     }
                 }
