@@ -155,7 +155,14 @@ final class ServerKeyChange
             $file->keep(...array_filter([$active, $former === ServerKey::SITE ? '' : $former, $team]));
             // From here on a missing row means a lost state, not an installation without a key.
             $file->adopt();
-            $file->save();
+
+            try {
+                $file->save();
+            } catch (ServerKeyException) {
+                // The change is complete, and the file on disk holds every key it needs. The mark is set by the next
+                // request (ServerKey::adopt()), keys that are no longer needed go with finish().
+            }
+
             // A request that was sealing with the old key while the change committed.
             $this->catchUp();
 

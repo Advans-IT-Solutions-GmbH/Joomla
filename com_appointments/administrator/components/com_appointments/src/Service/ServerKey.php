@@ -165,7 +165,42 @@ final class ServerKey
     {
         $file = $this->file($state);
 
-        return $state === null ? $this->siteProvider() : $this->providerOf($state, $file);
+        if ($state === null) {
+            return $this->siteProvider();
+        }
+
+        if (!$file->adopted()) {
+            $this->adopt();
+        }
+
+        return $this->providerOf($state, $file);
+    }
+
+    /**
+     * Marks the key file as used. The row commits with the data and the mark follows it: set before the commit, an
+     * interruption would lock out an installation whose data still opens with the previous key. Because the
+     * process can stop between the two, every request that finds a row and a file without the mark sets it,
+     * so a row that is lost later is always noticed. Not while a change is running: it sets the mark itself.
+     */
+    private function adopt(): void
+    {
+        if (!self::hold($this->db, 0)) {
+            return;
+        }
+
+        try {
+            // Read again under the lock, so a file that was written in the meantime is never replaced.
+            $file = $this->file($this->state(self::SHARED));
+
+            if ($file !== null && !$file->adopted() && $this->state(self::SHARED) !== null) {
+                $file->adopt();
+                $file->save();
+            }
+        } catch (ServerKeyException) {
+            // The next request tries again; the system checks name a folder that cannot be written.
+        } finally {
+            self::release($this->db);
+        }
     }
 
     /** The provider of the key a change replaced, until that change is finished; otherwise null. */
@@ -281,9 +316,7 @@ final class ServerKey
         $id = $file->add();
         $file->save();
         $this->store(['active' => $id, 'former' => '', 'team' => '']);
-        // Only now: marked as used without its row, the file would lock out an installation that stopped here.
-        $file->adopt();
-        $file->save();
+        $this->adopt();
         self::reset();
     }
 

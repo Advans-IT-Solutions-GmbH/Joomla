@@ -23,7 +23,10 @@ use Advans\Component\Appointments\Administrator\Service\NotificationService;
 use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
+use Advans\Component\Appointments\Administrator\Service\Team\BookingCalendarBridge;
+use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
 use Joomla\CMS\Component\ComponentHelper;
+use Joomla\Registry\Registry;
 
 const KEY_FILE = '/var/www/html/administrator/components/com_appointments-data/server-key.php';
 const SYSTEM_PAGE = '/administrator/index.php?option=com_appointments&view=system';
@@ -347,6 +350,11 @@ try {
     $check($db->query("SELECT feed_token FROM {$prefix}appointments_eventtypes WHERE id={$other}")->fetch_row()[0]
         === 'h1:' . hash_hmac('sha256', 'event:' . $other . ':' . $rotated, $current->key('feed-token')), 'A new feed address is stored under the new key');
 
+    $bridge = new BookingCalendarBridge(new TeamServices($joomlaDb, $site, new Registry($params()), static fn (): DateTimeImmutable => $time));
+    $copy = (new ReflectionMethod($bridge, 'booking'))->invoke($bridge, (int) $first['id']);
+    $check($copy['invitee_email'] === $after[(int) $first['id']]['invitee_email'] && $copy['invitee_name'] === $after[(int) $first['id']]['invitee_name'],
+        'A calendar worker that began before the change writes complete entries');
+
     // --- Writers that come late --------------------------------------------------------------------------------
     $key = ServerKey::fromApplication($joomlaDb);
     $blocked = static function (string $lock) use ($holder, $prefix): bool {
@@ -467,6 +475,10 @@ try {
         chgrp(KEY_FILE, $owner[1]);
         chmod(KEY_FILE, 0600);
     };
+    // A process that stopped between the commit and the mark in the file.
+    file_put_contents(KEY_FILE, str_replace('"adopted":true', '"adopted":false', $content, $marks));
+    $admin->request(SYSTEM_PAGE);
+    $check($marks === 1 && file_get_contents(KEY_FILE) === $content, 'The next request marks a key file in use that was not marked yet');
     $page = appointments_page($event);
     $row = $db->query("SELECT * FROM {$prefix}appointments_server_key")->fetch_assoc();
     $before = $dump(['server_key', 'ratelimit']);
