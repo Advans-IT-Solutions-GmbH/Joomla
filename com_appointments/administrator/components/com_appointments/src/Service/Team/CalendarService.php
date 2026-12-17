@@ -36,7 +36,7 @@ defined('_JEXEC') or die;
  *   users» needs the right to share externally as well, and switching it off
  *   removes every external grant at once.
  * - delete: `core.delete` and an effective manager or active component administrator. A calendar whose row no
- *   longer verifies (for example after the site secret changed) may be deleted
+ *   longer verifies (for example after the server key was lost) may be deleted
  *   by a user with `core.admin` and `core.delete`: deleting never grants.
  *
  * @since  1.4.0

@@ -15,10 +15,17 @@ namespace Joomla\CMS {
         public static function getApplication(): object
         {
             return new class {
-                public function get(string $name, mixed $default = null): string
+                public function get(string $name, mixed $default = null): mixed
                 {
-                    return str_repeat('synthetic-site-secret-', 3);
+                    return $name === 'secret' ? str_repeat('synthetic-site-secret-', 3) : $default;
                 }
+            };
+        }
+        public static ?\Joomla\Database\DatabaseInterface $database = null;
+        public static function getContainer(): object
+        {
+            return new class {
+                public function get(string $id): ?\Joomla\Database\DatabaseInterface { return Factory::$database; }
             };
         }
     }
@@ -48,6 +55,8 @@ namespace Advans\Component\Appointments\Administrator\Service\Close {
 
 namespace {
     define('_JEXEC', 1);
+    // No server key exists below this folder and the table is empty: the installation derives its keys from the site secret.
+    define('JPATH_ADMINISTRATOR', __DIR__ . '/no-administrator');
     $src = dirname(__DIR__) . '/administrator/components/com_appointments/src/';
     spl_autoload_register(static function (string $class) use ($src): void {
         $prefix = 'Advans\\Component\\Appointments\\Administrator\\';
@@ -88,6 +97,7 @@ namespace {
                 booking_id INTEGER PRIMARY KEY, profile TEXT, uid TEXT, target_sequence INTEGER, state TEXT, operation TEXT,
                 reason TEXT, binding TEXT, organization_id TEXT, lead_id TEXT, contact_id TEXT, contact_created INTEGER, activity_id TEXT,
                 attempts INTEGER, next_attempt INTEGER, last_attempt INTEGER, mac TEXT, match_rule TEXT, match_candidates TEXT, task_id TEXT, changes TEXT)');
+            $this->pdo->exec('CREATE TABLE test_appointments_server_key (id INTEGER PRIMARY KEY, active TEXT, former TEXT, team TEXT, changed_utc TEXT)');
             $this->pdo->exec('CREATE TABLE test_appointments_close_limits (profile TEXT PRIMARY KEY, paused_until INTEGER)');
             $this->pdo->exec('CREATE TABLE test_appointments_close_credentials (eventtype_id INTEGER PRIMARY KEY, secret TEXT,
                 modified_utc TEXT, modified_by INTEGER)');
@@ -107,14 +117,17 @@ namespace {
         $this->pdo->exec('CREATE TABLE test_appointments_privacy_review (request_id INTEGER)');
         }
         public function getPrefix(): string { return 'test_'; }
-        public function quoteName(string $name): string { return '`' . str_replace('#__', 'test_', $name) . '`'; }
+        public function quoteName(string|array $name): string|array
+        {
+            return is_array($name) ? array_map($this->quoteName(...), $name) : '`' . str_replace('#__', 'test_', $name) . '`';
+        }
         public function quote(string $value): string { return $this->pdo->quote($value); }
         public array $queries = [];
         public function setQuery(string $query): self
         {
             $this->queries[] = $query;
-            $this->sql = str_replace([' FOR UPDATE', 'ON DUPLICATE KEY UPDATE complete = VALUES(complete)'],
-                ['', 'ON CONFLICT(request_id) DO UPDATE SET complete = excluded.complete'], $query);
+            $this->sql = str_replace([' FOR UPDATE', ' LOCK IN SHARE MODE', 'ON DUPLICATE KEY UPDATE complete = VALUES(complete)'],
+                ['', '', 'ON CONFLICT(request_id) DO UPDATE SET complete = excluded.complete'], $query);
             return $this;
         }
         public function loadAssoc(): array|false { return $this->pdo->query($this->sql)->fetch(\PDO::FETCH_ASSOC); }
@@ -414,6 +427,7 @@ namespace {
     $params = new Params(['close_enabled' => 0, 'close_profiles' => ['close_profiles0' => $profileMain, 'close_profiles1' => $profileQr]]);
     ComponentHelper::$params = $params;
     $db = new MemoryDatabase();
+    \Joomla\CMS\Factory::$database = $db;
     $remote = ['main' => new FakeClose('main'), 'qr' => new FakeClose('qr')];
     $origins = [];
     // Every request with the key it was sent with: [profile, key or null for the profile variable, method, path, payload].
@@ -448,8 +462,7 @@ namespace {
         return array_merge(...array_map(static fn (FakeClose $close) => $close->requests, array_values($remote)));
     };
     $staffScope = static function (int $id) use ($db): void {
-        $keys = new \Advans\Component\Appointments\Administrator\Helper\KeyProvider(
-            (string) \Joomla\CMS\Factory::getApplication()->get('secret'));
+        $keys = \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication();
         $nonce = random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES);
         $payload = base64_encode($nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
             json_encode(['user_id' => 0, 'address' => str_repeat('a', 64), 'complete' => true,
@@ -966,7 +979,7 @@ namespace {
         'after deleting the key the variable of the profile applies again, so existing configurations keep working');
 
     // A changed site secret: the stored key is unreadable, nothing crashes, the variable still applies.
-    $changed = new CredentialStore($db, 'another-synthetic-site-secret-after-a-change');
+    $changed = new CredentialStore($db, new \Advans\Component\Appointments\Administrator\Helper\KeyProvider('another-synthetic-root-after-a-change'));
     $check($changed->key(1) === null && $changed->status(1) === ['stored' => true, 'readable' => false, 'hint' => ''],
         'a changed site secret makes a stored key unreadable without an error');
     $keyed = [];

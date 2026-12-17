@@ -27,6 +27,8 @@ use Joomla\CMS\Factory;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 return static function (TeamSuite $suite): void {
     $db = $suite->db;
     $p = $suite->prefix;
@@ -91,10 +93,9 @@ return static function (TeamSuite $suite): void {
     $anchorDir = is_dir(\dirname($anchorFile));
     $fixture = new AppointmentsFixture('team-n');
     $joomla = Factory::getContainer()->get(DatabaseInterface::class);
-    $secret = (string) (new JConfig())->secret;
-    $team = new TeamServices($joomla, new KeyProvider($secret), new Registry(array_replace($options, ['teamcal_enabled' => 1])),
+        $team = new TeamServices($joomla, appointments_test_keys(), new Registry(array_replace($options, ['teamcal_enabled' => 1])),
         static fn (): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC')));
-    $teamOff = new TeamServices($joomla, new KeyProvider($secret), new Registry(array_replace($options, ['teamcal_enabled' => 0])),
+    $teamOff = new TeamServices($joomla, appointments_test_keys(), new Registry(array_replace($options, ['teamcal_enabled' => 0])),
         static fn (): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC')));
 
     $user = static function (string $name, array $groups, bool $mfa, array $params = []) use ($db, $p, $tag, $hash, &$state): int {

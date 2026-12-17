@@ -3,13 +3,16 @@
  * Uninstall tests for the Appointments component.
  */
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 class UninstallTest
 {
     private $db;
     private $passed = 0;
     private $failed = 0;
     private $dbPrefix;
-    private $siteSecret;
+    /** Read before the component, and with it the classes that read the key file, is removed. */
+    private $keys;
 
     /**
      * Every table the install schema creates, without the `#__` prefix.
@@ -48,6 +51,7 @@ class UninstallTest
         'appointments_close_missed',
         'appointments_close_credentials',
         'appointments_copy_restore',
+        'appointments_server_key',
         'appointments_privacy_scope',
         'appointments_privacy_review',
     ];
@@ -64,10 +68,10 @@ class UninstallTest
 
     public function __construct()
     {
-        require '/var/www/html/configuration.php';
+        require_once '/var/www/html/configuration.php';
         $config = new JConfig();
         $this->dbPrefix = $config->dbprefix;
-        $this->siteSecret = $config->secret;
+        $this->keys = appointments_test_keys();
         $this->db = new mysqli($config->host, $config->user, $config->password, $config->db);
     }
 
@@ -117,6 +121,8 @@ class UninstallTest
             || file_put_contents($legacyAnchorPath, $this->epochAnchorBytes($legacyData)) === false) {
             throw new \RuntimeException('Could not create the dual epoch anchor test fixtures.');
         }
+        $keyPath = '/var/www/html/administrator/components/com_appointments-data/server-key.php';
+        $keyHash = is_file($keyPath) ? hash_file('sha256', $keyPath) : '';
         $this->insertSchedulerTasks();
         $this->testConflictingRetainedAsset($extensionId, $anchorPath, $legacyAnchorPath);
 
@@ -145,6 +151,10 @@ class UninstallTest
             $row = $result ? $result->fetch_assoc() : null;
 
             return $row && (int) $row['cnt'] === 1;
+        });
+
+        $this->test('No uninstall choice keeps the key file the retained data needs', function () use ($keyPath, $keyHash) {
+            return $keyHash !== '' && is_file($keyPath) && hash_file('sha256', $keyPath) === $keyHash;
         });
 
         $this->test('Retained uninstall preserves component and event-type ACL assets', function () use ($aclFixture) {
@@ -210,7 +220,7 @@ class UninstallTest
                 }
             }
             $row = $this->db->query("SELECT feed_token FROM {$this->dbPrefix}appointments_eventtypes WHERE id = {$aclFixture['eventtype_id']}")->fetch_assoc();
-            $key = hash_hmac('sha256', 'com_appointments:feed-token', $this->siteSecret, true);
+            $key = $this->keys->key('feed-token');
 
             return $row && $row['feed_token'] === 'h1:' . hash_hmac('sha256', 'event:' . $aclFixture['eventtype_id'] . ':' . $legacyFeedToken, $key);
         });
@@ -218,6 +228,11 @@ class UninstallTest
             return $exitCode === 0 && $this->extensionId() > 0
                 && is_file($anchorPath) && file_get_contents($anchorPath) === $anchorContent
                 && !is_file($legacyAnchorPath);
+        });
+        $this->test('Reinstall over kept tables keeps the existing server key and creates no new one', function () use ($keyPath, $keyHash) {
+            $state = $this->db->query("SELECT former FROM {$this->dbPrefix}appointments_server_key WHERE id = 1")->fetch_assoc();
+
+            return hash_file('sha256', $keyPath) === $keyHash && $state && $state['former'] === '';
         });
         $this->test('Reinstall restores the component ACL tree and event-type deny rule', function () use ($aclFixture) {
             $componentAsset = $this->assetRow('com_appointments');
@@ -266,6 +281,10 @@ class UninstallTest
             }
 
             return true;
+        });
+
+        $this->test('Explicit delete choice removes the key file as well', function () use ($keyPath) {
+            return !is_file($keyPath) && glob(dirname($keyPath) . '/server-key*') === [];
         });
 
         $this->test('Explicit delete choice removes both epoch anchors and all task types', function () use ($anchorPath, $legacyAnchorPath) {
@@ -597,7 +616,7 @@ class UninstallTest
             $document[$kind] = (object) $map;
         }
 
-        $key = hash_hmac('sha256', 'com_appointments:team-anchor', $this->siteSecret, true);
+        $key = $this->keys->key('team-anchor');
         $canonical = 'com_appointments/epoch-anchor/v2|' . json_encode($document, JSON_THROW_ON_ERROR);
         $document['mac'] = hash_hmac('sha256', $canonical, $key);
 

@@ -96,7 +96,8 @@ class BookingModel extends BaseDatabaseModel
             ->join('INNER', $db->quoteName('#__appointments_eventtypes', 'e'), $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
             ->where($db->quoteName('b.id') . ' = ' . $id)
             ->where($db->quoteName('b.anonymised_utc') . ' IS NULL');
-        $item = $db->setQuery($query)->loadObject();
+        [$data, $item] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+            \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication(), $db->setQuery($query)->loadObject()]);
 
         if (!$item) {
             throw new \RuntimeException(Text::_('JERROR_PAGE_NOT_FOUND'), 404);
@@ -112,7 +113,7 @@ class BookingModel extends BaseDatabaseModel
         }
 
         // The conference link is encrypted at rest; one that cannot be decrypted is not shown.
-        $item = \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication()->openObject($item);
+        $item = $data->openObject($item);
         // The page shows the conference link only; the other personal fields were read to open the row.
         // The event type stays: the view frames the manage links with it, a template the page with it.
         foreach (array_diff(\Advans\Component\Appointments\Administrator\Helper\BookingData::readColumns(), ['id', 'eventtype_id', 'conference_url']) as $column) {

@@ -37,7 +37,7 @@ defined('_JEXEC') or die;
  * in a row created before that update (`$clearBefore`) that holds no sealed
  * field. The update writes a migration token into the component option
  * {@see self::MIGRATION_OPTION}: the update time and an expiry of at most
- * {@see self::MIGRATION_DAYS} days, keyed with the site secret. The migration
+ * {@see self::MIGRATION_DAYS} days, keyed with the server key. The migration
  * renews the expiry while old rows are left and writes a keyed end marker when
  * none is. While the token is valid such a value is read as data; after the
  * window (a migration that did not finish) it stays readable but the row is
@@ -48,7 +48,7 @@ defined('_JEXEC') or die;
  * that does not open: an address put in as clear text by a database write
  * alone neither receives mail nor answers a privacy request.
  *
- * A value that does not open (another site secret, a changed byte) throws in
+ * A value that does not open (another server key, a changed byte) throws in
  * {@see self::open()}; {@see self::openLenient()} blanks it instead and reports
  * the column, for pages, mails, reminders and exports.
  *
@@ -115,7 +115,7 @@ final class BookingData
      */
     public static function fromApplication(): self
     {
-        $keys = new KeyProvider((string) \Joomla\CMS\Factory::getApplication()->get('secret', ''));
+        $keys = KeyProvider::fromApplication();
         $token = (string) \Joomla\CMS\Component\ComponentHelper::getParams('com_appointments')->get(self::MIGRATION_OPTION, '');
 
         return self::forToken($keys, $token);

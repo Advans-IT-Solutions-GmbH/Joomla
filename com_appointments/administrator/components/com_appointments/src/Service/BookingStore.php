@@ -8,6 +8,7 @@
 
 namespace Advans\Component\Appointments\Administrator\Service;
 
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\BookingGuard;
 use Advans\Component\Appointments\Administrator\Helper\SlotTakenException;
 use Advans\Component\Appointments\Administrator\Helper\SlotRules;
@@ -27,6 +28,9 @@ defined('_JEXEC') or die;
 final class BookingStore
 {
     private ?BookingData $data = null;
+
+    /** The keys $data was built with: a change of the server key replaces them (ServerKey::refresh()). */
+    private ?KeyProvider $dataKeys = null;
 
     public function __construct(private DatabaseInterface $db)
     {
@@ -117,6 +121,8 @@ final class BookingStore
             throw new \RuntimeException('The booking host lock row is missing.');
         }
 
+        // This lock may have waited for a change of the server key.
+        ServerKey::refresh($db);
     }
 
     public function changeState(int $bookingId, int $state, \DateTimeImmutable $now, ?SignedLink $links = null, string $signature = '', string $reason = ''): array
@@ -151,7 +157,7 @@ final class BookingStore
             $query->select('*')->from($db->quoteName('#__appointments_bookings'))->where($db->quoteName('id') . ' = ' . $bookingId);
             $booking = $this->open($db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null);
 
-            if ($links !== null && (!$booking || !$links->verify($bookingId, 'cancel', $booking['modified_utc'], $signature))) {
+            if ($links !== null && (!$booking || !$this->links()->verify($bookingId, 'cancel', $booking['modified_utc'], $signature))) {
                 throw new InvalidBookingLinkException();
             }
 
@@ -210,7 +216,7 @@ final class BookingStore
         try {
             $this->lockHost($host);
             $booking = $this->lockedBooking($bookingId);
-            if ($links !== null && (!$booking || !$links->verify($bookingId, 'reschedule', $booking['modified_utc'], $signature))) {
+            if ($links !== null && (!$booking || !$this->links()->verify($bookingId, 'reschedule', $booking['modified_utc'], $signature))) {
                 throw new InvalidBookingLinkException();
             }
             if (!$booking || $booking['anonymised_utc'] !== null || !in_array((int) $booking['state'], [0, 1], true)
@@ -291,7 +297,7 @@ final class BookingStore
         try {
             $this->lockHost($host);
             $booking = $this->lockedBooking($bookingId);
-            if ($links !== null && (!$booking || !$links->verify($bookingId, 'erase', $booking['modified_utc'], $signature))) {
+            if ($links !== null && (!$booking || !$this->links()->verify($bookingId, 'erase', $booking['modified_utc'], $signature))) {
                 throw new InvalidBookingLinkException();
             }
             if (!$booking || ($booking['anonymised_utc'] !== null && !($delete && $path === 'admin'))) {
@@ -432,7 +438,7 @@ final class BookingStore
             $guests = PrivacyAddress::guestList($booking['guest_emails'] ?? null);
             if ($links !== null) {
                 $address = $booking && $booking['anonymised_utc'] === null
-                    ? $links->guestFor($bookingId, $guests, (string) $booking['modified_utc'], $signature) : null;
+                    ? $this->links()->guestFor($bookingId, $guests, (string) $booking['modified_utc'], $signature) : null;
                 if ($address === null) {
                     throw new InvalidBookingLinkException();
                 }
@@ -586,18 +592,36 @@ final class BookingStore
         $db = $this->db;
         $query = method_exists($db, 'createQuery') ? $db->createQuery() : $db->getQuery(true);
         $query->select('*')->from($db->quoteName('#__appointments_bookings'))->where($db->quoteName('id') . ' = ' . $bookingId);
+        // removeGuest() takes no host lock, so it waits for a change of the server key here, before it locks the booking.
+        ServerKey::refresh($db);
 
         return $this->open($db->setQuery((string) $query . ' FOR UPDATE')->loadAssoc() ?: null);
     }
 
+    /**
+     * Verifies a link inside the locked transaction. The caller's verifier may hold a key that was replaced while
+     * this request waited for the lock; a link signed with that key no longer authorises anything.
+     */
+    private function links(): SignedLink
+    {
+        return new SignedLink(KeyProvider::fromApplication());
+    }
+
     private function data(): BookingData
     {
-        return $this->data ??= BookingData::fromApplication();
+        $keys = KeyProvider::fromApplication();
+
+        if ($this->data === null || $this->dataKeys !== $keys) {
+            $this->data = BookingData::fromApplication();
+            $this->dataKeys = $keys;
+        }
+
+        return $this->data;
     }
 
     /**
      * A booking row with its personal fields in clear. A field that cannot be
-     * decrypted (another site secret, a changed byte) is blank, and only its
+     * decrypted (another server key, a changed byte) is blank, and only its
      * column name is logged: a state change, a reschedule or an erasure still
      * works on such a row, and erasure removes it.
      */

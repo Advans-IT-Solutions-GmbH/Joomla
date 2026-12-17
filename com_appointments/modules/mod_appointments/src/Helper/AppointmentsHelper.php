@@ -107,18 +107,27 @@ class AppointmentsHelper
             ->bind(':now', $now)
             ->order([$db->quoteName('b.start_utc'), $db->quoteName('b.id')])
             ->setLimit($limit);
-        $data = BookingData::fromApplication();
+
+        try {
+            [$data, $rows] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+                BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
+        } catch (\Throwable $e) {
+            // Without a usable server key the administrator's home page still opens, only without names.
+            $data = null;
+            $rows = $db->setQuery($query)->loadAssocList();
+        }
+
         $items = [];
 
-        foreach ($db->setQuery($query)->loadAssocList() as $row) {
+        foreach ($rows as $row) {
             // A name that cannot be decrypted is shown empty, like in the bookings list.
-            $opened = $data->openLenient($row);
+            $opened = $data?->openLenient($row);
             $items[] = [
                 'id' => (int) $row['id'],
                 'start_utc' => (string) $row['start_utc'],
                 'state' => (int) $row['state'],
                 'title' => (string) $row['eventtype_title'],
-                'name' => Digest::name($opened),
+                'name' => $opened === null ? '' : Digest::name($opened),
             ];
         }
 

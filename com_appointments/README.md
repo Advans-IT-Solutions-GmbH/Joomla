@@ -62,7 +62,7 @@ option, using only API features that every Close plan offers:
   The Note always says how the booking was assigned ("Assigned by") together with the e-mail address
   and telephone number the invitee used. The delivery table keeps the rule and the candidate Lead
   IDs (`match_rule`, `match_candidates`) and the ID of the review task (`task_id`). For an existing Lead it also keeps,
-  sealed with a key derived from the site secret for that booking (`changes`), the values of the existing Lead or
+  sealed with a key derived from the server key for that booking (`changes`), the values of the existing Lead or
   Contact that the form filled (empty → new), replaced or did not change (kept, or a differing e-mail address or
   telephone number not applied), each with the form value, for
   the Note and the review task. This is booking data; it is erased with the transfer record.
@@ -280,20 +280,21 @@ working unchanged. Without either, the profile's records block with `credential`
   never the key. An empty submit keeps the stored key, a new value replaces it, a checkbox deletes it.
   A refused save does not keep the key in the session or show it again; it is entered again.
 - **Encrypted at rest.** `#__appointments_close_credentials` holds per event type only a sodium
-  secretbox (XSalsa20-Poly1305) with a random nonce, keyed from the Joomla site secret for this
+  secretbox (XSalsa20-Poly1305) with a random nonce, keyed from the server key for this
   purpose and the event type. The options, the event type row, logs, messages, audit rows, the
   privacy export, CSV exports and the Close delivery records never contain the key. HTTP errors from
   Close are recorded as their status code only.
 - **Replacing a key** keeps already transferred records deliverable as long as the new key
   authenticates the same Close organisation. A key of another organisation blocks them with
   `organization_changed` before any personal data is sent.
-- **Changing the site secret** makes every stored key unreadable. The key lookup itself never
+- **Losing the server key** (see "Server key" below; on an installation without a key of its own,
+  changing the Joomla site secret) makes every stored key unreadable. The key lookup itself never
   throws: the tab shows that the key must be entered again, and new key lookups use the profile
   variable, if there is one, until then. This covers the API key only. The same secret also
   authenticates the existing Close delivery records and decrypts the stored bookings, so those
-  records stop with an integrity or decryption error after a secret change, and neither the profile
-  variable nor a re-entered key restores them. Do not change the site secret of an installation in
-  use (see "Signing keys" below).
+  records stop with an integrity or decryption error, and neither the profile variable nor a
+  re-entered key restores them. Changing the server key in **System checks** moves all of this to the
+  new key and loses nothing.
 - **Permission.** Only users with `core.admin` on the component see the tab and can set or delete a
   key, also when they may edit the event type otherwise. Deleting an event type deletes its key.
 - **Rights of the key.** A Close API key always carries all rights of the Close user it was created
@@ -870,7 +871,7 @@ the global settings.
 The JWT secret is operator configuration, not invitee credentials. Its option is write-only: the
 options page never shows the saved secret (it says only whether one is saved), an empty submit keeps
 it, a new value replaces it and a checkbox deletes it. It is stored as a sodium secretbox with a key
-derived from the site secret for this purpose ("sealed:v1:" in the component parameters); an update
+derived from the server key for this purpose ("sealed:v1:" in the component parameters); an update
 of the package seals a secret that an earlier version stored in clear, and a clear value keeps
 working until then. A clear secret so long that the options would no longer fit their database
 column (65535 bytes) once it is sealed stays as it is, and the update and every save of the options
@@ -1420,8 +1421,9 @@ right is locked and can lift the lock in the devices view. Not covered, stated p
    second factor. Administrative recovery needs neither a calendar grant nor team-group membership.
    Sign out and in again with password and second factor first: the key operations release the
    administrator's own key only from that authenticated session. Its secret is shown once.
-   Print it **twice together with the site secret** (`$secret` in `configuration.php`) and keep the
-   two printouts offline in separate places. The recovery key is never stored, and without it no
+   Print it **twice** and keep the two printouts offline in separate places, each together with a copy
+   of what the server key comes from: the key file, or `$secret` in `configuration.php` as long as the
+   installation has no key of its own (see "Server key"). The recovery key is never stored, and without it no
    calendar can be created.
 5. Create a calendar, name its owner (the owner gets the manage role) and grant access to users.
    The owner must belong to a configured internal team group.
@@ -1615,7 +1617,7 @@ possible with CalDAV clients.
   need them. The token feeds of the section "Calendar subscriptions" store only a keyed digest
   of their secret address (from 1.5.0; up to 1.4 it was stored in clear text, which let a copy of
   the database alone read every feed while the feeds were switched on). A row added or changed in
-  the database without the site secret grants nothing. A Super User without a grant sees calendar lists and the log, never
+  the database without the server key grants nothing. A Super User without a grant sees calendar lists and the log, never
   contents. Active accounts with `core.admin` on the component can edit settings, delete valid
   foreign or orphan calendars (with `core.delete`), revoke any grant and assign an owner.
   Grants, including self-grants and owner assignments, require a password-authenticated session
@@ -1629,13 +1631,13 @@ possible with CalDAV clients.
 - **Not protected:** anybody who executes code on the server, which includes a compromised
   extension, the hosting provider and anybody with access to the files: while a key holder's request
   runs, the calendar key is in memory, and such an attacker can also capture app passwords. A copy
-  of database **and** files together (the site secret is in `configuration.php`) reveals when
+  of database **and** files together (the server key is in the files) reveals when
   events take place and decrypts the personal fields of bookings, because both use server keys;
   the contents of calendar entries stay encrypted. Devices that never connect again. Booking mails to the team, which carry content and ICS as before.
-- **The site secret is recovery material.** Changing `$secret` in `configuration.php` invalidates
-  every app password, every server-side key and every encrypted booking field, and the recovery key
-  alone does not repair that; the way back is the old site secret. That is why it is printed with
-  the recovery key.
+- **The server key is recovery material.** Without it every app password, every server-side key and
+  every encrypted booking field is lost, and the recovery key alone does not repair that; the way back
+  is the key file from the backup, or the old `$secret` in `configuration.php` as long as the
+  installation has no key of its own. That is why a copy is kept with the recovery key.
 - **Password reset:** a reset by mail or a password set by an administrator gives a new key pair;
   the user's grants are suspended and the devices are blocked, each by its **When removed or
   blocked** setting. A manager grants again, or an
@@ -1774,7 +1776,7 @@ Each credential controls only that feed; rotating a host URL does not rotate its
 and vice versa. Rotation requires explicit confirmation and revokes the old URL immediately.
 
 The database stores only a keyed digest of each credential ("h1:" plus HMAC-SHA256 over the
-feed's scope, id and token, with a key derived from the site secret), never the URL itself, so a
+feed's scope, id and token, with a key derived from the server key), never the URL itself, so a
 digest copied to another feed opens nothing there. Therefore the view cannot show an existing
 URL: **Rotate credential** issues a new URL and shows it once, in that response only (no redirect,
 session or message stores it). Copy it into your calendar client's subscription settings right
@@ -2421,11 +2423,12 @@ the host) opens a notice that the appointment is already cancelled, with its dat
 a new booking and no form. The bookings table keeps that version for this purpose
 (`cancelled_version_utc`). Every other link that opens nothing (an older version, a tampered
 signature, an unknown id, an erased booking, a used erase link) answers 404 with one page of the
-component, «Link no longer valid»: «This link is not valid. After every change to an appointment,
-only the links in the latest email about it apply.», why that happens (rescheduled, cancelled or
-already used) and **Book a new appointment**. The page is the same for all of these cases and shows
-nothing of the appointment, so it does not reveal which case applies; the way to a new booking comes
-from the menu item of the address (`BackLink::again()`), never from the booking the link names. A
+component, «Link no longer valid»: «This link is no longer valid. This click has not changed anything
+about your appointment.», and how to go on: with the link in the most recent email about the
+appointment or by contacting the site. The page is the same for all of these cases and shows nothing
+of the appointment, so it does not reveal which case applies. It offers no new booking: whoever opens
+such a link usually still has an appointment. A site that wants to name its telephone number there
+overrides `COM_APPOINTMENTS_MANAGE_INVALID_HELP`. A
 form of such a link that is still open in another tab changes nothing and leads to the same page.
 
 The cancellation mail to the booking person offers only the erase link: an appointment that is
@@ -2505,7 +2508,8 @@ administrator, not to an ordinary event editor.
 
 **System checks** requires component options permission. It reports PHP/Joomla versions, the site
 time zone, configured mail transport, the public site URL for e-mail links (an error while
-neither it nor `live_site` is valid: no mail is sent and no booking taken), enabled bundled plugins, each routine's most recent enabled
+neither it nor `live_site` is valid: no mail is sent and no booking taken), the server key (see
+"Server key"), enabled bundled plugins, each routine's most recent enabled
 task and last run, invalid feed-credential counts and the oldest audit record. A configuration
 check is not a delivery test or a remote connectivity probe. Configure and monitor both Scheduler
 routines; a never-run task is explicitly shown as needing attention.
@@ -2674,19 +2678,61 @@ normalised or converted again. Correcting and saving restores the normal calenda
 8. Configure email templates, conference settings if required, calendar subscriptions and both
    Scheduler routines. Review **System checks** and the site's own privacy notice before publishing.
 
-## Signing keys
+## Server key
 
-`KeyProvider` derives component-purpose keys from the installation's Joomla site secret. Signed
-actions, anti-bot checks, keyed rate counters and conference room derivation use these keys without
-storing derived keys in the database, displaying them or logging them. Component updates do not
-change them. Booking changes invalidate action links through their revision; changing Joomla's
-site secret deliberately invalidates existing signatures and changes derived room identities.
-The independently random subscription credentials and optional operator JWT signing secret are
-different capabilities and have their own rotation/configuration paths. The database holds only
-a keyed digest of each subscription credential, so changing the site secret also invalidates every
-subscription URL; rotate each feed afterwards to issue a new one. The Close API keys stored per
-event type and the Jitsi JWT signing secret become unreadable too and have to be entered again (section
-"API key per booking page").
+Everything the component signs or encrypts (booking data, signed links, anti-bot checks, keyed rate
+counters, room names, feed credentials, Close API keys, the JWT signing secret and the server side of
+the internet calendars) uses keys that `KeyProvider` derives from one server key, one per purpose.
+
+**Where it comes from.** A new installation creates a random key of its own (32 bytes) in
+`administrator/components/com_appointments-data/server-key.php`. The file has mode 0600, is written
+atomically and read back, and answers a direct request with an empty page. The database holds only a
+random identifier of the key in use. The key never appears in the administrator, in a log or in an
+error message. An installation updated from 1.11 or earlier keeps deriving from the Joomla site secret
+(`$secret` in `configuration.php`) until an administrator sets up its own key; an update never does so
+by itself, and **System checks** recommends it. With a key of its own, the appointment data no longer
+depends on the site secret, so that one can be changed without losing anything.
+
+**Outside the web root.** Move the file to a folder the website can read and write, and name its
+complete path, which must end in `.php` (lower case), in `configuration.php`:
+
+```php
+public $appointments_key_file = '/home/account/keys/server-key.php';
+```
+
+**Backup, restore and moving the site.** Back up the key file together with the database. A complete
+backup of all files contains it, unless the file is kept outside the website: then back it up
+separately. If the file is missing, damaged, unreadable or belongs to another database, the
+administrator names the reason on every page of the component, the booking pages answer 503 and no mail
+goes out. The rest of the website keeps working. The component never creates a new key in that case and never
+falls back to the site secret: put the file back from the backup of the same time, and everything works
+again. Files set aside as `server-key-<time>.php` belong to an earlier installation whose key file was
+in the way of a new one.
+
+**Setting up or changing the key.** **System checks → Server key**, with `core.admin` on the component
+and a ticked confirmation. Make a backup of database and files first.
+
+1. **Set up own key** or **Change key** writes the new key to the file, then opens everything that is
+   encrypted or signed with the previous key, seals it with the new one, reads it back and compares every
+   booking with its state before, all in one database transaction. Any difference, unreadable value or
+   error takes everything back. No email, cancellation or Close transfer is triggered, and times,
+   status, sequence and modification date of the bookings stay as they are. A booking that arrives in
+   the meantime waits for a moment and is saved with the new key. While a Close transfer is running or
+   the options are being saved, the change refuses to start.
+2. Until **Finish change**, the previous key stays available for what could not be moved at once: the
+   secret addresses of token feeds, of which only a digest is stored. Each one moves when it is
+   fetched. Finishing checks that everything opens with the new key and removes the previous one. Feed
+   addresses nobody fetched in between have to be rotated afterwards.
+
+Links in emails already sent (reschedule, cancel, delete, remove a guest) stop working with step 1 and
+lead to the page «Link no longer valid». The next email about the appointment, for example the reminder,
+contains valid ones. Existing video rooms and their links stay the same.
+
+**Internet calendars.** Their data is also bound to the passwords of the users and cannot be sealed
+again by the server. If they are in use when the key is changed, they keep their previous key, which is
+then kept in the key file as well, so they too no longer depend on the site secret.
+
+**Uninstalling** removes the key file only together with the data.
 
 ## Uninstall
 
@@ -2705,8 +2751,9 @@ These readable exports do not contain the component configuration, calendar perm
 credentials, key wraps, or audit history and are not a system backup.
 
 For a complete recovery backup, capture the complete Joomla database and all Joomla files at the
-same point in time. Include `configuration.php` and preserve its original `$secret` exactly; the
-encrypted data cannot be recovered with a newly generated site secret. Keep the Internet calendar
+same point in time. Include the key file (see "Server key"), also when it is kept outside the website,
+and `configuration.php` with its original `$secret`; the encrypted data cannot be recovered with a
+newly generated key or secret. Keep the Internet calendar
 recovery key (shown only once) offline with the separately protected recovery material; it is not
 stored in Joomla. Restrict access to the backup because it contains personal data and secrets.
 
@@ -2830,6 +2877,7 @@ The authoritative list and order is [`tests/test.env`](tests/test.env):
 | List filters | Search tools of every administrator list: each filter narrows by exact row identity, permission scope of filters and their choices, paging and number per page, clearing, earlier flat links, refused forged values and the per-event-type drag order of booking fields |
 | Backend views | Shared HTTP rendering checks for every administrator view |
 | Installer messages | Shared install/update checks in en-GB, de-DE and fr-FR |
+| Server key | Key of a new installation, change of an existing one with bookings arriving meanwhile, failures, later changes, missing or wrong key file |
 | Uninstall | Component removal and table cleanup |
 
 `node com_appointments/tests/close-queue-layout.cjs` (from the repository root) renders the actual

@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 // Focused native plugin-event regressions, not a substitute for Core browser E2E.
 $privacyRequests = [];
 $staffUserId = 0;
@@ -55,7 +57,7 @@ try {
     $user = \Joomla\CMS\Factory::getContainer()->get(\Joomla\CMS\User\UserFactoryInterface::class)->loadUserById($staffUserId);
     $request = $newPrivacyFixture($address);
     $id = (int) $request->id;
-    $keys = new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) $application->get('secret'));
+    $keys = appointments_test_keys();
     $scope = new \Advans\Component\Appointments\Administrator\Service\PrivacyStaffCleanup($joomlaDb, $keys, $id);
     $privacyParams->set('teamcal_enabled', 1);
     $joomlaDb->setQuery('INSERT INTO #__appointments_user_keys'

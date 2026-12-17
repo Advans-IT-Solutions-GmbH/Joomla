@@ -279,8 +279,8 @@ class HtmlView extends BaseHtmlView
      * The page of a signed link that opens nothing: an earlier link of an appointment that was
      * rescheduled or cancelled since, a used erase link, a tampered link or an unknown appointment.
      * One page for all of them, still with status 404 and the same text, so it does not tell which
-     * applies (the privacy boundary of the signed pages). It explains that only the links of the
-     * newest mail apply and offers a new booking (BackLink::again(), from the address alone).
+     * applies (the privacy boundary of the signed pages). It names the link of the
+     * newest mail and the site operator as the way on, never a new booking: the appointment may stand.
      */
     private function displayInvalid()
     {
@@ -288,7 +288,6 @@ class HtmlView extends BaseHtmlView
         $app->setHeader('status', '404', true);
         $this->applyPageTitle('manage', Text::_('COM_APPOINTMENTS_MANAGE_INVALID_TITLE'));
         $this->useAppointmentsAssets(false);
-        $this->bookAgain = BackLink::again();
         $this->setLayout('invalid');
 
         return parent::display();

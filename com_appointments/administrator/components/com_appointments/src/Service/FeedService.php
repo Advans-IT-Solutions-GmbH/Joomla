@@ -13,7 +13,6 @@ use Advans\Component\Appointments\Administrator\Helper\FeedCalendar;
 use Advans\Component\Appointments\Administrator\Helper\FeedToken;
 use Advans\Component\Appointments\Administrator\Helper\IcsWriter;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
-use Joomla\CMS\Factory;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
 
@@ -28,8 +27,11 @@ defined('_JEXEC') or die;
  */
 final class FeedService
 {
-    /** Without keys, they are derived from the site secret of the running application. */
-    public function __construct(private DatabaseInterface $db, private ?KeyProvider $keys = null)
+    /**
+     * Without keys, those of the running application are used. `$former` are the keys an unfinished change
+     * of the server key replaced (ServerKey::former()); only download() needs them.
+     */
+    public function __construct(private DatabaseInterface $db, private ?KeyProvider $keys = null, private ?KeyProvider $former = null)
     {
     }
 
@@ -88,8 +90,25 @@ final class FeedService
         $validScope = in_array($scope, ['event', 'host'], true);
         $scope = $validScope ? $scope : 'event';
         $id = $validScope && $id > 0 ? $id : 0;
-        $credential = $this->credential($scope, $id);
-        $authenticated = FeedToken::verify($this->key(), $scope, $id, (string) ($credential['feed_token'] ?? ''), $token);
+        $this->db->transactionStart();
+
+        try {
+            // The key in use now, not when this request began: a retired one must not open a feed any more. The
+            // credential is read without a lock, so the order of the locks does not matter here.
+            $this->refreshKeys();
+            // The former key as well: a change can have started since this request began.
+            $this->former = ServerKey::latestFormer($this->db, $this->former);
+            $credential = $this->credential($scope, $id);
+            $stored = (string) ($credential['feed_token'] ?? '');
+            $authenticated = FeedToken::verify($this->key(), $scope, $id, $stored, $token);
+            $this->db->transactionCommit();
+        } catch (\Throwable $e) {
+            $this->db->transactionRollback();
+
+            throw $e;
+        }
+
+        $authenticated = $authenticated || $this->moveToActiveKey($scope, $id, $stored, $token);
 
         if (!$authenticated || !$validScope || $id === 0) {
             return null;
@@ -137,11 +156,19 @@ final class FeedService
         $column = $scope === 'event' ? 'id' : 'user_id';
         $db->transactionStart();
         try {
+            // Keeps a change of the server key out until the new address is stored. Lock order: hosts, state
+            // of the server key, event types.
+            if ($scope === 'event') {
+                $this->refreshKeys();
+            }
             $query = $this->query()->select($db->quoteName('feed_token'))
                 ->from($db->quoteName($table))->where($db->quoteName($column) . ' = ' . $id);
             $stored = $db->setQuery((string) $query . ' FOR UPDATE')->loadResult();
             if ($stored === null) {
                 throw new \DomainException('COM_APPOINTMENTS_FEEDS_ERROR_NOT_FOUND');
+            }
+            if ($scope === 'host') {
+                $this->refreshKeys();
             }
             $key = $this->key();
             $token = FeedToken::rotate($key, $scope, $id, (string) $stored);
@@ -225,8 +252,8 @@ final class FeedService
     {
         $db = $this->db;
         $query = $this->bookingQuery()->where($db->quoteName('b.id') . ' = ' . $id);
-        $row = $db->setQuery($query)->loadAssoc();
-        $row = $row ? $this->open($row) : null;
+        [$data, $row] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssoc()]);
+        $row = $row ? $data->openLenient($row) : null;
         if (!$row) {
             throw new \DomainException('COM_APPOINTMENTS_FEEDS_ERROR_NOT_FOUND', 404);
         }
@@ -246,6 +273,60 @@ final class FeedService
 
         return ['body' => $writer->attachment($row, $event, $stamp), 'method' => $writer->method($row),
             'filename' => 'appointment-' . $id . '.ics'];
+    }
+
+    /**
+     * While a change of the server key is not finished, an address that was issued under the former key is
+     * still accepted and its digest stored under the active key: only the caller knows the token, so the
+     * change itself cannot do that. Checked again under the locks: an address is not revived when the change was
+     * finished, or the address rotated, since this request began.
+     */
+    private function moveToActiveKey(string $scope, int $id, string $stored, string $token): bool
+    {
+        if ($this->former === null || $id === 0
+            || !FeedToken::verify($this->former->key(KeyProvider::PURPOSE_FEED_TOKEN), $scope, $id, $stored, $token)) {
+            return false;
+        }
+
+        $db = $this->db;
+        $table = $db->quoteName($scope === 'event' ? '#__appointments_eventtypes' : '#__appointments_hosts');
+        $row = $db->quoteName($scope === 'event' ? 'id' : 'user_id') . ' = ' . $id;
+        $db->transactionStart();
+
+        try {
+            $read = 'SELECT ' . $db->quoteName('feed_token') . ' FROM ' . $table . ' WHERE ' . $row . ' FOR UPDATE';
+
+            // Lock order as in rotate(): hosts, state of the server key, event types.
+            if ($scope === 'host') {
+                $stored = (string) $db->setQuery($read)->loadResult();
+            }
+
+            $this->refreshKeys();
+            $former = ServerKey::latestFormer($db, $this->former);
+
+            if ($scope === 'event') {
+                $stored = (string) $db->setQuery($read)->loadResult();
+            }
+
+            // Another fetch may have moved it in the meantime.
+            $valid = FeedToken::verify($this->key(), $scope, $id, $stored, $token);
+
+            if (!$valid && $former !== null && FeedToken::verify($former->key(KeyProvider::PURPOSE_FEED_TOKEN), $scope, $id, $stored, $token)) {
+                $query = $this->query()->update($table)
+                    ->set($db->quoteName('feed_token') . ' = ' . $db->quote(FeedToken::digest($this->key(), $scope, $id, $token)))
+                    ->where($row);
+                $db->setQuery($query)->execute();
+                $valid = true;
+            }
+
+            $db->transactionCommit();
+
+            return $valid;
+        } catch (\Throwable $e) {
+            $db->transactionRollback();
+
+            throw $e;
+        }
     }
 
     private function credential(string $scope, int $id): ?array
@@ -291,9 +372,11 @@ final class FeedService
             ->where($db->quoteName('b.start_utc') . ' < ' . $db->quote($end->format('Y-m-d H:i:s')))
             ->where('(' . $db->quoteName('b.state') . ' IN (0,1) OR (' . $db->quoteName('b.state') . ' = 2 AND '
                 . $db->quoteName('b.modified_utc') . ' >= ' . $db->quote($now->modify('-30 days')->format('Y-m-d H:i:s')) . '))');
-        $rows = $db->setQuery($query)->loadAssocList();
+        [$data, $rows] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
         $entries = [];
-        foreach (array_map([$this, 'open'], $rows) as $row) {
+        foreach ($rows as $row) {
+            // Personal fields are encrypted at rest; one that cannot be decrypted is left out of the entry.
+            $row = $data->openLenient($row);
             if ($row['start_utc'] >= $horizons[$row['eventtype_id']]) {
                 continue;
             }
@@ -303,12 +386,6 @@ final class FeedService
         }
 
         return $entries;
-    }
-
-    /** Personal fields are encrypted at rest; one that cannot be decrypted is left out of the entry. */
-    private function open(array $row): array
-    {
-        return BookingData::fromApplication()->openLenient($row);
     }
 
     private function bookingQuery()
@@ -321,9 +398,14 @@ final class FeedService
             ->from($db->quoteName('#__appointments_bookings', 'b'));
     }
 
+    private function refreshKeys(): void
+    {
+        $this->keys = ServerKey::latest($this->db, $this->keys ?? KeyProvider::fromApplication(), KeyProvider::PURPOSE_FEED_TOKEN);
+    }
+
     private function key(): string
     {
-        $this->keys ??= new KeyProvider((string) Factory::getApplication()->get('secret', ''));
+        $this->keys ??= KeyProvider::fromApplication();
 
         return $this->keys->key(KeyProvider::PURPOSE_FEED_TOKEN);
     }

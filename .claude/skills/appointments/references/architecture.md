@@ -132,7 +132,10 @@ engine is where the bugs will be, and it has to be testable in isolation.
 | `ScheduleResolver` | Turn a weekly schedule plus date-specific overrides into concrete windows for a date range, in the schedule's time zone, applying DST correctly. |
 | `BookingGuard` | Re-validate a slot at submission time inside the locked transaction: still in the future, still within the horizon and the minimum notice, no overlap with another booking of any event type of the same host once buffers are applied, still within the daily and weekly caps. See "Concurrency". |
 | `IcsWriter` | Build RFC 5545 output for a booking and for a feed. See `references/calendar-and-ics.md`. |
-| `KeyProvider` | Derive one signing key per purpose from the Joomla site secret. See `references/data-model.md`, section "Signing keys". |
+| `KeyProvider` | Derive one key per purpose from the server key. See `references/data-model.md`, section "Server key". |
+| `ServerKeyFile` | Read and write the key file: random keys under random identifiers, mode 0600, atomic, read back. A damaged or unreadable file never looks absent. |
+| `Service\ServerKey` | Decide which key is in use (file plus `#__appointments_server_key`) and refuse every state that does not fit. `refresh()` after a lock that may have waited for a change. |
+| `Service\ServerKeyChange` | Move all data to a new key in one transaction, and finish the transition. Only an administrator starts it. |
 | `FeedToken` | Create, verify and rotate the per-feed token; stores only its keyed digest, constant-time comparison. |
 | `SignedLink` | Create and verify the reschedule, cancel and erasure links. The action is part of the signature, so a cancel link is rejected for an erasure. |
 | `MailComposer` | Render a template with booking placeholders, in the recipient's language, and attach the ICS. |
@@ -195,7 +198,7 @@ simultaneous submissions for two overlapping slots of one host, across two event
 - Every state-changing request validates `Session::checkToken()`. The public booking form included.
 - The reschedule, cancel **and erasure** links carry an HMAC over booking id, action and the
   booking's current `modified` timestamp, keyed by `KeyProvider` (see `references/data-model.md`,
-  section "Signing keys"). All three actions use the same contract, so the deletion link is never
+  section "Server key"). All three actions use the same contract, so the deletion link is never
   built with a separate or weaker mechanism. Changing the booking invalidates older links
   automatically, and a link for one action is rejected for another.
 - Feed URLs carry a 32-byte random token, compared in constant time, rotatable per feed from the

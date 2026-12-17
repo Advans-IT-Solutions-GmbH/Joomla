@@ -164,8 +164,8 @@ try {
     $outsider = new AppointmentsHttp('http://localhost', 'lifecycle-used-link');
     $html = $outsider->request($reschedule);
     $check($outsider->status === 404, 'Used reschedule signature is rejected');
-    // Audit 18.11.2026, B7: the link of the mail before the reschedule opens a page that explains
-    // what happened and offers a new booking, not a bare error page. Still 404, still nothing of the
+    // Audit 18.11.2026, B7: the link of the mail before the reschedule opens a page that says
+    // how to go on, not a bare error page. It offers no new booking, because the appointment stands. Still 404, still nothing of the
     // appointment: no title, date, address or form.
     $invalidPage = static function (string $html): array {
         $document = new DOMDocument();
@@ -181,11 +181,11 @@ try {
     };
     $stale = $invalidPage($html);
     $eventTitle = (string) $fixture->db->query("SELECT title FROM {$fixture->prefix}appointments_eventtypes WHERE id={$event}")->fetch_row()[0];
-    $check(str_contains($stale['text'], 'This link is not valid.') && str_contains($stale['text'], 'most recent email')
-        && $stale['heading'] === 'Link no longer valid' && $stale['again'] !== ''
-        && !str_contains($html, $eventTitle) && !str_contains($html, 'invitee@example.test') && !str_contains($html, 'com-appointments-summary')
+    $check(str_contains($stale['text'], 'This link is no longer valid. This click has not changed anything about your appointment.') && str_contains($stale['text'], 'most recent email')
+        && $stale['heading'] === 'Link no longer valid' && $stale['again'] === ''
+        && str_contains($stale['text'], 'or contact us.') && !str_contains($html, $eventTitle) && !str_contains($html, 'invitee@example.test') && !str_contains($html, 'com-appointments-summary')
         && !str_contains($html, 'booking.manage') && !str_contains($html, 'name="start"'),
-        'The link of the mail before a reschedule explains that it no longer applies and offers a new booking, without the appointment');
+        'The link of the mail before a reschedule says that it no longer applies and how to go on, without the appointment and without offering a second booking');
     $html = $outsider->request($cancel);
     $check($outsider->status === 404 && $invalidPage($html)['text'] === $stale['text'], 'Pre-reschedule cancel link is also invalidated, with the same page');
     $unknownPage = $invalidPage($outsider->request($fixture->link(['id' => 2147483001, 'modified_utc' => $moved['modified_utc']], 'reschedule')));
@@ -398,7 +398,7 @@ try {
     foreach (['an older cancel link' => $cancel, 'the erase link of the cancelled version' => $erasePrevious,
         'a tampered link' => $tampered, 'an unknown appointment' => $unknown] as $label => $link) {
         $html = $outsider->request($link);
-        $check($outsider->status === 404 && str_contains($html, 'This link is not valid.')
+        $check($outsider->status === 404 && str_contains($html, 'This link is no longer valid. This click has not changed anything about your appointment.')
             && !str_contains($html, 'already been cancelled') && !str_contains($html, '/var/www') && stripos($html, 'stack trace') === false,
             'The refusal of ' . $label . ' is a friendly 404 without technical details');
     }

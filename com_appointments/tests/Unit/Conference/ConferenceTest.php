@@ -100,6 +100,28 @@ final class ConferenceTest extends TestCase
         $provider->destroyMeeting($first->roomIdentifier);
     }
 
+    public function testAnExistingRoomKeepsItsLinksUnderAnotherServerKey(): void
+    {
+        $config = ['auth' => 'jwt', 'jwt_secret' => 'signing-test-secret-of-32-bytes!', 'jwt_app_id' => 'appointments', 'jwt_audience' => 'jitsi',
+            'jwt_issuer' => 'appointments', 'jwt_subject' => 'meet.example.com'];
+        $first = $this->jitsi($config)->createMeeting($this->request());
+        $other = $this->jitsi($config, 'different-key');
+        self::assertNotSame($first->joinUrl, $other->createMeeting($this->request())->joinUrl);
+        $existing = $other->existingMeeting($this->request(), $first->roomIdentifier);
+        self::assertSame($first->roomIdentifier, $existing->roomIdentifier);
+        self::assertSame($first->joinUrl, $existing->joinUrl);
+        self::assertSame($first->hostUrl, $existing->hostUrl);
+
+        foreach (['', '../room', 'room/other', "room\n", 'room?jwt=x'] as $invalid) {
+            try {
+                $other->existingMeeting($this->request(), $invalid);
+                self::fail('Accepted the room name ' . json_encode($invalid));
+            } catch (ConferenceException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
     public function testCustomRoomPatternAndPurposeSeparatedKey(): void
     {
         $keys = new KeyProvider('test-site-key');

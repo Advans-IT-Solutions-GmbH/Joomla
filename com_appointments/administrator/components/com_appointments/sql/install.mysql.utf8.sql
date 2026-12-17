@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS `#__appointments_hosts` (
 -- means the component default applies.
 --
 -- `feed_token` has no default on purpose. It holds a keyed digest ("h1:" plus
--- HMAC-SHA256 in hex over scope, id and token, key derived from the site secret) of a bearer credential
+-- HMAC-SHA256 in hex over scope, id and token, key derived from the server key) of a bearer credential
 -- of 32 random bytes, never the credential itself (FeedToken), and a
 -- default of '' would hand an empty one to the first row inserted by a code
 -- path that forgot to generate it; the unique index would only catch the
@@ -430,7 +430,7 @@ CREATE TABLE IF NOT EXISTS `#__appointments_ratelimit` (
 -- ciphertext under the calendar key of `key_version` (enc_scheme 1) or a sealed
 -- box to the calendar's public key (enc_scheme 2, written by the booking flow,
 -- which holds no user key). The time skeleton in `timing` is encrypted with a
--- server key derived from the Joomla site secret, so the server can compute busy
+-- server key that is not in the database, so the server can compute busy
 -- times for the booking page while a database copy alone shows no times.
 --
 -- `row_mac` is an HMAC with a server key over the security-relevant fields of the
@@ -804,4 +804,19 @@ CREATE TABLE IF NOT EXISTS `#__appointments_privacy_review` (
     UNIQUE KEY `idx_privacy_review_entry` (`request_id`, `calendar_id`, `uri`),
     KEY `idx_privacy_review_calendar` (`calendar_id`),
     FOREIGN KEY (`calendar_id`) REFERENCES `#__appointments_calendars` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Which key of the key file the data is sealed with (ServerKey): identifiers only, never a key.
+-- `active` is in use, `former` is the one an unfinished change replaced, `team` the one the internet
+-- calendars keep. No row: the component derives its keys from the Joomla site secret, as up to 1.11.
+-- Created by script.php on an update as well.
+--
+CREATE TABLE IF NOT EXISTS `#__appointments_server_key` (
+    `id` TINYINT UNSIGNED NOT NULL,
+    `active` CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    `former` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    `team` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    `changed_utc` DATETIME NOT NULL,
+    PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

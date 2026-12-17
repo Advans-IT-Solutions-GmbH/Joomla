@@ -10,10 +10,12 @@ namespace Advans\Component\Appointments\Administrator\Field;
 
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\FormField;
 use Joomla\CMS\Language\Text;
+use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
 
 defined('_JEXEC') or die;
@@ -23,7 +25,7 @@ defined('_JEXEC') or die;
  * status of the stored secret, like the Close API key of an event type (ClosekeyField). The stored
  * secret is never rendered. An empty submit keeps it, a new value replaces it, the checkbox deletes
  * it. filter() turns the submitted value into the value to store, sealed with a key derived from the
- * site secret (OptionSecretCipher); the delete checkbox is no form field, so it is never stored. The
+ * server key (OptionSecretCipher); the delete checkbox is no form field, so it is never stored. The
  * field name contains "secret", so Joomla's debug console redacts the submitted value as well.
  */
 class JwtsecretField extends FormField
@@ -38,6 +40,12 @@ class JwtsecretField extends FormField
 
     /** Bytes kept free in the parameter column for what the filters of the other options may add. */
     private const RESERVE = 1024;
+
+    /** Seconds a save waits for a change of the server key. */
+    private const WAIT = 10;
+
+    /** Whether a change of the server key kept filter() from reading and sealing the secret. */
+    private static bool $busy = false;
 
     protected function getInput()
     {
@@ -70,27 +78,39 @@ class JwtsecretField extends FormField
     /**
      * The value to store for the submitted form (OptionSecretCipher::store()): the checkbox deletes, a
      * new value replaces, an empty submit keeps. A new value that cannot be sealed (too long, or a site
-     * without site secret, never on a working Joomla site) keeps the stored value and tells the operator.
+     * without a usable server key, never on a working Joomla site) keeps the stored value and tells the operator.
      * So does a sealed value with which the submitted options would no longer fit their database
      * column (OptionSecretCipher::choose()): a long clear secret from before sealing grows when the
      * empty submit seals it, and the database would refuse the save or cut the parameters off. When
      * the options would not fit with the stored value either, the new one is kept if they fit with
      * it; a save that fits in no way is refused by validate().
+     *
+     * Joomla stores the result later in this request. The lock keeps a change of the server key out
+     * until then, so the options are never stored with a value under a key that was just replaced; the
+     * stored value is read again under it. Without the lock validate() refuses the save.
      */
     public function filter($value, $group = null, ?Registry $input = null)
     {
-        $stored = self::stored();
+        $db = Factory::getContainer()->get(DatabaseInterface::class);
+        self::$busy = !ServerKey::hold($db, self::WAIT);
+
+        if (self::$busy) {
+            return self::stored();
+        }
+
+        $stored = self::latest($db);
         $delete = (string) ($input?->get(self::DELETE, '') ?? '') === '1';
 
         if ($delete) {
             return '';
         }
 
-        $cipher = self::cipher();
-
         try {
+            ServerKey::refresh($db);
+            $cipher = self::cipher();
+
             if ($cipher === null) {
-                throw new \InvalidArgumentException('No site secret to seal the option with.');
+                throw new \InvalidArgumentException('No server key to seal the option with.');
             }
 
             $sealed = $cipher->store(self::OPTION, is_string($value) ? $value : '', false, $stored);
@@ -118,6 +138,10 @@ class JwtsecretField extends FormField
      */
     public function validate($value, $group = null, ?Registry $input = null)
     {
+        if (self::$busy) {
+            return new \UnexpectedValueException(Text::_('COM_APPOINTMENTS_SERVER_KEY_ERROR_BUSY'));
+        }
+
         $valid = parent::validate($value, $group, $input);
 
         if ($valid === true && !OptionSecretCipher::fits(self::parameters($input, is_string($value) ? $value : ''))) {
@@ -149,10 +173,20 @@ class JwtsecretField extends FormField
         return (string) ComponentHelper::getParams('com_appointments')->get(self::OPTION, '');
     }
 
+    /** The stored value as it is now, not as it was when this request began. */
+    private static function latest(DatabaseInterface $db): string
+    {
+        $params = json_decode((string) $db->setQuery('SELECT ' . $db->quoteName('params') . ' FROM ' . $db->quoteName('#__extensions')
+            . ' WHERE ' . $db->quoteName('type') . ' = ' . $db->quote('component') . ' AND ' . $db->quoteName('element') . ' = '
+            . $db->quote('com_appointments'))->loadResult(), true);
+
+        return \is_array($params) ? (string) ($params[self::OPTION] ?? '') : self::stored();
+    }
+
     private static function cipher(): ?OptionSecretCipher
     {
         try {
-            return new OptionSecretCipher(new KeyProvider((string) Factory::getApplication()->get('secret', '')));
+            return new OptionSecretCipher(KeyProvider::fromApplication());
         } catch (\Throwable $e) {
             return null;
         }

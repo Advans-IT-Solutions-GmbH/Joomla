@@ -15,11 +15,11 @@ defined('_JEXEC') or die;
  * Seals the Close API key of one event type for storage.
  *
  * The value is a sodium secretbox (XSalsa20-Poly1305) with a random nonce per
- * value. Its key is derived from the Joomla site secret for this purpose and
+ * value. Its key is derived from the server key for this purpose and
  * then for the event type, so a sealed value cannot be moved to another event
  * type. The database never holds the key in clear.
  *
- * Opening never throws: a changed site secret, a moved, truncated or forged
+ * Opening never throws: another server key, a moved, truncated or forged
  * value all read as "no usable key". The operator then enters the key again.
  *
  * Pure: no Joomla service, no database, testable without a Joomla bootstrap.
@@ -33,12 +33,9 @@ final class CloseKeyCipher
 
     private string $key;
 
-    /**
-     * @throws \InvalidArgumentException When the installation has no site secret.
-     */
-    public function __construct(string $siteSecret)
+    public function __construct(KeyProvider $keys)
     {
-        $this->key = (new KeyProvider($siteSecret))->key(KeyProvider::PURPOSE_CLOSE_API_KEY);
+        $this->key = $keys->key(KeyProvider::PURPOSE_CLOSE_API_KEY);
     }
 
     /**
@@ -83,7 +80,7 @@ final class CloseKeyCipher
     }
 
     /**
-     * The stored key, or null when the value cannot be opened with this site secret for this event type.
+     * The stored key, or null when the value cannot be opened with this server key for this event type.
      */
     public function open(int $eventType, string $sealed): ?string
     {

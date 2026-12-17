@@ -128,7 +128,7 @@ class CalendarsController extends BaseController
 
     /**
      * Delete a calendar whose row no longer verifies (for example after the
-     * site secret changed): core.admin and core.delete, confirmed. Such a
+     * server key changed): core.admin and core.delete, confirmed. Such a
      * calendar cannot be edited, so it has no edit id; this path accepts only
      * calendars that fail their check, every other deletion goes through the
      * edit page.

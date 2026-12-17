@@ -17,6 +17,7 @@ use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\Team\AuditEvent;
 use Advans\Component\Appointments\Administrator\Helper\Team\CipherSuite;
 use Advans\Component\Appointments\Administrator\Helper\UtcTimestamp;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Log\Log;
 
 defined('_JEXEC') or die;
@@ -1027,6 +1028,9 @@ final class BookingCalendarBridge implements BookingCalendarBridgeInterface
     private function booking(int $bookingId, bool $lock = false): ?array
     {
         $db = $this->services->db();
+        // A worker may run through a change of the server key. Asked before the booking is locked; the keys of the
+        // internet calendars stay those of the service.
+        $keys = ServerKey::latest($db, $this->services->keyProvider(), KeyProvider::PURPOSE_BOOKING_DATA);
         $query = $this->query()->select($db->quoteName(array_merge(['id', 'eventtype_id', 'host_user_id', 'sequence', 'state',
             'start_utc', 'end_utc', 'modified_utc', 'anonymised_utc'], BookingData::readColumns())))
             ->from($db->quoteName('#__appointments_bookings'))
@@ -1034,7 +1038,7 @@ final class BookingCalendarBridge implements BookingCalendarBridgeInterface
         $row = $db->setQuery((string) $query . ($lock ? ' FOR UPDATE' : ''))->loadAssoc() ?: null;
 
         // Personal fields are encrypted at rest; one that cannot be decrypted is left out of the copy.
-        return $row === null ? null : BookingData::forToken($this->services->keyProvider(),
+        return $row === null ? null : BookingData::forToken($keys,
             (string) $this->services->params()->get(BookingData::MIGRATION_OPTION, ''))->openLenient($row);
     }
 

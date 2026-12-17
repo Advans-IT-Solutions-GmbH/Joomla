@@ -83,6 +83,9 @@ final class ConferenceService
 
     private ?BookingData $bookingData = null;
 
+    /** The keys $bookingData was built with: a change of the server key replaces them (ServerKey::refresh()). */
+    private ?KeyProvider $bookingDataKeys = null;
+
     public const OPTION_KEYS = [
         'conference_provider',
         'conference_allow_outbound',
@@ -323,11 +326,10 @@ final class ConferenceService
             }
 
             $result = (new JitsiProvider($this->keyProvider(), $this->jitsiConfig($event)))
-                ->createMeeting($this->request($current, $event));
+                ->existingMeeting($this->request($current, $event), (string) $current['conference_room']);
 
-            if (!hash_equals($current['conference_room'], $result->roomIdentifier)
-                || !hash_equals($current['conference_url'], $result->joinUrl)
-            ) {
+            // The stored link is sealed with the server key, so it vouches for the room name next to it.
+            if (!hash_equals((string) $current['conference_url'], $result->joinUrl)) {
                 return null;
             }
 
@@ -440,8 +442,10 @@ final class ConferenceService
     /**
      * The JWT signing secret, stored sealed (OptionSecretCipher). A clear value from before sealing is
      * used as it is until the update or the next save seals it. A sealed value that cannot be opened
-     * (changed site secret) or an installation without site secret yields an empty secret, which the
-     * Jitsi provider refuses as a configuration error, never a token signed with the wrong key.
+     * (another server key) or an installation without a usable key yields an empty secret, which the
+     * Jitsi provider refuses as a configuration error, never a token signed with the wrong key. The options
+     * of a request that was running during a change of the server key, or from Joomla's cache, can still be sealed
+     * with a former one: then the stored option is read.
      */
     private function jwtSecret(): string
     {
@@ -452,7 +456,21 @@ final class ConferenceService
         }
 
         try {
-            return (new OptionSecretCipher($this->keyProvider()))->reveal('conference_jitsi_jwt_secret', $stored);
+            $secret = (new OptionSecretCipher($this->keyProvider()))->open('conference_jitsi_jwt_secret', $stored);
+
+            if ($secret === null && $this->keys === null) {
+                $params = json_decode((string) $this->db->setQuery('SELECT ' . $this->db->quoteName('params') . ' FROM '
+                    . $this->db->quoteName('#__extensions') . ' WHERE ' . $this->db->quoteName('type') . ' = ' . $this->db->quote('component')
+                    . ' AND ' . $this->db->quoteName('element') . ' = ' . $this->db->quote('com_appointments'))->loadResult(), true);
+                $stored = (string) ($params['conference_jitsi_jwt_secret'] ?? '');
+                $secret = (new OptionSecretCipher($this->keyProvider()))->open('conference_jitsi_jwt_secret', $stored);
+
+                if ($secret === null && ($former = ServerKey::fromApplication($this->db)->former()) !== null) {
+                    $secret = (new OptionSecretCipher($former))->open('conference_jitsi_jwt_secret', $stored);
+                }
+            }
+
+            return $secret ?? '';
         } catch (\Throwable $e) {
             return '';
         }
@@ -460,7 +478,8 @@ final class ConferenceService
 
     private function keyProvider(): KeyProvider
     {
-        return $this->keys ??= new KeyProvider((string) Factory::getApplication()->get('secret', ''));
+        // Not kept: a change of the server key replaces the provider of the application.
+        return $this->keys ?? KeyProvider::fromApplication();
     }
 
     private function overrides(array $event): array
@@ -525,22 +544,39 @@ final class ConferenceService
         )->loadResult()) {
             throw new \RuntimeException('Conference host lock is unavailable.');
         }
+
+        // This lock may have waited for a change of the server key.
+        if ($this->keys === null) {
+            ServerKey::refresh($this->db);
+        }
     }
 
     private function booking(int $id, bool $lock): ?array
     {
-        $row = $this->db->setQuery(
-            'SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings')
-            . ' WHERE ' . $this->db->quoteName('id') . ' = ' . $id . ($lock ? ' FOR UPDATE' : '')
-        )->loadAssoc() ?: null;
+        $read = function () use ($id, $lock): ?array {
+            $row = $this->db->setQuery(
+                'SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings')
+                . ' WHERE ' . $this->db->quoteName('id') . ' = ' . $id . ($lock ? ' FOR UPDATE' : '')
+            )->loadAssoc() ?: null;
 
-        // Personal fields are encrypted at rest; a field that cannot be opened is blank.
-        return $row === null ? null : $this->bookingData()->openLenient($row);
+            // Personal fields are encrypted at rest; a field that cannot be opened is blank.
+            return $row === null ? null : $this->bookingData()->openLenient($row);
+        };
+
+        // With a lock, lockHost() has chosen the provider before.
+        return $lock || $this->keys !== null ? $read() : ServerKey::reading($this->db, $read);
     }
 
     private function bookingData(): BookingData
     {
-        return $this->bookingData ??= BookingData::forToken($this->keyProvider(), (string) $this->params->get(BookingData::MIGRATION_OPTION, ''));
+        $keys = $this->keyProvider();
+
+        if ($this->bookingData === null || $this->bookingDataKeys !== $keys) {
+            $this->bookingData = BookingData::forToken($keys, (string) $this->params->get(BookingData::MIGRATION_OPTION, ''));
+            $this->bookingDataKeys = $keys;
+        }
+
+        return $this->bookingData;
     }
 
     private function event(int $id): ?array

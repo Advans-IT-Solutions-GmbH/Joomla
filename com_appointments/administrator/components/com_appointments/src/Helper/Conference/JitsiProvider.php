@@ -93,7 +93,24 @@ final class JitsiProvider implements ConferenceProviderInterface
 
     public function createMeeting(MeetingRequest $request): MeetingResult
     {
-        $room = $this->rooms->forMeeting($request);
+        return $this->links($request, $this->rooms->forMeeting($request));
+    }
+
+    /**
+     * The links of a room that exists already. Its name is taken as stored instead of being derived again,
+     * so the host link survives a change of the server key. The caller checks the stored join link.
+     */
+    public function existingMeeting(MeetingRequest $request, string $room): MeetingResult
+    {
+        if (!preg_match('/\A[A-Za-z0-9_-]{1,255}\z/D', $room)) {
+            throw new ConferenceException('configuration');
+        }
+
+        return $this->links($request, $room);
+    }
+
+    private function links(MeetingRequest $request, string $room): MeetingResult
+    {
         $url = $this->baseUrl . '/' . rawurlencode($room);
 
         if ($this->config['auth'] === 'none') {

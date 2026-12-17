@@ -40,6 +40,13 @@ final class OptionSecretCipherTest extends TestCase
         $this->assertNotSame($sealed, $this->cipher()->seal(self::OPTION, self::SECRET), 'Every seal uses a fresh nonce');
     }
 
+    public function testASecretThatLooksSealedIsSealedLikeAnyOther(): void
+    {
+        $secret = 'sealed:v1:' . self::SECRET;
+
+        $this->assertSame($secret, $this->cipher()->open(self::OPTION, $this->cipher()->box(self::OPTION, $secret)));
+    }
+
     public function testAValueOfAnotherSiteSecretOrOptionOrAForgeryOpensToNothing(): void
     {
         $sealed = $this->cipher()->seal(self::OPTION, self::SECRET);

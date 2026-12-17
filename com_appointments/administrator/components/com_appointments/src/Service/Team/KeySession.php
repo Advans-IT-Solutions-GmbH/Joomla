@@ -135,12 +135,12 @@ final class KeySession implements KeySessionInterface
             }
 
             // Reset already (grants given again since then wait for a key), or a
-            // row that fails its MAC (after a change of the site secret every row
+            // row that fails its MAC (after a loss of the server key every row
             // does): suspend and clean up, but never destroy key material.
             if ($status === 'reset' || $status === 'tampered') {
                 $this->forgetIfOwnedBy($userId);
 
-                // A changed site secret makes every row fail: suspending would
+                // A changed server key makes every row fail: suspending would
                 // re-sign the grants under the wrong secret. Log only, so the old
                 // secret can still be restored with everything intact.
                 if ($status === 'tampered' && $keys->siteSecretSuspect()) {

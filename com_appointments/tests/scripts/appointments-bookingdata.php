@@ -3,9 +3,11 @@
 /**
  * Test helper only: the personal fields of bookings are encrypted at rest
  * (team-calendars.md, 5.10). Suites that read a booking row directly from the
- * database open it with the installation's own BookingData class and the site
- * secret of the test container. Never shipped, never used outside the tests.
+ * database open it with the installation's own BookingData class and the server
+ * key of the test container. Never shipped, never used outside the tests.
  */
+
+require_once __DIR__ . '/appointments-serverkey.php';
 
 defined('_JEXEC') || define('_JEXEC', 1);
 require_once __DIR__ . '/appointments-environment.php';
@@ -25,14 +27,13 @@ require_once $appointmentsHelper . 'BookingData.php';
  */
 function appointments_open_booking(?array $row): ?array
 {
-    static $data = null;
-
     if ($row === null) {
         return null;
     }
 
-    $data ??= new \Advans\Component\Appointments\Administrator\Helper\BookingData(
-        new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) (new JConfig())->secret)
+    // Not kept: a suite may change the server key.
+    $data = new \Advans\Component\Appointments\Administrator\Helper\BookingData(
+        appointments_test_keys()
     );
 
     return $data->open($row);
@@ -48,7 +49,7 @@ function appointments_open_booking(?array $row): ?array
 function appointments_seal_booking(array $stored, array $fields): array
 {
     $data = new \Advans\Component\Appointments\Administrator\Helper\BookingData(
-        new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) (new JConfig())->secret)
+        appointments_test_keys()
     );
 
     $context = array_intersect_key($stored, array_flip(['id', 'eventtype_id', 'host_user_id', 'uid', 'created_utc']));

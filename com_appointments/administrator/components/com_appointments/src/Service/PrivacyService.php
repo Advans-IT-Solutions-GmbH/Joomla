@@ -11,7 +11,6 @@ namespace Advans\Component\Appointments\Administrator\Service;
 use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\PrivacyAddress;
-use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Registry\Registry;
@@ -127,8 +126,7 @@ final class PrivacyService
                 . $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
             ->where($db->quoteName('b.id') . ' IN (' . implode(',', array_map('intval', $ids)) . ')')
             ->order($db->quoteName('b.id') . ' ASC');
-        $data = BookingData::fromApplication();
-        $stored = $db->setQuery($query)->loadAssocList();
+        [$data, $stored] = ServerKey::reading($db, static fn (): array => [BookingData::fromApplication(), $db->setQuery($query)->loadAssocList()]);
 
         // Opened one row at a time: the sealed row is released before the next one is opened, so a
         // batch never holds its ciphertext and all its opened rows (with their origins) at once.
@@ -180,7 +178,7 @@ final class PrivacyService
 
     private function records(): BookingRecords
     {
-        return new BookingRecords($this->db, new KeyProvider((string) Factory::getApplication()->get('secret', '')));
+        return new BookingRecords($this->db, KeyProvider::fromApplication());
     }
 
     /** Whether the address has any booking, as invitee or as additional guest. */
@@ -211,7 +209,13 @@ final class PrivacyService
         return array_column($db->setQuery($query)->loadAssocList(), 'label', 'id');
     }
 
+    /** A change of the server key waits until the removal is over: it would rename the references of open cleanup. */
     public function remove(string $address, \DateTimeImmutable $now, int $requestId = 0): array
+    {
+        return ServerKey::holding($this->db, PrivacyCleanup::WAIT, fn (): array => $this->removeHeld($address, $now, $requestId));
+    }
+
+    private function removeHeld(string $address, \DateTimeImmutable $now, int $requestId): array
     {
         $mode = (string) $this->params->get('erase_mode', 'anonymise');
         if (!in_array($mode, ['anonymise', 'delete'], true)) {
@@ -224,7 +228,7 @@ final class PrivacyService
             throw new \RuntimeException('Appointment removal is blocked by the configured legal reason.');
         }
         $cleanup = $requestId > 0 ? new PrivacyCleanup($this->db,
-            new KeyProvider((string) Factory::getApplication()->get('secret', '')), $requestId, $address) : null;
+            KeyProvider::fromApplication(), $requestId, $address) : null;
         $cleanup?->retry($address);
         // A guest address is removed from the guest list only; the other person's booking stays.
         // Collected first, because each removal changes the rows the generator pages through.

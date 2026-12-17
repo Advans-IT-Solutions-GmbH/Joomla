@@ -8,7 +8,9 @@
 
 namespace Advans\Plugin\System\AppointmentsDav\Extension;
 
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
+use Joomla\CMS\Component\ComponentHelper;
 use Advans\Plugin\System\AppointmentsDav\Dav\DavRequestHandler;
 use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\Event\SubscriberInterface;
@@ -45,7 +47,16 @@ final class AppointmentsDav extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $services = TeamServices::fromApplication();
+        if ((int) ComponentHelper::getParams('com_appointments')->get('teamcal_enabled', 0) !== 1) {
+            return;
+        }
+
+        try {
+            $services = TeamServices::fromApplication();
+        } catch (ServerKeyException $e) {
+            // Runs on every page: an unusable server key closes the calendars, never the whole website.
+            return;
+        }
 
         if (!$services->enabled()) {
             return;
@@ -69,6 +80,10 @@ final class AppointmentsDav extends CMSPlugin implements SubscriberInterface
      */
     public function onAfterRoute(): void
     {
+        if ((int) ComponentHelper::getParams('com_appointments')->get('teamcal_enabled', 0) !== 1) {
+            return;
+        }
+
         try {
             $services = TeamServices::fromApplication();
 

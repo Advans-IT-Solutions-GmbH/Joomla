@@ -25,6 +25,8 @@ use Advans\Component\Appointments\Administrator\Service\Team\CleanupService;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamMailer;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 return static function (TeamSuite $suite): void {
     $p = $suite->prefix;
     $db = $suite->db;
@@ -252,7 +254,7 @@ return static function (TeamSuite $suite): void {
         };
         $services = new TeamServices(
             \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class),
-            new KeyProvider($config->secret),
+            appointments_test_keys(),
             new \Joomla\Registry\Registry(array_replace($params, ['teamcal_enabled' => 1])),
             $clock
         );
@@ -588,7 +590,7 @@ return static function (TeamSuite $suite): void {
                 'database' => $config->db, 'prefix' => $config->dbprefix,
             ]);
             $concurrent = new TeamServices(
-                $other, new KeyProvider($config->secret),
+                $other, appointments_test_keys(),
                 new \Joomla\Registry\Registry(array_replace($params, ['teamcal_enabled' => 1])), $clock
             );
             $connection = $services->db();

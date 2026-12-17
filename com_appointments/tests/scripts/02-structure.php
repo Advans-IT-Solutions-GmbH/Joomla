@@ -46,6 +46,7 @@ class StructureTest
         'appointments_auth_failures',
         'appointments_eventtype_calendars',
         'appointments_copy_restore',
+        'appointments_server_key',
         'appointments_privacy_scope',
         'appointments_privacy_review',
     ];

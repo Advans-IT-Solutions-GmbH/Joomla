@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 require_once __DIR__ . '/appointments-http.php';
 require_once __DIR__ . '/appointments-environment.php';
 require_once appointments_test_root() . '/configuration.php';
@@ -90,7 +92,7 @@ final class AppointmentsFixture
     public function link(array $booking, string $action): string
     {
         $links = new \Advans\Component\Appointments\Administrator\Helper\SignedLink(
-            new \Advans\Component\Appointments\Administrator\Helper\KeyProvider($this->config->secret)
+            appointments_test_keys()
         );
 
         return '/index.php?' . http_build_query(['option' => 'com_appointments', 'view' => 'manage',
@@ -102,7 +104,7 @@ final class AppointmentsFixture
     public function guestLink(array $booking, string $guest): string
     {
         $links = new \Advans\Component\Appointments\Administrator\Helper\SignedLink(
-            new \Advans\Component\Appointments\Administrator\Helper\KeyProvider($this->config->secret)
+            appointments_test_keys()
         );
 
         return '/index.php?' . http_build_query(['option' => 'com_appointments', 'task' => 'guest.confirm',

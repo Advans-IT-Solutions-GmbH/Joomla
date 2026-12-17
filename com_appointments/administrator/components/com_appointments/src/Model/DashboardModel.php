@@ -39,7 +39,7 @@ class DashboardModel extends BaseDatabaseModel
         try {
             $app = Factory::getApplication();
             $db = Factory::getContainer()->get(DatabaseInterface::class);
-            $keys = new \Advans\Component\Appointments\Administrator\Helper\KeyProvider((string) $app->get('secret', ''));
+            $keys = \Advans\Component\Appointments\Administrator\Helper\KeyProvider::fromApplication();
 
             // After the end (also on every new installation) nothing to do, and no table scan.
             if (\Advans\Component\Appointments\Administrator\Service\BookingRecords::finished($db, $keys)) {

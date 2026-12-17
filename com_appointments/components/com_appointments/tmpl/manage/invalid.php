@@ -21,8 +21,5 @@ defined('_JEXEC') or die;
         <h1 class="com-appointments-heading"><?php echo $this->escape($this->pageHeading); ?></h1>
         <p class="com-appointments-status" role="status" tabindex="-1" autofocus><?php echo Text::_('COM_APPOINTMENTS_MANAGE_ERROR_LINK'); ?></p>
         <p><?php echo Text::_('COM_APPOINTMENTS_MANAGE_INVALID_HELP'); ?></p>
-        <?php if ($this->bookAgain !== '') : ?>
-            <p><a class="btn btn-primary com-appointments-book-again" href="<?php echo $this->bookAgain; ?>"><?php echo Text::_('COM_APPOINTMENTS_MANAGE_BOOK_AGAIN'); ?></a></p>
-        <?php endif; ?>
     </div>
 </div>

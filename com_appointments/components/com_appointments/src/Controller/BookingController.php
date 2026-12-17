@@ -8,6 +8,7 @@
 
 namespace Advans\Component\Appointments\Site\Controller;
 
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Helper\BookingCaptcha;
 use Advans\Component\Appointments\Administrator\Helper\BookingInput;
 use Advans\Component\Appointments\Administrator\Helper\BookingValidationException;
@@ -57,7 +58,7 @@ class BookingController extends BaseController
         $events = $this->getModel('Eventtype');
         $event = $events->getItem($eventId);
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $keys = new KeyProvider((string) $this->app->get('secret'));
+        $keys = KeyProvider::fromApplication();
         $db = Factory::getContainer()->get(DatabaseInterface::class);
         $data = $this->input->post->get('booking', [], 'array');
         $this->app->setUserState('com_appointments.booking.' . $eventId, $data);
@@ -66,10 +67,13 @@ class BookingController extends BaseController
             return $this->refuse($eventId, 'COM_APPOINTMENTS_BOOKING_ERROR_RATE');
         }
 
-        if (!(new FormGuard($keys))->verify(
+        $genuine = fn (?KeyProvider $keys): bool => $keys !== null && (new FormGuard($keys))->verify(
             $eventId, $this->input->post->getInt('rendered_at', 0), $sessionToken,
             $this->input->post->getString('form_signature', ''), $this->input->post->getString('website', ''), $now
-        )) {
+        );
+
+        // A form that was open when the server key was changed is still accepted.
+        if (!$genuine($keys) && !$genuine(ServerKey::fromApplication($db)->former())) {
             return $this->refuse($eventId, 'COM_APPOINTMENTS_BOOKING_ERROR_FORM');
         }
 
@@ -214,7 +218,7 @@ class BookingController extends BaseController
         }
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         $db = Factory::getContainer()->get(DatabaseInterface::class);
-        $keys = new KeyProvider((string) $this->app->get('secret'));
+        $keys = KeyProvider::fromApplication();
         $url = 'index.php?option=com_appointments&view=manage&id=' . $this->input->getInt('id')
             . '&action=' . $model->action() . '&signature=' . urlencode($model->signature());
         // The page and its receipt stay in the frame of the event type's booking page, also for a

@@ -20,6 +20,7 @@ use Advans\Component\Appointments\Administrator\Helper\Team\KeyContext;
 use Advans\Component\Appointments\Administrator\Helper\Team\StoredObject;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamException;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamStates;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\User\UserFactoryInterface;
@@ -118,10 +119,20 @@ final class KeyService implements KeyServiceInterface
             'created_utc' => $this->nowSql(),
         ];
 
+        $db = $this->services->db();
+        $db->transactionStart(true);
+
         try {
+            $this->requireCurrentKey();
             $this->insert('#__appointments_keyring', $row + ['row_mac' => $this->rowMac('keyring', $row)], ['public_key', 'row_mac']);
+            $db->transactionCommit(true);
         } catch (\Throwable $e) {
+            $this->rollback();
             CipherSuite::wipe($pair['secret']);
+
+            if ($e instanceof TeamException) {
+                throw $e;
+            }
 
             // A concurrent creation won the primary key.
             throw new TeamException('COM_APPOINTMENTS_TEAM_B_ERROR_RECOVERY_EXISTS', 409);
@@ -426,7 +437,7 @@ final class KeyService implements KeyServiceInterface
      * a grant signed for an older version can never verify again. The device
      * epoch rises above the stored and the anchored value and is anchored once
      * committed. In one transaction the user's grants are bound to the new version
-     * and suspended, and the wraps go. Refused while the site secret looks
+     * and suspended, and the wraps go. Refused while the server key looks
      * changed, because then every row fails and the old secret is the way back.
      * The actor must be the signed-in user; without a signed-in identity (CLI)
      * only the actor's own permission is checked.
@@ -1188,6 +1199,7 @@ final class KeyService implements KeyServiceInterface
         $db->transactionStart(true);
 
         try {
+            $this->requireCurrentKey();
             $query = $this->query()
                 ->select($db->quoteName(['user_id', 'key_version', 'public_key', 'password_wrapped', 'password_salt', 'pwhash_opslimit', 'pwhash_memlimit', 'device_epoch', 'row_mac']))
                 ->from($db->quoteName('#__appointments_user_keys'))
@@ -1270,7 +1282,7 @@ final class KeyService implements KeyServiceInterface
     }
 
     /**
-     * Whether the site secret looks changed: a recovery key row exists and its
+     * Whether the server key looks changed: a recovery key row exists and its
      * MAC fails. Then every row fails, and nothing may be suspended or rewritten
      * under the new secret, so the old one can still be restored.
      */
@@ -1448,6 +1460,21 @@ final class KeyService implements KeyServiceInterface
     private static function hex(string $bytes): string
     {
         return "X'" . bin2hex($bytes) . "'";
+    }
+
+    /**
+     * Before the first rows of the internet calendars are written, inside their transaction: keeps a change of
+     * the server key out until it ends. If one was completed since this request began, its rows would be
+     * signed with a key that is on its way out, so the request is refused and can simply be repeated. Once
+     * any row exists, a change leaves the key of the internet calendars as it is (ServerKeyChange::start()).
+     */
+    private function requireCurrentKey(): void
+    {
+        $held = $this->services->keyProvider();
+
+        if (ServerKey::latest($this->services->db(), $held, KeyProvider::PURPOSE_TEAM_LOG) !== $held) {
+            throw new TeamException('COM_APPOINTMENTS_TEAM_B_ERROR_KEY_OPERATION', 500);
+        }
     }
 
     /**

@@ -21,6 +21,9 @@ defined('_JEXEC') or die;
 /** Unfinished internal cleanup, not another request lifecycle or an archive of erased content. */
 final class PrivacyCleanup
 {
+    /** Seconds a removal waits for a running change of the server key. */
+    public const WAIT = 10;
+
     public function __construct(private DatabaseInterface $db, private KeyProvider $keys, private int $requestId, private string $address)
     {
         if ($requestId < 1) {
@@ -42,6 +45,7 @@ final class PrivacyCleanup
             'id', 'uid', 'host_user_id', 'eventtype_id', 'start_utc', 'end_utc', 'sequence', 'modified_utc',
             'conference_provider', 'conference_room',
         ]));
+        $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-cleanup');
         $key = hash_hmac('sha256', json_encode([(int) $booking['id'], $guest,
             $snapshot['conference_provider'] ?? null, $snapshot['conference_room'] ?? null], JSON_THROW_ON_ERROR),
             $this->keys->key('privacy-cleanup-index'));
@@ -67,8 +71,19 @@ final class PrivacyCleanup
     /**
      * Retry only copies linked by a prior authorized removal. No email search,
      * invented calendar grants, Scheduler activation or unchecked acknowledgment.
+     *
+     * A change of the server key gives every reference a new index and payload, so it is kept out from reading
+     * the references until the last one is claimed, torn down and deleted.
      */
     public function retry(string $address): void
+    {
+        ServerKey::holding($this->db, self::WAIT, function () use ($address): void {
+            $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-cleanup');
+            $this->retryHeld($address);
+        });
+    }
+
+    private function retryHeld(string $address): void
     {
         $query = $this->db->createQuery()
             ->select('*')
@@ -94,12 +109,12 @@ final class PrivacyCleanup
                 $id = (int) $row['booking_id'];
                 $guest = (bool) $row['guest'];
                 $snapshot = $this->open($row);
-                $current = $this->db->setQuery('SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings')
-                    . ' WHERE id = ' . $id)->loadAssoc();
+                [$data, $current] = ServerKey::reading($this->db, fn (): array => [BookingData::fromApplication(),
+                    $this->db->setQuery('SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings') . ' WHERE id = ' . $id)->loadAssoc()]);
                 if ($current && $current['anonymised_utc'] === null) {
                     // A primary booking which is still live belongs to the normal removal
                     // pass. An additional guest must never destroy its owner's conference.
-                    if (!$guest || PrivacyAddress::isGuest(BookingData::fromApplication()->open($current)['guest_emails'], $address)) {
+                    if (!$guest || PrivacyAddress::isGuest($data->open($current)['guest_emails'], $address)) {
                         continue;
                     }
                 }
@@ -200,6 +215,39 @@ final class PrivacyCleanup
 
         return ['guest_copies_repaired' => $repaired, 'guest_copies_pending' => (int) $db->setQuery('SELECT COUNT(*) FROM '
             . $table . ' WHERE request_id = 0')->loadResult()];
+    }
+
+    /**
+     * Change of the server key: index and payload of one row under the new key, or null when it does not
+     * open under the old one. A row of rememberCopy() holds nothing sealed and stays as it is.
+     *
+     * @return array{cleanup_key: string, payload: string}|null
+     */
+    public static function rekey(array $row, KeyProvider $from, KeyProvider $to): ?array
+    {
+        if ((int) $row['request_id'] === 0) {
+            return ['cleanup_key' => (string) $row['cleanup_key'], 'payload' => (string) $row['payload']];
+        }
+
+        $aad = static fn (string $key): string => 'appointments-privacy-cleanup:' . (int) $row['request_id'] . ':' . (int) $row['booking_id']
+            . ':' . $key . ':' . ((bool) $row['guest'] ? 1 : 0);
+        $packed = base64_decode((string) $row['payload'], true);
+        $size = SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES;
+        $plain = $packed === false || strlen($packed) <= $size ? false : sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(
+            substr($packed, $size), $aad((string) $row['cleanup_key']), substr($packed, 0, $size), $from->key('privacy-cleanup'));
+        $snapshot = $plain === false ? null : json_decode($plain, true, 16);
+
+        if (!is_array($snapshot) || (int) ($snapshot['id'] ?? 0) !== (int) $row['booking_id']) {
+            return null;
+        }
+
+        $index = hash_hmac('sha256', json_encode([(int) $row['booking_id'], (bool) $row['guest'],
+            $snapshot['conference_provider'] ?? null, $snapshot['conference_room'] ?? null], JSON_THROW_ON_ERROR),
+            $to->key('privacy-cleanup-index'));
+        $nonce = random_bytes($size);
+
+        return ['cleanup_key' => $index, 'payload' => base64_encode($nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
+            $plain, $aad($index), $nonce, $to->key('privacy-cleanup')))];
     }
 
     private function open(array $row): array

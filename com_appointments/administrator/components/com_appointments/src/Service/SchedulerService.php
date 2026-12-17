@@ -109,6 +109,7 @@ final class SchedulerService
         $candidates = $db->setQuery($query)->loadAssocList();
         $store = new BookingStore($db);
         $mail = new NotificationService($db);
+        $keyChange = new ServerKeyChange($db, ServerKey::fromApplication($db));
 
         foreach ($candidates as $candidate) {
             // Use the lifecycle's host-first order. Cancellation/rescheduling cannot
@@ -124,6 +125,8 @@ final class SchedulerService
                     $result['skipped']++;
                     continue;
                 }
+                // Still sealed with the former server key: moved first, so its reminder is never lost.
+                $booking = $keyChange->catchUpBooking($booking);
                 $markers = ReminderOffsets::markers($booking['reminder_sent_utc']);
                 $due = ReminderOffsets::due($booking['start_utc'], $now, $offsets, $markers);
                 foreach ($due as $offset) {

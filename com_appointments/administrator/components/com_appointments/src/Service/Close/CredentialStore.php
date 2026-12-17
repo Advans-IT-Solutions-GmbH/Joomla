@@ -9,32 +9,37 @@
 namespace Advans\Component\Appointments\Administrator\Service\Close;
 
 use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
-use Joomla\CMS\Factory;
+use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\Database\DatabaseInterface;
 
 defined('_JEXEC') or die;
 
 /**
- * The Close API key of each event type (booking page), sealed with the site secret.
+ * The Close API key of each event type (booking page), sealed with the server key.
  *
  * Only this class reads or writes the table. It never returns, logs or puts the key into an
  * exception message; the status for the form carries at most the last four characters. A value that
- * cannot be opened (for example after a change of the site secret) reads as "no key", so the profile's
+ * cannot be opened (for example with another server key) reads as "no key", so the profile's
  * environment variable applies again until the key is entered anew.
  */
 final class CredentialStore
 {
     public const TABLE = '#__appointments_close_credentials';
 
-    private ?CloseKeyCipher $cipher = null;
+    public function __construct(private DatabaseInterface $db, private ?KeyProvider $keys = null)
+    {
+    }
 
-    public function __construct(private DatabaseInterface $db, ?string $siteSecret = null)
+    /** Built for each use: a change of the server key replaces the provider of the application. */
+    private function cipher(): ?CloseKeyCipher
     {
         try {
-            $this->cipher = new CloseKeyCipher($siteSecret ?? (string) Factory::getApplication()->get('secret', ''));
-        } catch (\InvalidArgumentException $e) {
-            // No site secret: nothing can be sealed or opened, every stored value reads as unreadable.
-            $this->cipher = null;
+            return new CloseKeyCipher($this->keys ?? KeyProvider::fromApplication());
+        } catch (\InvalidArgumentException|ServerKeyException $e) {
+            // No usable server key: nothing can be sealed or opened, every stored value reads as unreadable.
+            return null;
         }
     }
 
@@ -43,14 +48,14 @@ final class CredentialStore
     {
         $sealed = $this->sealed($eventType);
 
-        return $sealed === null || $this->cipher === null ? null : $this->cipher->open($eventType, $sealed);
+        return $sealed === null ? null : $this->cipher()?->open($eventType, $sealed);
     }
 
     /** @return array{stored: bool, readable: bool, hint: string} */
     public function status(int $eventType): array
     {
         $sealed = $this->sealed($eventType);
-        $key = $sealed === null || $this->cipher === null ? null : $this->cipher->open($eventType, $sealed);
+        $key = $sealed === null ? null : $this->cipher()?->open($eventType, $sealed);
 
         return ['stored' => $sealed !== null, 'readable' => $key !== null, 'hint' => $key === null ? '' : CloseKeyCipher::hint($key)];
     }
@@ -59,7 +64,7 @@ final class CredentialStore
      * Stores or replaces the key. An empty or unusable value is refused and the stored key is kept.
      *
      * @throws \InvalidArgumentException When the value is unusable. The message never contains it.
-     * @throws \RuntimeException         When the site has no secret to seal it with.
+     * @throws \RuntimeException         When there is no server key to seal it with.
      */
     public function put(int $eventType, string $apiKey, int $user): void
     {
@@ -67,15 +72,13 @@ final class CredentialStore
             throw new \InvalidArgumentException('The Close API key is not usable.');
         }
 
-        if ($this->cipher === null) {
-            throw new \RuntimeException('The site secret is not configured.');
-        }
-
         $db = $this->db;
-        $sealed = $this->cipher->seal($eventType, $apiKey);
         $db->transactionStart();
 
         try {
+            // Keeps a change of the server key out until the value is stored, then seals with the key in use.
+            ServerKey::refresh($db);
+            $sealed = ($this->cipher() ?? throw new \RuntimeException('The server key is not available.'))->seal($eventType, $apiKey);
             // Parent before child, the lock order of EventtypeModel::delete(): a deletion that finished after the
             // event type was saved must not leave a key behind that no form can remove any more.
             $exists = $db->setQuery('SELECT id FROM ' . $db->quoteName('#__appointments_eventtypes') . ' WHERE id = ' . $eventType

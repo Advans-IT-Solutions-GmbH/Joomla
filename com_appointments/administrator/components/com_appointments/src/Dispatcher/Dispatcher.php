@@ -11,8 +11,11 @@ namespace Advans\Component\Appointments\Administrator\Dispatcher;
 
 defined('_JEXEC') or die;
 
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
+use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Joomla\CMS\Dispatcher\ComponentDispatcher;
 use Joomla\CMS\Document\HtmlDocument;
+use Joomla\CMS\Language\Text;
 
 /**
  * Administrator dispatcher. Every HTML page of the component loads the layout
@@ -30,8 +33,33 @@ class Dispatcher extends ComponentDispatcher
             $assets = $document->getWebAssetManager();
             $assets->getRegistry()->addExtensionRegistryFile('com_appointments');
             $assets->useStyle('com_appointments.admin.layout');
+            $this->warnAboutServerKey();
         }
 
-        parent::dispatch();
+        try {
+            parent::dispatch();
+        } catch (ServerKeyException $e) {
+            throw new \RuntimeException(Text::_($e->getMessage()), 503, $e);
+        }
+    }
+
+    /**
+     * An unusable server key is named on every page of the component, also on those that still open. The
+     * system check itself shows it in its list.
+     */
+    private function warnAboutServerKey(): void
+    {
+        if (!$this->app->getIdentity()->authorise('core.manage', 'com_appointments')
+            || strtolower($this->input->getCmd('view', '')) === 'system') {
+            return;
+        }
+
+        try {
+            ServerKey::provider();
+        } catch (ServerKeyException $e) {
+            $this->app->enqueueMessage(Text::_($e->getMessage()), 'error');
+        } catch (\Throwable $e) {
+            // Any other failure is reported where it matters.
+        }
     }
 }

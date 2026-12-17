@@ -11,6 +11,8 @@
  * again.
  */
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 return static function (TeamSuite $suite): void {
     $db = $suite->db;
     $p = $suite->prefix;
@@ -26,6 +28,7 @@ return static function (TeamSuite $suite): void {
         $prelude = <<<'PHP'
 <?php
 require '/var/www/html/tests/scripts/appointments-joomla.php';
+require_once '/var/www/html/tests/scripts/appointments-serverkey.php';
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\Team\AuditEvent;
 use Advans\Component\Appointments\Administrator\Helper\Team\TeamStates;
@@ -33,7 +36,7 @@ use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
 use Advans\Component\Appointments\Administrator\Service\Team\LockoutService;
 use Advans\Component\Appointments\Administrator\Service\Team\TeamServices;
 $now = new DateTimeImmutable(getenv('TEAMF_NOW') ?: 'now', new DateTimeZone('UTC'));
-$services = new TeamServices($joomlaDb, new KeyProvider((string) $application->get('secret')),
+$services = new TeamServices($joomlaDb, appointments_test_keys(),
     \Joomla\CMS\Component\ComponentHelper::getParams('com_appointments'),
     static function () use (&$now): DateTimeImmutable { return $now; });
 $forget = static function (): void {

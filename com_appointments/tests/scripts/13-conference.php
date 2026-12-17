@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/appointments-serverkey.php';
+
 require __DIR__ . '/appointments-fixtures.php';
 require __DIR__ . '/appointments-mail.php';
 require __DIR__ . '/appointments-joomla.php';
@@ -345,7 +347,7 @@ try {
     }
 
     // A save of the options and the update store the secret sealed with a key derived from the site secret.
-    $cipher = new OptionSecretCipher(new KeyProvider((string) (new JConfig())->secret));
+    $cipher = new OptionSecretCipher(appointments_test_keys());
     $sealed = $cipher->seal('conference_jitsi_jwt_secret', 'fixture-signing-secret');
     $settings([
         'conference_provider' => 'jitsi', 'conference_jitsi_base_url' => 'https://meet.example.com',

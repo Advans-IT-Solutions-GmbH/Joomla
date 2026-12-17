@@ -88,10 +88,10 @@ Protected:
 
 - **A copy of the database alone** (dump, backup, SQL injection in any extension): no calendar
   content, no times, no app password test, no key. Contents need a user key; times and every hash
-  need a server key derived from the site secret in `configuration.php`, which is not in the
-  database.
+  need a server key, whose root is in the key file or `configuration.php` (data-model.md, "Server
+  key") and not in the database.
 - **A manipulated database alone**: grants, public keys, devices, calendar keys and invitations
-  carry a `row_mac` (HMAC with a server key). A row added or changed without the site secret fails
+  carry a `row_mac` (HMAC with a server key). A row added or changed without the server key fails
   verification and grants nothing. Without this, an attacker who can write one table could insert a
   grant, swap a user's public key and receive the calendar key with the next key completion.
 - **Administrators without a grant**: an active component `core.admin` account manages calendar
@@ -194,15 +194,16 @@ directly, except `SecretValue::wipe()`.
 
 ### 5.1 Server keys
 
-Derived by `KeyProvider` from the site secret, one per purpose (`PURPOSE_TEAM_*`): app password
+Derived by `KeyProvider` from the server key (data-model.md, "Server key"), one per purpose (`PURPOSE_TEAM_*`): app password
 hash, device key derivation, password key derivation, timing, row MAC, UID hash, log chain, lock-out
-buckets, invitation token hash. **Changing the site secret invalidates all of them**: every app
+buckets, invitation token hash. **Losing that root invalidates all of them**: every app
 password, every time skeleton, every MAC, every encrypted booking field. The recovery key alone does
 not repair that: `recoverKeyring()` trusts a calendar key row only with a valid MAC, otherwise a
 database writer could slip in a calendar key of their own (anybody can seal to the public recovery key).
-The way back is the old site secret. The site secret is therefore part of the recovery material and is
-printed with the recovery key (section 5.6). The README says so; the system check warns when the
-secret's fingerprint changed.
+The way back is the old root. It is therefore part of the recovery material and a copy is kept with the
+recovery key (section 5.6). The README says so; the system check warns when its fingerprint changed.
+A change of the server key leaves these purposes on their previous root, which the key file then keeps
+(`team` in `#__appointments_server_key`).
 
 ### 5.2 Key hierarchy
 
@@ -294,8 +295,8 @@ password.
 ### 5.6 Recovery key
 
 One for the whole site. Created once by a user with `core.admin` (backend, unlocked session):
-X25519 pair, the secret shown once as Base32 groups with a fingerprint, printed **twice, together with
-the site secret** (5.1), and the two printouts kept offline in separate places; only the public key is
+X25519 pair, the secret shown once as Base32 groups with a fingerprint, printed **twice** and kept offline
+in separate places, each with a copy of what the server key comes from (5.1); only the public key is
 stored.
 Calendars cannot be created before it exists. Use: an administrator enters the secret in a POST form
 (never stored, never logged); the server unseals the chosen calendars' keys and wraps them for the
@@ -744,7 +745,7 @@ off, they learn of new bookings only through the calendar.
 - `invitations` (C, `appointments.team.external`: activation links, the revoke page), `devices` (F: all devices, «last synchronised», «When removed or blocked», block by that setting, revoke, change the setting),
   `teamlog` (F: events, verify, checksum).
 - System view (F): libsodium, HTTPS, Authorization header, well-known reachability, plugins enabled,
-  MFA enforcement, recovery key present, site secret fingerprint changed.
+  MFA enforcement, recovery key present, server key fingerprint changed.
 - `DisplayController::EDIT_VIEWS` gets the new edit views (C).
 
 ## 14. Booking page and calendars (work package E)

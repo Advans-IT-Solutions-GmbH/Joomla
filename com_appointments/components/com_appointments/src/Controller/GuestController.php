@@ -123,7 +123,7 @@ class GuestController extends BaseController
     private function limit(): void
     {
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $limiter = new RateLimiter(Factory::getContainer()->get(DatabaseInterface::class), new KeyProvider((string) $this->app->get('secret')));
+        $limiter = new RateLimiter(Factory::getContainer()->get(DatabaseInterface::class), KeyProvider::fromApplication());
 
         if (!$limiter->allow('guest', $this->input->server->getString('REMOTE_ADDR'), $now, 60, 900)) {
             throw new \RuntimeException(Text::_('COM_APPOINTMENTS_BOOKING_ERROR_RATE'), 429);
@@ -145,10 +145,11 @@ class GuestController extends BaseController
             ->join('INNER', $db->quoteName('#__appointments_eventtypes', 'e'), $db->quoteName('e.id') . ' = ' . $db->quoteName('b.eventtype_id'))
             ->where($db->quoteName('b.id') . ' = ' . $id)
             ->where($db->quoteName('b.anonymised_utc') . ' IS NULL');
-        $row = $db->setQuery($query)->loadAssoc() ?: null;
+        [$data, $row] = \Advans\Component\Appointments\Administrator\Service\ServerKey::reading($db, static fn (): array => [
+            \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication(), $db->setQuery($query)->loadAssoc() ?: null]);
 
         // The guest list is encrypted at rest; one that cannot be decrypted matches no link.
-        return $row === null ? null : \Advans\Component\Appointments\Administrator\Helper\BookingData::fromApplication()->openLenient($row);
+        return $row === null ? null : $data->openLenient($row);
     }
 
     /** '&Itemid=…' of the page frame (ManageMenuItem::frame), or '' for none. */
@@ -162,7 +163,7 @@ class GuestController extends BaseController
 
     private function links(): SignedLink
     {
-        return new SignedLink(new KeyProvider((string) $this->app->get('secret')));
+        return new SignedLink(KeyProvider::fromApplication());
     }
 
     /**
