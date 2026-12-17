@@ -170,18 +170,21 @@ try {
     $check($guest->status === 200 && !$leaks($direct) && trim($direct) === '', 'A direct request of the key file returns an empty page, not an error');
 
     // --- An installation from before: everything derives from the site secret --------------------------
-    $db->query('SET FOREIGN_KEY_CHECKS=0');
+    $legacy = static function () use ($db, $prefix, $site): void {
+        $db->query('SET FOREIGN_KEY_CHECKS=0');
 
-    foreach (['bookings', 'close_credentials', 'close_delivery', 'privacy_staff', 'privacy_cleanup', 'server_key', 'ratelimit', 'keyring', 'user_keys',
-        'calendars', 'calendar_keys', 'calendar_grants', 'calendar_key_wraps', 'calendar_objects', 'calendar_busy', 'devices', 'invitations',
-        'teamlog', 'eventtype_calendars'] as $table) {
-        $db->query("DELETE FROM {$prefix}appointments_{$table}");
-    }
+        foreach (['bookings', 'close_credentials', 'close_delivery', 'privacy_staff', 'privacy_cleanup', 'server_key', 'ratelimit', 'keyring', 'user_keys',
+            'calendars', 'calendar_keys', 'calendar_grants', 'calendar_key_wraps', 'calendar_objects', 'calendar_busy', 'devices', 'invitations',
+            'teamlog', 'eventtype_calendars'] as $table) {
+            $db->query("DELETE FROM {$prefix}appointments_{$table}");
+        }
 
-    $db->query('SET FOREIGN_KEY_CHECKS=1');
-    $db->query("UPDATE {$prefix}appointments_teamlog_head SET last_id=0, pruned_through_id=0, pruned_through_hash=NULL, last_hash=X'"
-        . bin2hex(AuditService::emptyHead($site->key('team-log'))) . "'");
-    array_map('unlink', glob(dirname(KEY_FILE) . '/{server-key,epochs}*', GLOB_BRACE) ?: []);
+        $db->query('SET FOREIGN_KEY_CHECKS=1');
+        $db->query("UPDATE {$prefix}appointments_teamlog_head SET last_id=0, pruned_through_id=0, pruned_through_hash=NULL, last_hash=X'"
+            . bin2hex(AuditService::emptyHead($site->key('team-log'))) . "'");
+        array_map('unlink', glob(dirname(KEY_FILE) . '/{server-key,epochs}*', GLOB_BRACE) ?: []);
+    };
+    $legacy();
     // Looks like a sealed value itself, which is a valid secret.
     $jwtSecret = 'sealed:v1:fixture-signing-secret';
     $setParams(['public_site_url' => 'http://localhost', 'legacy_feeds' => '1', 'reminder_offsets' => '4000',
@@ -373,6 +376,15 @@ try {
     $rotated = (new FeedService($joomlaDb, $site))->rotate('event', $other = $fixture->event(), $time);
     $check($db->query("SELECT feed_token FROM {$prefix}appointments_eventtypes WHERE id={$other}")->fetch_row()[0]
         === 'h1:' . hash_hmac('sha256', 'event:' . $other . ':' . $rotated, $current->key('feed-token')), 'A new feed address is stored under the new key');
+
+    // A fetch that began before the change knows neither the new key nor that there is a former one.
+    $token = bin2hex(random_bytes(32));
+    $db->query("UPDATE {$prefix}appointments_eventtypes SET feed_token='h1:" . hash_hmac('sha256', 'event:' . $other . ':' . $token, $site->key('feed-token'))
+        . "' WHERE id={$other}");
+    $check((new FeedService($joomlaDb, $site))->download('event', $other, $token, $time) !== null
+        && $db->query("SELECT feed_token FROM {$prefix}appointments_eventtypes WHERE id={$other}")->fetch_row()[0]
+            === 'h1:' . hash_hmac('sha256', 'event:' . $other . ':' . $token, $current->key('feed-token')),
+        'A feed fetched while the change starts is served and moves to the new key');
 
     $bridge = new BookingCalendarBridge(new TeamServices($joomlaDb, $site, new Registry($params()), static fn (): DateTimeImmutable => $time));
     $copy = (new ReflectionMethod($bridge, 'booking'))->invoke($bridge, (int) $first['id']);
@@ -639,6 +651,32 @@ try {
     $html = $admin->request(SYSTEM_PAGE);
     chmod(KEY_FILE, 0600);
     $check($says($html, 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_EXPOSED_FIX'), 'The system check warns about a key file other accounts may read');
+
+    // --- Internet calendars in use keep the key they were created with --------------------------------------------
+    $legacy();
+    ServerKey::reset();
+    $setParams([BookingData::MIGRATION_OPTION => BookingData::migrationDoneMarker($site),
+        'conference_jitsi_jwt_secret' => (new OptionSecretCipher($site))->seal('conference_jitsi_jwt_secret', $jwtSecret)]);
+    $db->query("INSERT INTO {$prefix}appointments_user_keys (user_id, public_key, password_salt, pwhash_opslimit, pwhash_memlimit, row_mac, created_utc, modified_utc)"
+        . " VALUES ({$fixture->host}, REPEAT(CHAR(1),32), REPEAT(CHAR(2),16), 1, 1, REPEAT(CHAR(0),32), UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+    $post('start');
+    $started = $state();
+    $post('finish');
+    $kept = $state();
+    $admin->request(SYSTEM_PAGE);
+    $file = $fileKeys();
+    $with = appointments_test_keys();
+    $check($started !== null && $started['former'] === 'site' && $started['team'] !== '' && $kept === ['active' => $started['active'], 'former' => '', 'team' => $started['team']]
+        && count($file) === 2 && hash_equals((string) (new JConfig())->secret, (string) base64_decode($file[$kept['team']] ?? '', true)),
+        'With internet calendars in use, their previous key is kept in the key file, also after finishing');
+    $check(hash_equals($site->key(KeyProvider::PURPOSE_TEAM_LOG), $with->key(KeyProvider::PURPOSE_TEAM_LOG))
+        && !hash_equals($site->key('signed-link'), $with->key('signed-link')) && !hash_equals($site->key('booking-data'), $with->key('booking-data')),
+        'The internet calendars use it, everything else uses the new key');
+    $post('start');
+    $post('finish');
+    $again = $state();
+    $check($again['active'] !== $kept['active'] && $again['team'] === $kept['team'] && count($fileKeys()) === 2
+        && hash_equals($site->key(KeyProvider::PURPOSE_TEAM_LOG), appointments_test_keys()->key(KeyProvider::PURPOSE_TEAM_LOG)), 'A later change keeps it as well');
 } catch (Throwable $e) {
     // The message of a test failure, without arguments: they could hold a key.
     echo 'FAIL ' . get_class($e) . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . ': ' . $e->getMessage() . "\n";
@@ -650,6 +688,7 @@ try {
     $db->query("DELETE FROM {$prefix}appointments_privacy_cleanup WHERE payload='fixture-generation'");
     $db->query("DELETE FROM {$prefix}appointments_privacy_cleanup WHERE request_id={$privacyRequest}");
     $db->query("DELETE FROM {$prefix}appointments_privacy_staff WHERE request_id={$privacyRequest}");
+    $db->query("DELETE FROM {$prefix}appointments_user_keys WHERE user_id={$fixture->host}");
     $fixture->cleanup();
 }
 

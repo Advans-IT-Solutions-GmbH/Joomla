@@ -96,6 +96,8 @@ final class FeedService
             // The key in use now, not when this request began: a retired one must not open a feed any more. The
             // credential is read without a lock, so the order of the locks does not matter here.
             $this->refreshKeys();
+            // The former key as well: a change can have started since this request began.
+            $this->former = ServerKey::latestFormer($this->db, $this->former);
             $credential = $this->credential($scope, $id);
             $stored = (string) ($credential['feed_token'] ?? '');
             $authenticated = FeedToken::verify($this->key(), $scope, $id, $stored, $token);
