@@ -14,6 +14,7 @@ use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
 use Advans\Component\Appointments\Administrator\Helper\SignedLink;
 use Advans\Component\Appointments\Administrator\Service\BookingRecords;
 use Advans\Component\Appointments\Administrator\Service\BookingStore;
@@ -21,7 +22,9 @@ use Advans\Component\Appointments\Administrator\Service\ConferenceService;
 use Advans\Component\Appointments\Administrator\Service\FeedService;
 use Advans\Component\Appointments\Administrator\Service\InvalidBookingLinkException;
 use Advans\Component\Appointments\Administrator\Service\NotificationService;
+use Advans\Component\Appointments\Administrator\Service\PrivacyCleanup;
 use Advans\Component\Appointments\Administrator\Service\PrivacyService;
+use Advans\Component\Appointments\Administrator\Service\PrivacyStaffCleanup;
 use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
@@ -113,6 +116,7 @@ $reminders = static function () use ($db, $prefix): bool {
 };
 $day = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+2 days')->format('Y-m-d');
 $owner = null;
+$privacyRequest = 4000000001;
 
 try {
     // --- A new installation -------------------------------------------------------------------------
@@ -251,6 +255,12 @@ try {
     // --- The change, with bookings arriving at the same time ---------------------------------------------
     // This process plays a request that began before the change: it has the former keys and options in memory.
     $check(hash_equals($site->key('signed-link'), KeyProvider::fromApplication()->key('signed-link')), 'The request that began before the change holds the former key');
+    // A removal of personal data that was interrupted before the change: its scope, and a copy still to be cleaned up.
+    $staffScope = new PrivacyStaffCleanup($joomlaDb, $site, $privacyRequest);
+    $staffScope->remember('gone@example.test', null);
+    $staffScope->beginAttempt();
+    $cleanup = new PrivacyCleanup($joomlaDb, $site, $privacyRequest, 'gone@example.test');
+    $cleanup->remember(['id' => $first['id'], 'guest_emails' => 'gone@example.test'], true);
     ComponentHelper::getParams('com_appointments')->loadArray($params());
     $eventRow = $db->query("SELECT * FROM {$prefix}appointments_eventtypes WHERE id={$event}")->fetch_assoc();
     ConferenceService::forComponent($joomlaDb);
@@ -357,6 +367,12 @@ try {
     $check($copy['invitee_email'] === $after[(int) $first['id']]['invitee_email'] && $copy['invitee_name'] === $after[(int) $first['id']]['invitee_name'],
         'A calendar worker that began before the change writes complete entries');
 
+    $staffScope->finish();
+    $staffScope->finishAttempt();
+    $cleanup->retry('gone@example.test');
+    $check(!PrivacyStaffCleanup::pending($joomlaDb, $privacyRequest, true) && $cleanup->pending() === 0,
+        'A removal of personal data that began before the change can be finished after it');
+
     // Readers that chose their key before the change: rows and key always belong together.
     $stale = static function () use ($joomlaDb, $site): void {
         (new ReflectionProperty(ServerKey::class, 'cached'))->setValue(null, ['database' => $joomlaDb,
@@ -402,6 +418,16 @@ try {
     $before = $dump(['ratelimit']);
     $html = $post('finish');
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_ERROR_BUSY') && $dump(['ratelimit']) === $before, 'While the options are being saved no change runs');
+    $untouched = $fixture->stored((int) $late['id']);
+
+    try {
+        (new PrivacyService($joomlaDb, new Registry($params())))->remove('late@example.test', $time);
+        $waited = false;
+    } catch (ServerKeyException $e) {
+        $waited = $e->getMessage() === 'COM_APPOINTMENTS_SERVER_KEY_ERROR_BUSY';
+    }
+
+    $check($waited && $fixture->stored((int) $late['id']) === $untouched, 'A removal of personal data does not start during a change');
     $holder->query("SELECT RELEASE_LOCK('{$name}')");
     $holder->query('COMMIT');
 
@@ -594,6 +620,8 @@ try {
     $db->query("DELETE FROM {$prefix}appointments_close_credentials WHERE secret LIKE 'v%' AND modified_utc='2026-01-01 00:00:00'");
     $db->query("DELETE FROM {$prefix}appointments_close_delivery");
     $db->query("DELETE FROM {$prefix}appointments_privacy_cleanup WHERE payload='fixture-generation'");
+    $db->query("DELETE FROM {$prefix}appointments_privacy_cleanup WHERE request_id={$privacyRequest}");
+    $db->query("DELETE FROM {$prefix}appointments_privacy_staff WHERE request_id={$privacyRequest}");
     $fixture->cleanup();
 }
 

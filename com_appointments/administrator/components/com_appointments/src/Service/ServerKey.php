@@ -163,6 +163,29 @@ final class ServerKey
         $db->setQuery('SELECT RELEASE_LOCK(' . $db->quote(self::lockName($db)) . ')')->loadResult();
     }
 
+    /**
+     * Keeps a change of the key out while work runs that cannot be one transaction, because it reads sealed rows,
+     * calls other systems and then changes the same rows again. Take the provider inside (latest()).
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     *
+     * @return T
+     */
+    public static function holding(DatabaseInterface $db, int $seconds, callable $work): mixed
+    {
+        if (!self::hold($db, $seconds)) {
+            throw new ServerKeyException(ServerKeyException::BUSY);
+        }
+
+        try {
+            return $work();
+        } finally {
+            self::release($db);
+        }
+    }
+
     private static function lockName(DatabaseInterface $db): string
     {
         return 'appointments-server-key-' . substr(hash('sha256', $db->setQuery('SELECT DATABASE()')->loadResult() . '|' . $db->getPrefix()), 0, 32);

@@ -209,7 +209,13 @@ final class PrivacyService
         return array_column($db->setQuery($query)->loadAssocList(), 'label', 'id');
     }
 
+    /** A change of the server key waits until the removal is over: it would rename the references of open cleanup. */
     public function remove(string $address, \DateTimeImmutable $now, int $requestId = 0): array
+    {
+        return ServerKey::holding($this->db, PrivacyCleanup::WAIT, fn (): array => $this->removeHeld($address, $now, $requestId));
+    }
+
+    private function removeHeld(string $address, \DateTimeImmutable $now, int $requestId): array
     {
         $mode = (string) $this->params->get('erase_mode', 'anonymise');
         if (!in_array($mode, ['anonymise', 'delete'], true)) {

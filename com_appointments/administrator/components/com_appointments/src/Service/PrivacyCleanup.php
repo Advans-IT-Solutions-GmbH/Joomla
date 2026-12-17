@@ -21,6 +21,9 @@ defined('_JEXEC') or die;
 /** Unfinished internal cleanup, not another request lifecycle or an archive of erased content. */
 final class PrivacyCleanup
 {
+    /** Seconds a removal waits for a running change of the server key. */
+    public const WAIT = 10;
+
     public function __construct(private DatabaseInterface $db, private KeyProvider $keys, private int $requestId, private string $address)
     {
         if ($requestId < 1) {
@@ -68,8 +71,19 @@ final class PrivacyCleanup
     /**
      * Retry only copies linked by a prior authorized removal. No email search,
      * invented calendar grants, Scheduler activation or unchecked acknowledgment.
+     *
+     * A change of the server key gives every reference a new index and payload, so it is kept out from reading
+     * the references until the last one is claimed, torn down and deleted.
      */
     public function retry(string $address): void
+    {
+        ServerKey::holding($this->db, self::WAIT, function () use ($address): void {
+            $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-cleanup');
+            $this->retryHeld($address);
+        });
+    }
+
+    private function retryHeld(string $address): void
     {
         $query = $this->db->createQuery()
             ->select('*')

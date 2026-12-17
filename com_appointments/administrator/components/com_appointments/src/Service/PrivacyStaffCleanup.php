@@ -28,7 +28,37 @@ final class PrivacyStaffCleanup
         }
     }
 
+    /**
+     * One step on the scope: the key in use and the stored scope belong together from the read to the end of
+     * the update. A change of the server key waits for it, and the next step takes the new key.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $step
+     *
+     * @return T
+     */
+    private function step(callable $step): mixed
+    {
+        $this->db->transactionStart(true);
+        try {
+            $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-staff');
+            $result = $step();
+            $this->db->transactionCommit(true);
+
+            return $result;
+        } catch (\Throwable $error) {
+            $this->db->transactionRollback(true);
+            throw $error;
+        }
+    }
+
     public function remember(string $email, ?User $user): void
+    {
+        $this->step(fn () => $this->bind($email, $user));
+    }
+
+    private function bind(string $email, ?User $user): void
     {
         $current = $this->read();
         $userId = (int) ($user->id ?? 0);
@@ -43,20 +73,11 @@ final class PrivacyStaffCleanup
                 // An older interrupted request may already have lost its original account.
                 throw new \UnexpectedValueException('The original staff scope is unavailable; operator recovery is required.');
             }
-            $this->db->transactionStart(true);
-            try {
-                // Keeps a change of the server key out until the scope is stored.
-                $this->keys = ServerKey::latest($this->db, $this->keys, 'privacy-staff');
-                $address = $this->addressDigest($email);
-                $payload = $this->seal(['user_id' => $userId, 'address' => $address, 'complete' => !$this->hasRows($userId)]);
-                $this->db->setQuery('INSERT IGNORE INTO ' . $this->db->quoteName('#__appointments_privacy_staff')
-                    . ' (request_id, payload) VALUES (' . $this->requestId . ', ' . $this->db->quote($payload) . ')')->execute();
-                $this->db->transactionCommit(true);
-            } catch (\Throwable $error) {
-                $this->db->transactionRollback(true);
-                throw $error;
-            }
-            $current = $this->read();
+            $payload = $this->seal(['user_id' => $userId, 'address' => $address, 'complete' => !$this->hasRows($userId)]);
+            $this->db->setQuery('INSERT IGNORE INTO ' . $this->db->quoteName('#__appointments_privacy_staff')
+                . ' (request_id, payload) VALUES (' . $this->requestId . ', ' . $this->db->quote($payload) . ')')->execute();
+            // With a lock: the winner of a concurrent first binding is newer than the view of this transaction.
+            $current = $this->read(true);
         }
         // Validate the winner of a concurrent first binding; never replace a captured account.
         if ($current === null || !hash_equals($current['address'], $address)
@@ -81,7 +102,7 @@ final class PrivacyStaffCleanup
 
     public function userId(): int
     {
-        $scope = $this->read();
+        $scope = $this->step(fn (): ?array => $this->read());
         if ($scope === null) {
             throw new \UnexpectedValueException('Staff scope was not captured before Core removal.');
         }
@@ -89,6 +110,11 @@ final class PrivacyStaffCleanup
     }
 
     public function finish(): void
+    {
+        $this->step(fn () => $this->complete());
+    }
+
+    private function complete(): void
     {
         $scope = $this->read();
         if ($scope === null) {
@@ -103,6 +129,11 @@ final class PrivacyStaffCleanup
 
     public function beginAttempt(): void
     {
+        $this->step(fn () => $this->openAttempt());
+    }
+
+    private function openAttempt(): void
+    {
         $scope = $this->read();
         if ($scope === null) {
             throw new \UnexpectedValueException('Removal scope is missing.');
@@ -115,6 +146,11 @@ final class PrivacyStaffCleanup
 
     public function finishAttempt(): void
     {
+        $this->step(fn () => $this->closeAttempt());
+    }
+
+    private function closeAttempt(): void
+    {
         $scope = $this->read();
         if ($scope === null || $this->attempt === null || $scope['attempt'] !== $this->attempt
             || !$scope['complete'] || $this->hasRows($scope['user_id'])) {
@@ -126,7 +162,7 @@ final class PrivacyStaffCleanup
 
     public function staffPending(): bool
     {
-        $scope = $this->read();
+        $scope = $this->step(fn (): ?array => $this->read());
         if ($scope === null) {
             throw new \UnexpectedValueException('Staff cleanup scope is missing.');
         }
@@ -217,16 +253,16 @@ final class PrivacyStaffCleanup
     public static function pending(DatabaseInterface $db, int $requestId, bool $required = false): bool
     {
         $service = new self($db, KeyProvider::fromApplication(), $requestId);
-        $scope = $service->read();
+        $scope = $service->step(fn (): ?array => $service->read());
         return $scope === null ? $required || $service->priorCoreRemoval()
             : $scope['attempt'] === null || $scope['attempt_pending']
                 || !$scope['complete'] || $service->hasRows($scope['user_id']);
     }
 
-    private function read(): ?array
+    private function read(bool $lock = false): ?array
     {
         $payload = $this->db->setQuery('SELECT payload FROM ' . $this->db->quoteName('#__appointments_privacy_staff')
-            . ' WHERE request_id = ' . $this->requestId)->loadResult();
+            . ' WHERE request_id = ' . $this->requestId . ($lock ? ' LOCK IN SHARE MODE' : ''))->loadResult();
         if ($payload === null) {
             $this->observedPayload = null;
             return null;
