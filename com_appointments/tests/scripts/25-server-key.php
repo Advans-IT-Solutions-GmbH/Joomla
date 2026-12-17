@@ -15,6 +15,7 @@ use Advans\Component\Appointments\Administrator\Helper\CloseKeyCipher;
 use Advans\Component\Appointments\Administrator\Helper\KeyProvider;
 use Advans\Component\Appointments\Administrator\Helper\OptionSecretCipher;
 use Advans\Component\Appointments\Administrator\Helper\ServerKeyException;
+use Advans\Component\Appointments\Administrator\Helper\ServerKeyFile;
 use Advans\Component\Appointments\Administrator\Helper\SignedLink;
 use Advans\Component\Appointments\Administrator\Service\BookingRecords;
 use Advans\Component\Appointments\Administrator\Service\BookingStore;
@@ -130,6 +131,17 @@ try {
         && !hash_equals($site->key('signed-link'), appointments_test_keys()->key('signed-link')),
         'The key file holds one random key that is not derived from the site secret');
     $owner = [fileowner(KEY_FILE), filegroup(KEY_FILE)];
+    // A configured path with several missing folders, created by root as in an installation on the command line.
+    $nested = dirname(KEY_FILE) . '/nested/deeper/server-key.php';
+    $other = ServerKeyFile::create($nested);
+    $other->add();
+    $other->save();
+    $paths = [$nested, dirname($nested), dirname($nested, 2)];
+    $check(posix_geteuid() === 0 && array_filter($paths, static fn (string $path): bool => [fileowner($path), filegroup($path)] !== $owner
+        || (fileperms($path) & 0077) !== 0) === [], 'Every folder created on the way to the key file belongs to the account of the website');
+    unlink($nested);
+    rmdir(dirname($nested));
+    rmdir(dirname($nested, 2));
     $database = '';
 
     foreach ($db->query("SHOW TABLES LIKE '" . addcslashes($prefix, '_%') . "%'")->fetch_all() as [$table]) {
@@ -495,12 +507,12 @@ try {
     $check((new ReflectionMethod($cached, 'jwtSecret'))->invoke($cached) === $jwtSecret, 'Options cached before the change do not disturb the video links');
     parse_str((string) parse_url($feeds['host'], PHP_URL_QUERY), $query);
     // A fetch that began before the change was finished: it was given the former key.
-    $late = new FeedService($joomlaDb, $current, $site);
+    $fetch = new FeedService($joomlaDb, $current, $site);
     $digest = static fn (): string => (string) $db->query("SELECT feed_token FROM {$prefix}appointments_hosts WHERE user_id={$fixture->host}")->fetch_row()[0];
     $before = $digest();
     // One that began before the change itself: the former key is the only one it knows.
     $older = new FeedService($joomlaDb, $site);
-    $check($late->download('host', $fixture->host, $query['token'], $time) === null
+    $check($fetch->download('host', $fixture->host, $query['token'], $time) === null
         && $older->download('host', $fixture->host, $query['token'], $time) === null && $digest() === $before,
         'A fetch that began before the change or before its end neither opens nor revives the address');
     $guest->request($feeds['host']);

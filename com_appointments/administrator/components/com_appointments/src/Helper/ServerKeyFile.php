@@ -188,13 +188,7 @@ final class ServerKeyFile
         $folder = \dirname($this->path);
         $owner = self::expectedOwner($this->path);
 
-        if (!is_dir($folder)) {
-            if (!@mkdir($folder, 0700, true) && !is_dir($folder)) {
-                throw new ServerKeyException(ServerKeyException::NOT_WRITABLE);
-            }
-
-            self::handOver($folder, $owner);
-        }
+        self::createFolder($folder, $owner);
 
         $content = self::HEADER . json_encode(['v' => self::VERSION, 'adopted' => $this->adopted,
             'keys' => (object) array_map('base64_encode', $this->keys),
@@ -226,6 +220,31 @@ final class ServerKeyFile
         $stored = self::load($this->path);
 
         if ($stored === null || $stored->adopted !== $this->adopted || $stored->keys !== $this->keys) {
+            throw new ServerKeyException(ServerKeyException::NOT_WRITABLE);
+        }
+    }
+
+    /**
+     * Creates what is missing of the path, one folder after the other: each new one is handed over, or the
+     * website could not pass through it to the file. Folders that exist stay as they are.
+     *
+     * @param array{int, int}|null $owner
+     */
+    private static function createFolder(string $folder, ?array $owner): void
+    {
+        if (is_dir($folder)) {
+            return;
+        }
+
+        if (\dirname($folder) !== $folder) {
+            self::createFolder(\dirname($folder), $owner);
+        }
+
+        if (@mkdir($folder, 0700)) {
+            if (!self::handOver($folder, $owner)) {
+                throw new ServerKeyException(ServerKeyException::NOT_WRITABLE);
+            }
+        } elseif (!is_dir($folder)) {
             throw new ServerKeyException(ServerKeyException::NOT_WRITABLE);
         }
     }
