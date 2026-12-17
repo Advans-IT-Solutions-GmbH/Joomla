@@ -31,8 +31,6 @@ final class ServerKey
 {
     public const TABLE = '#__appointments_server_key';
 
-    /** Stands for the Joomla site secret where a row names a key. */
-    public const SITE = 'site';
 
     /** Locks of state(): writers share it, a change of the key needs it alone. */
     public const SHARED = 'LOCK IN SHARE MODE';
@@ -318,7 +316,7 @@ final class ServerKey
      */
     private static function named(array $state): array
     {
-        return array_values(array_diff([$state['active'], $state['former'], $state['team']], ['', self::SITE]));
+        return array_values(array_diff([$state['active'], $state['former'], $state['team']], ['']));
     }
 
     /** Whether the key file still holds a key the row does not name, because it could not be written. */
@@ -332,7 +330,7 @@ final class ServerKey
     public function former(string $lock = ''): ?KeyProvider
     {
         return $this->settled(fn (?array $state): ?KeyProvider => $state === null || $state['former'] === ''
-            ? null : new KeyProvider($this->root($state['former'], $this->file($state))), $lock);
+            ? null : new KeyProvider($this->file($state)->root($state['former'])), $lock);
     }
 
     /**
@@ -384,7 +382,7 @@ final class ServerKey
         }
 
         foreach (['active', 'former', 'team'] as $use) {
-            if ($state[$use] !== '' && !($use === 'former' && $state[$use] === self::SITE) && !$file->has($state[$use])) {
+            if ($state[$use] !== '' && !$file->has($state[$use])) {
                 throw new ServerKeyException(ServerKeyException::WRONG_FILE);
             }
         }
@@ -440,13 +438,9 @@ final class ServerKey
         self::reset();
     }
 
-    /** The root behind an identifier of the state. */
-    public function root(string $id, ?ServerKeyFile $file): string
+    /** Adds the Joomla site secret of now to the file, for a change away from it. Returns its identifier. */
+    public function keepSiteSecret(ServerKeyFile $file): string
     {
-        if ($id === self::SITE) {
-            return $this->siteSecret;
-        }
-
-        return $file?->root($id) ?? throw new ServerKeyException(ServerKeyException::MISSING);
+        return $file->takeOver($this->siteSecret);
     }
 }

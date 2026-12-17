@@ -319,8 +319,9 @@ The root is a random key of the component's own (from 1.12.0):
   damaged instead of opening nothing. Mode 0600,
   owner of the website also when written by root on the command line.
 - **`#__appointments_server_key`**, at most one row (`id` 1): `active` names the root in use, `former` the root of an
-  unfinished change (`site` for the site secret), `team` the root the purposes `team-*` still use.
+  unfinished change (the site secret is copied into the file for it), `team` the root the purposes `team-*` still use.
   Identifiers only. The row commits together with the data sealed under it, which a file cannot.
+- The drivers of Joomla ignore a failed commit, so `ServerKeyChange::confirm()` reads the row again before the file changes.
 - `adopted` is set right after the commit, not before: before it, an interruption would lock out an installation
   whose data still opens with the previous key. A request that finds a row and a file without the mark sets it.
   The same step drops keys the row does not name (a removal that failed); until it can, the system checks name them.
@@ -344,7 +345,8 @@ Close credentials and deliveries, privacy records and options, and compares. `ca
 something and not committed yet, and a writer that comes during the change waits and then gets the new key.
 Lock order: hosts, state row, everything else. The options are stored by Joomla after the field has
 sealed its value, so `JwtsecretField::filter()` holds the named lock of a change (`ServerKey::hold()`)
-until the request ends. The reminders move only the booking they are about to send (`catchUpBooking()`).
+until the request ends. The reminders move only the booking they are about to send (`catchUpBooking()`); one whose
+addresses do not open counts as failed and is never marked as sent. Only Super Users start and finish a change.
 Rules for new code:
 
 - A new column or table sealed or signed with a server key must be added to `ServerKeyChange` (move,

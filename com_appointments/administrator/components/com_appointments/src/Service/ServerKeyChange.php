@@ -110,17 +110,16 @@ final class ServerKeyChange
             $before = $this->key->state();
             $file = $this->key->file($before) ?? ServerKeyFile::create($this->key->path());
             $from = $this->key->current();
-            $former = $before['active'] ?? ServerKey::SITE;
             // Keys of an earlier attempt that never became active are not kept.
             $file->keep(...array_filter([$before['active'] ?? '', $before['team'] ?? '']));
+            // The site secret goes into the file as well: it can be changed before this change is finished.
+            $former = $before['active'] ?? $this->key->keepSiteSecret($file);
             $active = $file->add();
             $team = $before['team'] ?? '';
-            // Whether the internet calendars need their key is only certain inside the transaction, so it is kept ready.
-            $spare = $team !== '' ? $team : ($former === ServerKey::SITE ? $file->takeOver($this->key->root(ServerKey::SITE, null)) : $former);
             // Written before the transaction: data is never sealed with a key that is not on disk yet.
             $file->save();
 
-            $result = $this->transaction(function () use ($before, $active, $former, $from, $file, $spare, &$team): array {
+            $result = $this->transaction(function () use ($before, $active, $former, $from, $file, &$team): array {
                 $this->lockHosts();
 
                 if ($this->key->state(ServerKey::EXCLUSIVE) !== $before) {
@@ -132,7 +131,7 @@ final class ServerKeyChange
                 $this->key->store($state);
 
                 if ($team === '' && $this->teamUsed()) {
-                    $state['team'] = $team = $spare;
+                    $state['team'] = $team = $former;
                     $this->key->store($state);
                 }
 
@@ -153,9 +152,10 @@ final class ServerKeyChange
                 return ['bookings' => $bookings, 'close' => $close];
             });
 
+            $this->confirm(['active' => $active, 'former' => $former, 'team' => $team]);
             ServerKey::reset();
             $this->forgetCachedOptions();
-            $file->keep(...array_filter([$active, $former === ServerKey::SITE ? '' : $former, $team]));
+            $file->keep(...array_filter([$active, $former, $team]));
             // From here on a missing row means a lost state, not an installation without a key.
             $file->adopt();
 
@@ -199,6 +199,7 @@ final class ServerKeyChange
                 $this->verifyAll($this->key->current());
                 $this->key->store(['active' => $state['active'], 'former' => '', 'team' => $state['team']]);
             });
+            $this->confirm(['active' => $state['active'], 'former' => '', 'team' => $state['team']]);
             ServerKey::reset();
             $this->forgetCachedOptions();
             // If the file cannot be written, the administrator is told, and the next request that can removes the
@@ -638,6 +639,23 @@ final class ServerKeyChange
 
         if ($this->params() != $params) {
             throw new ServerKeyException(ServerKeyException::DEVIATION, 'extensions');
+        }
+    }
+
+    /**
+     * Whether the database kept what the transaction wrote, before anything in the key file follows it. The drivers
+     * of Joomla ignore a commit that fails. The second COMMIT ends a transaction that is still open, so the row
+     * that is read is the stored one and not one only this connection sees.
+     *
+     * @param  array{active: string, former: string, team: string}  $expected
+     */
+    private function confirm(array $expected): void
+    {
+        $this->db->setQuery('COMMIT')->execute();
+        $state = $this->key->state();
+
+        if ($state === null || array_intersect_key($state, $expected) !== $expected) {
+            throw new \RuntimeException('The database did not store the change of the server key.');
         }
     }
 

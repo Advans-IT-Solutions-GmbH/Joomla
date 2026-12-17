@@ -138,14 +138,14 @@ class SystemModel extends BaseDatabaseModel
     }
 
     /**
-     * What the forms of the server key need, or null when there is nothing to offer: for administrators
+     * What the forms of the server key need, or null when there is nothing to offer: for Super Users
      * only, and not while the key is unusable.
      *
      * @return  array{own: bool, changing: bool, since: string, feeds: int, obstacles: list<string>}|null
      */
     public function getServerKey(): ?array
     {
-        if (!Factory::getApplication()->getIdentity()->authorise('core.admin', 'com_appointments') || $this->serverKeyError() !== null) {
+        if (!Factory::getApplication()->getIdentity()->authorise('core.admin') || $this->serverKeyError() !== null) {
             return null;
         }
 

@@ -8,6 +8,7 @@
 
 namespace Advans\Component\Appointments\Administrator\Service;
 
+use Advans\Component\Appointments\Administrator\Helper\BookingData;
 use Advans\Component\Appointments\Administrator\Helper\ReminderOffsets;
 use Joomla\CMS\Log\Log;
 use Joomla\Database\DatabaseInterface;
@@ -129,6 +130,17 @@ final class SchedulerService
                 $booking = $keyChange->catchUpBooking($booking);
                 $markers = ReminderOffsets::markers($booking['reminder_sent_utc']);
                 $due = ReminderOffsets::due($booking['start_utc'], $now, $offsets, $markers);
+                // A mail without its recipients is none: never marked as sent, tried again by the next run.
+                ServerKey::refresh($db);
+                $unreadable = [];
+                BookingData::fromApplication()->openLenient($booking, $unreadable);
+                if ($due && array_intersect(['invitee_email', 'guest_emails'], $unreadable)) {
+                    Log::add('Appointment reminder not sent: an address of booking ' . (int) $booking['id'] . ' could not be decrypted.',
+                        Log::ERROR, 'com_appointments');
+                    $db->transactionCommit();
+                    $result['failed']++;
+                    continue;
+                }
                 foreach ($due as $offset) {
                     try {
                         $mail->send($booking, 'reminder', $now);
