@@ -356,7 +356,8 @@ Rules for new code:
   `ServerKey::holding()`, which keeps a change out with the named lock (removal of personal data, `PrivacyCleanup`).
 - Code that reads sealed rows without such a transaction (a page, a feed, an export) loads them and takes
   `BookingData::fromApplication()` in one `ServerKey::reading()`, batch by batch. A provider from before the
-  read can be the former one, and lenient opening would show the new rows with empty fields.
+  read can be the former one, and lenient opening would show the new rows with empty fields. Inside a transaction
+  with an older view it hands out the key of that view, so open the rows with what the callback was given.
 - Whatever authorises a change of stored data is verified after that `refresh()`, with the provider in use then
   (`BookingStore::links()`): the verifier a controller passes in may hold the former key.
 - A row in one of these tables that holds nothing sealed (`rememberCopy()`, request 0) must be passed over by the

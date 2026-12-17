@@ -47,10 +47,8 @@ final class BookingRecords
      */
     private function batch($query): array
     {
-        return ServerKey::reading($this->db, function () use ($query): array {
-            $keys = ServerKey::latest($this->db, $this->keys, KeyProvider::PURPOSE_BOOKING_DATA);
-
-            if ($keys !== $this->keys) {
+        return ServerKey::reading($this->db, function (KeyProvider $keys) use ($query): array {
+            if (!hash_equals($this->keys->key(KeyProvider::PURPOSE_BOOKING_DATA), $keys->key(KeyProvider::PURPOSE_BOOKING_DATA))) {
                 $this->keys = $keys;
                 $this->data = BookingData::forToken($keys, self::token($this->db));
             }

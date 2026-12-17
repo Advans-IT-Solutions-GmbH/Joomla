@@ -98,11 +98,14 @@ final class ServerKey
      * Runs a read of sealed rows that no writer protects (a page, a feed, an export). Rows and provider belong
      * together: a change of the key is kept out from the choice of the provider until the rows are read, or
      * a field sealed with the new key would be opened with the former one and shown empty. $read loads the rows and
-     * takes its provider (BookingData::fromApplication()); what it returned can be opened afterwards.
+     * takes its provider (the argument, or BookingData::fromApplication()); what it returned can be opened afterwards.
+     *
+     * Inside a transaction of the caller the rows can come from a view older than the last change. Then $read gets
+     * the key of that view. If that key is gone, this is an error and never a row with empty fields.
      *
      * @template T
      *
-     * @param  callable(): T  $read
+     * @param  callable(KeyProvider): T  $read
      *
      * @return T
      */
@@ -112,7 +115,23 @@ final class ServerKey
 
         try {
             self::refresh($db);
-            $result = $read();
+            $latest = self::$cached;
+            $key = self::fromApplication($db);
+            // Without a lock, so from the same view as the rows.
+            $seen = $key->state();
+
+            if ($seen !== $latest['state']) {
+                self::$cached['provider'] = $seen === null ? $key->siteProvider()
+                    : $key->providerOf($seen, $key->file($latest['state']) ?? throw new ServerKeyException(ServerKeyException::MISSING));
+                self::$cached['state'] = $seen;
+            }
+
+            try {
+                $result = $read(self::$cached['provider']);
+            } finally {
+                self::$cached = $latest;
+            }
+
             $db->transactionCommit(true);
 
             return $result;

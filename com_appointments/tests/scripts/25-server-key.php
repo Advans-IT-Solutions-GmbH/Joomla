@@ -510,7 +510,23 @@ try {
 
     $compare = $bookings(appointments_test_keys());
     $mails = AppointmentsMail::snapshot();
+    // A caller's transaction whose view of the database is older than the change.
+    $joomlaDb->transactionStart();
+    ServerKey::fromApplication($joomlaDb)->state();
     $html = $post('start');
+
+    try {
+        $ics = (string) preg_replace('/\r\n[ \t]/', '', (new FeedService($joomlaDb))->export((int) $late['id'])['body']);
+        $found = iterator_to_array((new PrivacyService($joomlaDb, new Registry($params())))->bookings('late@example.test'), false);
+        $row = (new ReflectionMethod(ConferenceService::class, 'booking'))->invoke(new ConferenceService($joomlaDb, new Registry()), (int) $late['id'], false);
+        $nested = str_contains($ics, 'late@example.test') && array_column($found, 'id') == [$late['id']]
+            && $found[0]['invitee_email'] === 'late@example.test' && $row['invitee_email'] === 'late@example.test';
+    } finally {
+        $joomlaDb->transactionRollback();
+        ServerKey::reset();
+    }
+
+    $check($nested, 'A reader inside a transaction from before the change opens the rows it sees with the key they are sealed with');
     $rotated = $state();
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_STARTED') && $rotated['former'] === $now['active'] && $rotated['active'] !== $now['active']
         && count($fileKeys()) === 2 && $bookings(appointments_test_keys()) === $compare && AppointmentsMail::messagesSince($mails) === [],

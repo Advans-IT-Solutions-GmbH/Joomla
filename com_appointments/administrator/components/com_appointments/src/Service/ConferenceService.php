@@ -553,15 +553,18 @@ final class ConferenceService
 
     private function booking(int $id, bool $lock): ?array
     {
-        $read = fn (): ?array => $this->db->setQuery(
-            'SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings')
-            . ' WHERE ' . $this->db->quoteName('id') . ' = ' . $id . ($lock ? ' FOR UPDATE' : '')
-        )->loadAssoc() ?: null;
-        // With a lock, lockHost() has chosen the provider before.
-        $row = $lock || $this->keys !== null ? $read() : ServerKey::reading($this->db, $read);
+        $read = function () use ($id, $lock): ?array {
+            $row = $this->db->setQuery(
+                'SELECT * FROM ' . $this->db->quoteName('#__appointments_bookings')
+                . ' WHERE ' . $this->db->quoteName('id') . ' = ' . $id . ($lock ? ' FOR UPDATE' : '')
+            )->loadAssoc() ?: null;
 
-        // Personal fields are encrypted at rest; a field that cannot be opened is blank.
-        return $row === null ? null : $this->bookingData()->openLenient($row);
+            // Personal fields are encrypted at rest; a field that cannot be opened is blank.
+            return $row === null ? null : $this->bookingData()->openLenient($row);
+        };
+
+        // With a lock, lockHost() has chosen the provider before.
+        return $lock || $this->keys !== null ? $read() : ServerKey::reading($this->db, $read);
     }
 
     private function bookingData(): BookingData
