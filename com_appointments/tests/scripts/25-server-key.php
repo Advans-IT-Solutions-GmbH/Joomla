@@ -489,7 +489,22 @@ try {
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_STARTED') && $rotated['former'] === $now['active'] && $rotated['active'] !== $now['active']
         && count($fileKeys()) === 2 && $bookings(appointments_test_keys()) === $compare && AppointmentsMail::messagesSince($mails) === [],
         'A later change moves the data to another new key, unchanged and without an email');
+    // A request whose view of the database is older than the end of the change, and the file newer.
+    $joomlaDb->transactionStart();
+    $view = ServerKey::fromApplication($joomlaDb)->state();
     $post('finish');
+    ServerKey::reset();
+
+    try {
+        $settled = $view['former'] === $now['active'] && ServerKey::fromApplication($joomlaDb)->state() === $view
+            && hash_equals(appointments_test_keys()->key('signed-link'), KeyProvider::fromApplication()->key('signed-link'))
+            && ServerKey::fromApplication($joomlaDb)->former() === null;
+    } finally {
+        $joomlaDb->transactionRollback();
+        ServerKey::reset();
+    }
+
+    $check($settled, 'A request that reads the row before and the file after the end of a change works');
     $check(array_keys($fileKeys()) === [$rotated['active']] && $bookings(appointments_test_keys()) === $compare, 'After finishing, the file holds the new key only');
 
     // --- A key that is missing or does not fit ----------------------------------------------------------------

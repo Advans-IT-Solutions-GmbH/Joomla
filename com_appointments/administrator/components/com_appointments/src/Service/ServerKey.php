@@ -65,7 +65,7 @@ final class ServerKey
 
         if (self::$cached === null || self::$cached['database'] !== $db || self::$cached['secret'] !== $secret) {
             $key = self::fromApplication($db);
-            self::remember($db, $key, $key->state());
+            $key->settled(static fn (?array $state) => self::remember($db, $key, $state));
         }
 
         return self::$cached['provider'];
@@ -186,7 +186,38 @@ final class ServerKey
 
     public function current(): KeyProvider
     {
-        return $this->providerFor($this->state());
+        return $this->settled($this->providerFor(...));
+    }
+
+    /**
+     * Row and file are two reads, and a change of the key can end between them: then the file does not fit
+     * the row that was read, although nothing is wrong. An error therefore only counts when the row is still the
+     * same. It is read again with the shared lock, which waits for a running change and sees past the
+     * snapshot of a transaction of the caller.
+     *
+     * @template T
+     *
+     * @param  callable(?array): T  $use
+     *
+     * @return T
+     */
+    private function settled(callable $use, string $lock = ''): mixed
+    {
+        $state = $this->state($lock);
+
+        while (true) {
+            try {
+                return $use($state);
+            } catch (ServerKeyException $e) {
+                $latest = $this->state(self::SHARED);
+
+                if ($latest === $state) {
+                    throw $e;
+                }
+
+                $state = $latest;
+            }
+        }
     }
 
     /** @param array{active: string, former: string, team: string, changed_utc: string}|null $state */
@@ -251,21 +282,15 @@ final class ServerKey
     /** Whether the key file still holds a key the row does not name, because it could not be written. */
     public function holdsRetired(): bool
     {
-        $state = $this->state();
-
-        return $state !== null && ($this->file($state)?->holdsOthers(...self::named($state)) ?? false);
+        return $this->settled(fn (?array $state): bool => $state !== null
+            && ($this->file($state)?->holdsOthers(...self::named($state)) ?? false));
     }
 
     /** The provider of the key a change replaced, until that change is finished; otherwise null. */
     public function former(string $lock = ''): ?KeyProvider
     {
-        $state = $this->state($lock);
-
-        if ($state === null || $state['former'] === '') {
-            return null;
-        }
-
-        return new KeyProvider($this->root($state['former'], $this->file($state)));
+        return $this->settled(fn (?array $state): ?KeyProvider => $state === null || $state['former'] === ''
+            ? null : new KeyProvider($this->root($state['former'], $this->file($state))), $lock);
     }
 
     /**
