@@ -26,6 +26,7 @@ use Advans\Component\Appointments\Administrator\Service\NotificationService;
 use Advans\Component\Appointments\Administrator\Service\PrivacyCleanup;
 use Advans\Component\Appointments\Administrator\Service\PrivacyService;
 use Advans\Component\Appointments\Administrator\Service\PrivacyStaffCleanup;
+use Advans\Component\Appointments\Administrator\Service\SchedulerService;
 use Advans\Component\Appointments\Administrator\Service\ServerKey;
 use Advans\Component\Appointments\Administrator\Service\ServerKeyChange;
 use Advans\Component\Appointments\Administrator\Service\Team\AuditService;
@@ -114,6 +115,30 @@ $reminders = static function () use ($db, $prefix): bool {
     exec('cd /var/www/html && HTTP_HOST=localhost php cli/joomla.php scheduler:run --id=' . $id . ' 2>&1', $output, $exit);
 
     return $exit === 0;
+};
+// A connection whose commit fails without a word.
+$config = new JConfig();
+$lossy = new class (['host' => $config->host, 'user' => $config->user, 'password' => $config->password, 'database' => $config->db, 'prefix' => $config->dbprefix]) extends Joomla\Database\Mysqli\MysqliDriver {
+    public bool $lost = false;
+
+    public function transactionCommit($toSavepoint = false)
+    {
+        $this->lost ? parent::transactionRollback($toSavepoint) : parent::transactionCommit($toSavepoint);
+    }
+};
+$unstored = static function (string $step) use ($lossy, $config): bool {
+    $lossy->lost = true;
+
+    try {
+        (new ServerKeyChange($lossy, new ServerKey($lossy, (string) $config->secret, KEY_FILE)))->$step();
+    } catch (Throwable $e) {
+        return $e->getMessage() === 'The database did not store the change of the server key.';
+    } finally {
+        $lossy->lost = false;
+        ServerKey::reset();
+    }
+
+    return false;
 };
 $day = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+2 days')->format('Y-m-d');
 $owner = null;
@@ -227,6 +252,27 @@ try {
     $guest->request('/administrator/index.php?option=com_appointments&task=serverkey.start', ['confirm' => 1]);
     $check($dump(['ratelimit']) === $before && !is_file(KEY_FILE), 'Without a sign-in nothing changes');
 
+    // Full rights on the component, but no Super User.
+    $assets = $db->query("SELECT id, name, rules FROM {$prefix}assets WHERE name IN ('root.1','com_appointments')")->fetch_all(MYSQLI_ASSOC);
+
+    try {
+        foreach ($assets as $asset) {
+            $rules = json_decode($asset['rules'], true) ?: [];
+            $rules = array_replace($rules, $asset['name'] === 'root.1' ? ['core.admin' => new stdClass(), 'core.login.admin' => [8 => 1] + ($rules['core.login.admin'] ?? [])]
+                : array_fill_keys(['core.admin', 'core.manage', 'core.options'], ['8' => 1]));
+            $db->query("UPDATE {$prefix}assets SET rules='" . $db->real_escape_string(json_encode($rules)) . "' WHERE id={$asset['id']}");
+        }
+
+        $page = $admin->request(SYSTEM_PAGE);
+        $seen = $admin->status === 200 && $says($page, 'COM_APPOINTMENTS_SYSTEM_SERVER_KEY_SITE') && !str_contains($page, 'serverkey.start');
+        $admin->request('/administrator/index.php?option=com_appointments', ['task' => 'serverkey.start', 'confirm' => 1, $admin->token($page) => 1]);
+        $check($seen && $admin->status === 403 && $dump(['ratelimit']) === $before, 'An administrator of the component who is no Super User sees the check, but changes nothing');
+    } finally {
+        foreach ($assets as $asset) {
+            $db->query("UPDATE {$prefix}assets SET rules='" . $db->real_escape_string($asset['rules']) . "' WHERE id={$asset['id']}");
+        }
+    }
+
     // --- Failures leave everything as it was ------------------------------------------------------------
     $mails = AppointmentsMail::snapshot();
     $stored = $fixture->stored((int) $second['id']);
@@ -266,6 +312,10 @@ try {
     $db->query("SELECT RELEASE_LOCK(CONCAT('appointments-close-', SUBSTR(SHA2(CONCAT(DATABASE(), '|{$prefix}'), 256), 1, 32)))");
     $check((int) $lock === 1 && $says($html, 'COM_APPOINTMENTS_SERVER_KEY_ERROR_BUSY') && $dump(['ratelimit']) === $before,
         'While a CRM transfer is running the change does not start');
+    $told = $unstored('start');
+    $guest->request(appointments_page($event));
+    $check($told && $guest->status === 200 && $dump(['ratelimit']) === $before && $state() === null && $opens($site),
+        'A commit that fails without an error is noticed, and everything keeps working with the previous key');
 
     // --- The change, with bookings arriving at the same time ---------------------------------------------
     // This process plays a request that began before the change: it has the former keys and options in memory.
@@ -307,8 +357,8 @@ try {
     });
     $current = appointments_test_keys();
     $now = $state();
-    $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_STARTED') && $now !== null && $now['former'] === 'site' && $now['team'] === ''
-        && count($fileKeys()) === 1 && (fileperms(KEY_FILE) & 0777) === 0600, 'The change creates a key of its own and stores it in the file');
+    $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_STARTED') && $now !== null && $now['former'] !== '' && $now['team'] === ''
+        && count($fileKeys()) === 2 && (fileperms(KEY_FILE) & 0777) === 0600, 'The change creates a key of its own and stores it in the file');
     $after = $bookings($current);
     $check(array_intersect_key($after, $compare) === $compare && array_diff_key($compare, $after) === [],
         'Every booking has the same data, times, status, sequence and modification date as before');
@@ -460,7 +510,11 @@ try {
     $set = implode(', ', array_map(static fn (string $column): string => $column . ' = ' . ($sealed[$column] === null ? 'NULL'
         : "'" . $db->real_escape_string($sealed[$column]) . "'"), BookingData::COLUMNS));
     $db->query("UPDATE {$prefix}appointments_bookings SET {$set} WHERE id={$second['id']}");
-    $change = new ServerKeyChange($joomlaDb, $key);
+    // Also when the site secret was changed before this change is finished.
+    $changed = new ServerKey($joomlaDb, bin2hex(random_bytes(16)), KEY_FILE);
+    $check(hash_equals($site->key('feed-token'), $changed->former()->key('feed-token')) && hash_equals($current->key('booking-data'), $changed->current()->key('booking-data')),
+        'A change of the site secret before the end takes neither the former key nor the new one away');
+    $change = new ServerKeyChange($joomlaDb, $changed);
     $joomlaDb->transactionStart();
     $change->catchUpBooking($fixture->stored((int) $second['id']));
     $untouched = $fixture->stored((int) $first['id']);
@@ -508,9 +562,21 @@ try {
 
     $check($moderators > 0, 'The host still gets the moderator link of the existing video room');
 
+    // An address that does not open: no mail, and no note that there was one.
+    $stored = $fixture->stored((int) $first['id']);
+    $broken = substr($stored['invitee_email'], 0, -6) . (substr($stored['invitee_email'], -6, 1) === 'A' ? 'B' : 'A') . substr($stored['invitee_email'], -5);
+    $db->query("UPDATE {$prefix}appointments_bookings SET invitee_email='{$broken}', reminder_sent_utc=NULL WHERE id={$first['id']}");
+    $mails = AppointmentsMail::snapshot();
+    $result = (new SchedulerService($joomlaDb, new Registry($params())))->reminders($time);
+    $check($result['failed'] === 1 && $result['sent'] === 0 && AppointmentsMail::messagesSince($mails) === [] && $fixture->stored((int) $first['id'])['reminder_sent_utc'] === null,
+        'A reminder whose address does not open is reported as failed and not marked as sent');
+    $db->query("UPDATE {$prefix}appointments_bookings SET invitee_email='" . $db->real_escape_string($stored['invitee_email']) . "', reminder_sent_utc="
+        . ($stored['reminder_sent_utc'] === null ? 'NULL' : "'" . $db->real_escape_string($stored['reminder_sent_utc']) . "'") . " WHERE id={$first['id']}");
+
     // --- Finishing, and a later change ---------------------------------------------------------------------
     $html = $post('start');
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_ERROR_NOT_READY') && $state() === $now, 'No second change starts while one is unfinished');
+    $check($unstored('finish') && $state() === $now && count($fileKeys()) === 2, 'When the end of a change is not stored, the former key stays in the file');
     $html = $post('finish');
     $check($says($html, 'COM_APPOINTMENTS_SERVER_KEY_FINISHED') && $state() === ['active' => $now['active'], 'former' => '', 'team' => '']
         && $opens(appointments_test_keys()), 'Finishing removes the former key');
@@ -666,7 +732,7 @@ try {
     $admin->request(SYSTEM_PAGE);
     $file = $fileKeys();
     $with = appointments_test_keys();
-    $check($started !== null && $started['former'] === 'site' && $started['team'] !== '' && $kept === ['active' => $started['active'], 'former' => '', 'team' => $started['team']]
+    $check($started !== null && $started['team'] !== '' && $started['former'] === $started['team'] && $kept === ['active' => $started['active'], 'former' => '', 'team' => $started['team']]
         && count($file) === 2 && hash_equals((string) (new JConfig())->secret, (string) base64_decode($file[$kept['team']] ?? '', true)),
         'With internet calendars in use, their previous key is kept in the key file, also after finishing');
     $check(hash_equals($site->key(KeyProvider::PURPOSE_TEAM_LOG), $with->key(KeyProvider::PURPOSE_TEAM_LOG))
@@ -677,6 +743,26 @@ try {
     $again = $state();
     $check($again['active'] !== $kept['active'] && $again['team'] === $kept['team'] && count($fileKeys()) === 2
         && hash_equals($site->key(KeyProvider::PURPOSE_TEAM_LOG), appointments_test_keys()->key(KeyProvider::PURPOSE_TEAM_LOG)), 'A later change keeps it as well');
+
+    // --- A database from before the key of its own, with the newer key file still there --------------------------------
+    $row = $db->query("SELECT * FROM {$prefix}appointments_server_key")->fetch_assoc();
+    $aside = dirname(KEY_FILE) . '/server-key-old.php';
+    $db->query("DELETE FROM {$prefix}appointments_server_key");
+
+    try {
+        $guest->request($page = appointments_page($event));
+        $closed = $guest->status;
+        rename(KEY_FILE, $aside);
+        $guest->request($page);
+        $opened = $guest->status;
+        $direct = $guest->request('/administrator/components/com_appointments-data/server-key-old.php');
+        $check($closed === 503 && $opened === 200 && trim($direct) === '' && !is_file(KEY_FILE),
+            'With the key file renamed, a database from before works with the site secret again, and the renamed file shows nothing');
+    } finally {
+        is_file($aside) && rename($aside, KEY_FILE);
+        $db->query("REPLACE INTO {$prefix}appointments_server_key (id,active,former,team,changed_utc)"
+            . " VALUES (1,'{$row['active']}','{$row['former']}','{$row['team']}','{$row['changed_utc']}')");
+    }
 } catch (Throwable $e) {
     // The message of a test failure, without arguments: they could hold a key.
     echo 'FAIL ' . get_class($e) . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . ': ' . $e->getMessage() . "\n";

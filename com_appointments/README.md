@@ -2691,7 +2691,8 @@ random identifier of the key in use. The key never appears in the administrator,
 error message. An installation updated from 1.11 or earlier keeps deriving from the Joomla site secret
 (`$secret` in `configuration.php`) until an administrator sets up its own key; an update never does so
 by itself, and **System checks** recommends it. With a key of its own, the appointment data no longer
-depends on the site secret, so that one can be changed without losing anything.
+depends on the site secret, so that one can be changed without losing anything. Do not change the site secret
+before the change to a key of its own is finished.
 
 **Outside the web root.** Move the file to a folder the website can read and write, and name its
 complete path, which must end in `.php` (lower case), in `configuration.php`:
@@ -2706,11 +2707,19 @@ separately. If the file is missing, damaged, unreadable or belongs to another da
 administrator names the reason on every page of the component, the booking pages answer 503 and no mail
 goes out. The rest of the website keeps working. The component never creates a new key in that case and never
 falls back to the site secret: put the file back from the backup of the same time, and everything works
-again. Files set aside as `server-key-<time>.php` belong to an earlier installation whose key file was
+again.
+
+A database from before the component had a key of its own does not fit a key file that is still there: the
+administrator reports an entry that is missing in the database. Then rename the key file, for example to
+`server-key-old.php`. Do not delete it, the newer database still needs it, and keep the ending `.php`, because a
+web server sends other files as text. `configuration.php` must contain the site secret of that time. To return to the
+newer database, put the key file back under its old name.
+
+Files set aside as `server-key-<time>.php` belong to an earlier installation whose key file was
 in the way of a new one.
 
-**Setting up or changing the key.** **System checks → Server key**, with `core.admin` on the component
-and a ticked confirmation. Make a backup of database and files first.
+**Setting up or changing the key.** **System checks → Server key**, as a Super User and with
+a ticked confirmation. Make a backup of database and files first.
 
 1. **Set up own key** or **Change key** writes the new key to the file, then opens everything that is
    encrypted or signed with the previous key, seals it with the new one, reads it back and compares every
@@ -2719,7 +2728,7 @@ and a ticked confirmation. Make a backup of database and files first.
    status, sequence and modification date of the bookings stay as they are. A booking that arrives in
    the meantime waits for a moment and is saved with the new key. While a Close transfer is running or
    the options are being saved, the change refuses to start.
-2. Until **Finish change**, the previous key stays available for what could not be moved at once: the
+2. Until **Finish change**, the previous key (also when it was the site secret) stays in the key file for what could not be moved at once: the
    secret addresses of token feeds, of which only a digest is stored. Each one moves when it is
    fetched. Finishing checks that everything opens with the new key and removes the previous one. Feed
    addresses nobody fetched in between have to be rotated afterwards.

@@ -23,7 +23,8 @@ defined('_JEXEC') or die;
 
 /**
  * Starts and finishes a change of the server key (ServerKeyChange) from the system check. Both need
- * a POST with the form token, the permission to configure the component and a ticked confirmation.
+ * a POST with the form token, a Super User and a ticked confirmation: the key protects everything the
+ * component stores, also from its own administrators.
  *
  * @since  1.12.0
  */
@@ -80,7 +81,7 @@ final class ServerkeyController extends BaseController
             throw new \RuntimeException(Text::_('JINVALID_TOKEN'), 403);
         }
 
-        if (!$this->app->getIdentity()->authorise('core.admin', 'com_appointments')) {
+        if (!$this->app->getIdentity()->authorise('core.admin')) {
             throw new \RuntimeException(Text::_('JERROR_ALERTNOAUTHOR'), 403);
         }
     }
