@@ -253,7 +253,7 @@ final class NotificationService
                         }
                     }
 
-                    // Of the origin of the booking only the campaign name (Attribution::text()): for the host
+                    // Of the origin of the booking only the channel and the campaign name (Attribution::text()): for the host
                     // only, never for the invitee or a guest, and nothing of an erased booking.
                     $origin = $isHost && !$erased ? Attribution::text(Attribution::decode($booking['attribution'] ?? null), $translate, $labelFormat) : '';
                     $message = (new MailComposer(new IcsWriter()))->compose($template, $recipientBooking, $recipientEvent, $links, $now,
@@ -657,6 +657,7 @@ final class NotificationService
     private function hostDescription(array $booking, array $event, string $answers, string $inviteeTime, Language $language,
         callable $translate, string $labelFormat): string
     {
+        $origin = Attribution::decode($booking['attribution'] ?? null);
         $rows = [
             $language->_('COM_APPOINTMENTS_MAIL_DETAIL_NAME') => (string) ($booking['invitee_name'] ?? ''),
             $language->_('COM_APPOINTMENTS_MAIL_DETAIL_EMAIL') => (string) ($booking['invitee_email'] ?? ''),
@@ -666,8 +667,9 @@ final class NotificationService
             'COM_APPOINTMENTS_MAIL_DETAIL_PHONE' => (string) ($booking['invitee_phone'] ?? ''),
             'COM_APPOINTMENTS_MAIL_DETAIL_GUESTS' => implode(', ', PrivacyAddress::guestList($booking['guest_emails'] ?? null)),
             'COM_APPOINTMENTS_MAIL_DETAIL_INVITEE_TIME' => $inviteeTime,
-            // Of the origin only the campaign name, as in the host mail (Attribution::text()).
-            'COM_APPOINTMENTS_ATTRIBUTION_CAMPAIGN' => Attribution::campaignName(Attribution::decode($booking['attribution'] ?? null)),
+            // Of the origin only the channel and the campaign name, as in the host mail (Attribution::text()).
+            'COM_APPOINTMENTS_ATTRIBUTION_CHANNEL' => Attribution::channelName($origin, $translate),
+            'COM_APPOINTMENTS_ATTRIBUTION_CAMPAIGN' => Attribution::campaignName($origin),
         ] as $key => $value) {
             if ($value !== '') {
                 $rows[$language->_($key)] = $value;

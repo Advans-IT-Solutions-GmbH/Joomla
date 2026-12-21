@@ -78,17 +78,6 @@ final class Client
         self::MATCH_NAME_LIMIT => 'COM_APPOINTMENTS_CLOSE_NOTE_MATCH_AMBIGUOUS_NAME_LIMIT',
     ];
 
-    /** The name of each origin channel, the default value of the origin lead field, written out for the language lint. */
-    private const ORIGIN_TEXTS = [
-        'google' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_GOOGLE',
-        'bing' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_BING',
-        'linkedin' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_LINKEDIN',
-        'direct' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_DIRECT',
-        'email' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_EMAIL',
-        'other_website' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_OTHER_WEBSITE',
-        'unknown' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_UNKNOWN',
-    ];
-
     /** The note's label of each campaign parameter, written out for the language lint. */
     private const UTM_TEXTS = [
         'utm_source' => 'COM_APPOINTMENTS_CLOSE_NOTE_UTM_SOURCE',
@@ -777,7 +766,7 @@ final class Client
     /** The value of the origin lead field for a channel: the profile's own value, else the channel's translated name. */
     private function originValue(string $channel, ?\Closure $text): string
     {
-        return $this->profile->originValues[$channel] ?? ($text !== null ? $text(self::ORIGIN_TEXTS[$channel]) : $channel);
+        return $this->profile->originValues[$channel] ?? ($text !== null ? $text(Attribution::CHANNEL_TEXTS[$channel]) : $channel);
     }
 
     /**
@@ -1154,7 +1143,7 @@ final class Client
         // "–" where nothing is known, so every note can be read the same way.
         if ($this->profile->utm) {
             $origin = $this->origin($booking);
-            $line('COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN', $text(self::ORIGIN_TEXTS[$origin['channel']]));
+            $line('COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN', $text(Attribution::CHANNEL_TEXTS[$origin['channel']]));
             $line('COM_APPOINTMENTS_CLOSE_NOTE_REFERRER', $origin['referrer'] !== '' ? $origin['referrer'] : '–');
             $line('COM_APPOINTMENTS_CLOSE_NOTE_LANDING', $origin['landing'] !== '' ? $origin['landing'] : '–');
             foreach ($this->utm($booking) as $parameter => $value) {
