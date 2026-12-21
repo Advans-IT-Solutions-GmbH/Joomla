@@ -744,6 +744,7 @@ final class AttributionTest extends TestCase
         $labels = array_column($lines, 0);
         $values = array_column($lines, 1, 0);
 
+        self::assertSame(['[COM_APPOINTMENTS_ATTRIBUTION_CHANNEL]', '[COM_APPOINTMENTS_CLOSE_ORIGIN_LINKEDIN]'], $lines[0], 'The channel comes first');
         self::assertContains('[COM_APPOINTMENTS_ATTRIBUTION_FIRST_SEEN]', $labels);
         self::assertSame('utm_source=linkedin, utm_campaign=c1', $values['[COM_APPOINTMENTS_ATTRIBUTION_FIRST_PARAMETERS]']);
         self::assertSame('https://www.linkedin.com/', $values['[COM_APPOINTMENTS_ATTRIBUTION_FIRST_REFERRER]']);
@@ -753,9 +754,10 @@ final class AttributionTest extends TestCase
         self::assertSame([], Attribution::lines(null, static fn (string $key): string => $key));
     }
 
-    public function testMailsAndTheCalendarEntryShowOnlyTheCampaignName(): void
+    public function testMailsAndTheCalendarEntryShowOnlyTheChannelAndTheCampaignName(): void
     {
-        $translate = static fn (string $key): string => $key === 'COM_APPOINTMENTS_ATTRIBUTION_CAMPAIGN' ? 'Campaign' : $key;
+        $translate = static fn (string $key): string => ['COM_APPOINTMENTS_ATTRIBUTION_CAMPAIGN' => 'Campaign', 'COM_APPOINTMENTS_ATTRIBUTION_CHANNEL' => 'Channel',
+            'COM_APPOINTMENTS_CLOSE_ORIGIN_EMAIL' => 'E-mail', 'COM_APPOINTMENTS_CLOSE_ORIGIN_GOOGLE' => 'Google search'][$key] ?? $key;
         $state = Attribution::visit(null, $this->request('/lp?utm_source=linkedin&utm_campaign=first-campaign&gclid=G-1', 'https://www.linkedin.com/feed/'),
             $this->at('2026-11-16 08:00:00'));
         $state = Attribution::visit($state, $this->request('/lp?utm_source=newsletter&utm_campaign=last-campaign&mc_cid=MC-1', 'https://mail.example.org/'),
@@ -765,7 +767,7 @@ final class AttributionTest extends TestCase
         // The last touch, else the first.
         self::assertSame('last-campaign', Attribution::campaignName($record));
         $text = Attribution::text($record, $translate, '%s:');
-        self::assertSame('Campaign: last-campaign', $text, 'One line with the campaign name and nothing else');
+        self::assertSame("Channel: E-mail\nCampaign: last-campaign", $text, 'The channel and the campaign name and nothing else');
         foreach (['198.51.100.7', '192.0.2.10', 'Chrome', 'Windows', 'desktop', 'linkedin', 'mail.example.org', 'G-1', 'MC-1', 'de-CH', '/lp', 'newsletter'] as $hidden) {
             self::assertStringNotContainsString($hidden, $text, 'Never in a mail or calendar entry: ' . $hidden);
         }
@@ -773,13 +775,13 @@ final class AttributionTest extends TestCase
         $noLastCampaign = $record;
         $noLastCampaign['last_touch']['parameters'] = ['utm_source' => 'newsletter'];
         self::assertSame('first-campaign', Attribution::campaignName($noLastCampaign), 'A last touch without a campaign falls back to the first');
-        self::assertSame('Campagne : first-campaign', Attribution::text($noLastCampaign, static fn (string $key): string => 'Campagne', '%s :'));
+        self::assertSame("Channel : E-mail\nCampaign : first-campaign", Attribution::text($noLastCampaign, $translate, '%s :'));
 
-        // No campaign: no line at all, not even a label.
+        // No campaign: the channel alone. No record: no line at all, not even a label.
         $direct = Attribution::record(Attribution::visit(null, $this->request('/lp', 'https://www.google.com/'), $this->at('2026-11-16 08:00:00')),
             $this->submit(), $this->at('2026-11-16 08:30:00'));
         self::assertSame('', Attribution::campaignName($direct));
-        self::assertSame('', Attribution::text($direct, $translate, '%s:'));
+        self::assertSame('Channel: Google search', Attribution::text($direct, $translate, '%s:'));
         self::assertSame('', Attribution::text(null, $translate, '%s:'));
     }
 
@@ -832,5 +834,57 @@ final class AttributionTest extends TestCase
         $record = Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'));
         self::assertSame(['channel' => 'google', 'referrer' => 'google.com', 'landing' => '/second'], Attribution::origin($record));
         self::assertSame(['channel' => 'linkedin', 'referrer' => 'linkedin.com', 'landing' => '/first'], Attribution::origin($record, true));
+    }
+
+    public function testACallerFromCloseIsAChannelOfItsOwn(): void
+    {
+        $visit = fn (string $uri, string $referrer = ''): array => Attribution::record(Attribution::visit(null,
+            $this->request($uri, $referrer), $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00'));
+        $channel = static fn (array $record): string => Attribution::origin($record)['channel'];
+
+        self::assertSame('caller', $channel($visit('/book?utm_source=close&utm_medium=caller')), 'The mark without a referrer');
+        self::assertSame('caller', $channel($visit('/book?id=3&utm_source=Close&utm_medium=CALLER&utm_campaign=newsletter')), 'Case does not matter');
+        self::assertSame('caller', $channel($visit('/book?utm_source=close&utm_medium=caller&gclid=G-1', 'https://www.google.com/')), 'The mark wins');
+
+        // One half of the mark, a similar host or a customer's link from a Close mail is no caller.
+        self::assertSame('unknown', $channel($visit('/book?utm_source=close')));
+        self::assertSame('unknown', $channel($visit('/book?utm_medium=caller')));
+        self::assertSame('unknown', $channel($visit('/book?utm_source=close&utm_medium=caller-list')));
+        self::assertSame('email', $channel($visit('/book?utm_source=close&utm_medium=email')));
+        self::assertSame('other_website', $channel($visit('/book', 'https://www.close.com/')));
+        self::assertSame('other_website', $channel($visit('/book', 'https://app.close.com.example.org/')));
+        self::assertSame('direct', $channel($visit('/book')), 'A visit without any mark is not guessed');
+
+        // The mark belongs to the last visit: an earlier campaign of the same browser does not hide it.
+        $state = Attribution::visit(null, $this->request('/lp?utm_source=linkedin', 'https://www.linkedin.com/'), $this->at('2026-11-16 08:00:00'));
+        $state = Attribution::visit($state, $this->request('/book?utm_source=close&utm_medium=caller'), $this->at('2026-11-16 08:10:00'));
+        self::assertSame('caller', $channel(Attribution::record($state, $this->submit(), $this->at('2026-11-16 08:30:00'))));
+    }
+
+    /** A record stored before the channel existed: only the referrer names Close, and reading it is enough. */
+    public function testAStoredBookingThatCameFromTheCloseApplicationShowsTheCallerWithoutAMigration(): void
+    {
+        $json = Attribution::encode(Attribution::record(Attribution::visit(null, $this->request('/book', 'https://app.close.com/'),
+            $this->at('2026-11-16 08:00:00')), $this->submit(), $this->at('2026-11-16 08:30:00')));
+        $stored = Attribution::decode($json);
+
+        self::assertSame([], $stored['first_touch']['parameters']);
+        self::assertSame(['channel' => 'caller', 'referrer' => 'app.close.com', 'landing' => '/book'], Attribution::origin($stored));
+        self::assertSame('COM_APPOINTMENTS_CLOSE_ORIGIN_CALLER', Attribution::channelName($stored, static fn (string $key): string => $key));
+        self::assertSame($json, Attribution::encode($stored), 'The stored record stays as it is');
+    }
+
+    public function testEveryChannelHasANameAndABookingWithoutARecordHasNone(): void
+    {
+        self::assertSame(Attribution::CHANNELS, array_keys(Attribution::CHANNEL_TEXTS));
+        self::assertSame('', Attribution::channelName(null, static fn (string $key): string => $key));
+
+        foreach (['de-DE', 'en-GB', 'fr-FR'] as $tag) {
+            $strings = (string) file_get_contents(\dirname(__DIR__, 2) . '/administrator/language/' . $tag . '/com_appointments.ini');
+
+            foreach ([...array_values(Attribution::CHANNEL_TEXTS), 'COM_APPOINTMENTS_ATTRIBUTION_CHANNEL'] as $key) {
+                self::assertMatchesRegularExpression('/^' . $key . '="[^"]+"/m', $strings, $tag);
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+use Advans\Component\Appointments\Administrator\Helper\Attribution;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\LayoutHelper;
@@ -32,10 +33,12 @@ $listDirn = strtolower((string) $this->state->get('list.direction')) === 'asc' ?
                 <th scope="col"><?php echo HTMLHelper::_('searchtools.sort', 'COM_APPOINTMENTS_BOOKINGS_START', 'b.start_utc', $listDirn, $listOrder); ?></th>
                 <th scope="col"><?php echo HTMLHelper::_('searchtools.sort', 'COM_APPOINTMENTS_BOOKINGS_CONTACT', 'b.invitee_last_name', $listDirn, $listOrder); ?></th>
                 <th scope="col"><?php echo HTMLHelper::_('searchtools.sort', 'JSTATUS', 'b.state', $listDirn, $listOrder); ?></th>
+                <th scope="col"><?php echo Text::_('COM_APPOINTMENTS_ATTRIBUTION_CHANNEL'); ?></th>
                 <th scope="col"><?php echo Text::_('COM_APPOINTMENTS_FEEDS_EXPORT'); ?></th>
             </tr></thead>
             <tbody>
             <?php foreach ($this->items as $i => $item) : ?>
+                <?php $channel = Attribution::channelName(Attribution::decode($item->attribution ?? null), static fn (string $key): string => Text::_($key)); ?>
                 <tr>
                     <td><?php echo HTMLHelper::_('grid.id', $i, (int) $item->id); ?></td>
                     <td><?php echo $this->escape($item->eventtype_title); ?></td>
@@ -49,6 +52,7 @@ $listDirn = strtolower((string) $this->state->get('list.direction')) === 'asc' ?
                             <p class="text-danger"><?php echo Text::_('COM_APPOINTMENTS_CONFERENCE_MISSING'); ?><br><?php echo $this->escape((string) $item->conference_error); ?></p>
                         <?php endif; ?>
                     </td>
+                    <td><?php echo $channel === '' ? '–' : $this->escape($channel); ?></td>
                     <td>
                         <?php if ($user->authorise('core.edit', 'com_appointments.eventtype.' . (int) $item->eventtype_id)) : ?>
                             <a href="<?php echo Route::_('index.php?option=com_appointments&task=feeds.export&id=' . (int) $item->id); ?>"><?php echo Text::_('COM_APPOINTMENTS_FEEDS_EXPORT'); ?></a>

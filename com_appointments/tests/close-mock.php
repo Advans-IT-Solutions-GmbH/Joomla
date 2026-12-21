@@ -1767,6 +1767,24 @@ namespace {
         && !str_contains($fullNote(106), 'NEVER_EXPORT'), 'an accepted lead answer fills its field and is listed in the note as well');
     unset($fullClose->leadFields['cf_region'], $fullClose->choices['cf_region']);
     $params->values['close_profiles']['close_profiles4'] = array_replace($profileFull, ['review_task' => '0', 'match_domain' => '0', 'note_all_answers' => '0']);
+    // The channel `caller` came later than the profile: no value for it, and the choices field does not know
+    // it. The booking is transferred all the same, the note names the channel, and a mapping fills the field.
+    $callerTouch = ['utm_source' => 'close', 'utm_medium' => 'caller'];
+    \Joomla\CMS\Log\Log::$entries = [];
+    $enrol($fullBooking(107, 'j@muster-caller107.test', ['71' => 'Caller AG'], $origin([], $callerTouch)));
+    $queue->run();
+    $lead107 = $fullClose->objects[$state(107)['lead_id']] ?? [];
+    $check($state(107)['state'] === 'done' && ($lead107['name'] ?? '') === 'Caller AG' && !array_key_exists('custom.cf_herkunft', $lead107)
+        && str_contains($fullNote(107), 'COM_APPOINTMENTS_CLOSE_NOTE_ORIGIN: COM_APPOINTMENTS_CLOSE_ORIGIN_CALLER')
+        && count(array_filter(\Joomla\CMS\Log\Log::$entries, static fn (string $entry): bool => str_contains($entry, 'cf_herkunft'))) === 1,
+        'a profile without a value for the caller channel still transfers the booking, and the note names the channel');
+    $params->values['close_profiles']['close_profiles4'] = array_replace($params->values['close_profiles']['close_profiles4'],
+        ['origin_values' => '{"caller":"Direkt"}']);
+    $enrol($fullBooking(108, 'k@muster-caller108.test', ['71' => 'Caller Two AG'], $origin([], $callerTouch)));
+    $queue->run();
+    $check($state(108)['state'] === 'done' && ($fullClose->objects[$state(108)['lead_id']]['custom.cf_herkunft'] ?? null) === 'Direkt',
+        'a value for the caller channel reaches the lead field');
+
     $fullWrites = array_filter($fullClose->requests, static fn (array $r): bool => $r[0] !== 'GET');
     $check(array_filter($fullWrites, static fn (array $r): bool => !preg_match('~^/api/v1/(lead|contact|task|activity/note|data/search)/~', $r[1])) === [],
         'the full profile writes only leads, contacts, tasks, notes and searches');

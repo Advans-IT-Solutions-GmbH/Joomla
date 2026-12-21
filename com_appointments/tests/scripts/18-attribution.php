@@ -46,7 +46,7 @@ $exportCsv = static function (AppointmentsHttp $client, string $task, int $event
     return $client->request('/administrator/index.php?option=com_appointments', ['task' => 'bookings.' . $task, $client->token($html) => 1,
         'filter_eventtype_id' => $event, 'filter_state' => '', 'filter_search' => '', 'filter_from' => '', 'filter_to' => '']);
 };
-// Of the origin, mails and calendar entries show the campaign name only (Attribution::text()).
+// Of the origin, mails and calendar entries show the channel and the campaign name only (Attribution::text()).
 $onlyCampaign = static function (string $content, array $record) use ($agent): array {
     $leaks = [];
 
@@ -184,15 +184,15 @@ try {
     if ($hostLeaks !== []) {
         echo '    host mail shows: ' . implode(', ', $hostLeaks) . "\n";
     }
-    $check($hostMails !== [] && str_contains($hostText, 'Campaign: last-campaign') && $hostLeaks === [],
-        'The host mail shows the campaign name of the last campaign visit and nothing else of the origin');
+    $check($hostMails !== [] && str_contains($hostText, 'Channel: Newsletter or e-mail from us') && str_contains($hostText, 'Campaign: last-campaign')
+        && $hostLeaks === [], 'The host mail shows the channel and the campaign name of the last campaign visit and nothing else of the origin');
     $hostCalendar = $calendarText($hostMails);
-    $check(str_contains($hostCalendar, 'Campaign: last-campaign') && $onlyCampaign($hostCalendar, $record) === [],
-        'The host calendar entry shows the campaign name and nothing else of the origin');
+    $check(str_contains($hostCalendar, 'Channel: Newsletter or e-mail from us') && str_contains($hostCalendar, 'Campaign: last-campaign')
+        && $onlyCampaign($hostCalendar, $record) === [], 'The host calendar entry shows the channel and the campaign name and nothing else of the origin');
     $hostHtml = implode("\n", array_merge(...array_map(static fn (string $mime): array => AppointmentsMail::parts($mime, 'text/html'), $hostMails)));
     $check(!str_contains($hostHtml, $xss), 'The origin is escaped in the HTML part of the host mail');
     $inviteeText = implode("\n", array_map([AppointmentsMail::class, 'decoded'], $inviteeMails));
-    $check($inviteeMails !== [] && !str_contains($inviteeText, 'Origin of the booking') && !str_contains($inviteeText, 'utm_source')
+    $check($inviteeMails !== [] && !str_contains($inviteeText, 'Origin of the booking') && !str_contains($inviteeText, 'Channel:') && !str_contains($inviteeText, 'utm_source')
         && !str_contains($inviteeText, 'LI-CLICK-1') && !str_contains($inviteeText, (string) ($record['booking_ip'] ?? 'missing')),
         'The invitee mail carries nothing of the origin');
 
@@ -211,6 +211,11 @@ try {
     $page = $admin->request('/administrator/index.php?option=com_appointments&view=booking&id=' . $id);
     $check($admin->status === 200 && str_contains($page, 'Origin of the booking') && str_contains($page, 'LI-CLICK-1'),
         'The booking page in the administrator shows the origin');
+    $check(preg_match('#com-appointments-booking-origin">\s*<dt[^>]*>Channel</dt>\s*<dd[^>]*>Newsletter or e-mail from us</dd>#', $page) === 1,
+        'The channel is the first line of the origin on the booking page');
+    $list = $admin->request('/administrator/index.php?option=com_appointments&view=bookings&filter_eventtype_id=' . $event);
+    $check(str_contains($list, '<th scope="col">Channel</th>') && str_contains($list, '<td>Newsletter or e-mail from us</td>'),
+        'The booking list has a channel column');
     $escaped = htmlspecialchars($xss, ENT_QUOTES, 'UTF-8');
     if (str_contains($page, $xss) || !str_contains($page, $escaped)) {
         $at = strpos($page, 'onerror');
@@ -350,6 +355,27 @@ try {
         && !str_contains(json_encode($again), 'newsletter'),
         'After a booking the session holds no capture data: the next booking starts from its own booking page');
 
+    // A caller opens the booking page from Close: with the mark in the link and no referrer, or with the referrer alone.
+    foreach (['mark' => ['13:00:00', '&utm_source=close&utm_medium=caller', []], 'referrer' => ['16:00:00', '', ['Referer: https://app.close.com/']]]
+        as $how => [$at, $suffix, $headers]) {
+        $caller = new AppointmentsHttp($base, 'attribution-caller-' . $how);
+        $caller->headers = [...$headers, 'User-Agent: ' . $agent];
+        $caller->request(appointments_page($event, $suffix));
+        $caller->headers = ['User-Agent: ' . $agent];
+        [$browser, $path, $form] = $caller->bookingForm($event, $day . ' ' . $at, ['email' => $address]);
+        sleep(2);
+        $before = AppointmentsMail::snapshot();
+        $browser->request($path, $form);
+        $callerHost = array_values(array_filter(AppointmentsMail::messagesSince($before),
+            static fn (string $mime): bool => str_contains($messageTo($mime), $hostEmail)));
+        $check($callerHost !== [] && str_contains(implode("\n", array_map([AppointmentsMail::class, 'decoded'], $callerHost)), 'Channel: Caller from Close')
+            && str_contains($calendarText($callerHost), 'Channel: Caller from Close'),
+            'A caller from Close (' . $how . ') is named in the host mail and its calendar entry');
+    }
+    $list = $admin->request('/administrator/index.php?option=com_appointments&view=bookings&filter_eventtype_id=' . $event);
+    $check(substr_count($list, '<td>Caller from Close</td>') === 2 && str_contains($list, '<td>–</td>'),
+        'The booking list names the caller channel, and shows a dash for the erased booking');
+
     // A booking without a session: the request itself still tells the booking page, the address and the browser.
     $direct = new AppointmentsHttp($base, 'attribution-direct');
     $direct->headers = ['User-Agent: ' . $agent];
@@ -362,8 +388,9 @@ try {
     $directText = implode("\n", array_map(static fn (string $mime): string => implode("\n", AppointmentsMail::parts($mime, 'text/plain'))
         . implode("\n", AppointmentsMail::parts($mime, 'text/html')), $directHost));
     $check($directHost !== [] && !str_contains($directText, 'Campaign') && !str_contains($directText, '{attribution}')
-        && !str_contains($calendarText($directHost), 'Campaign'),
-        'Without a campaign the host mail and its calendar entry have no campaign line at all');
+        && !str_contains($calendarText($directHost), 'Campaign') && str_contains($directText, 'Channel: Typed in directly or bookmark')
+        && str_contains($calendarText($directHost), 'Channel: Typed in directly or bookmark'),
+        'Without a campaign the host mail and its calendar entry show the channel and no campaign line');
     $time = $db->real_escape_string($day . ' 11:00:00');
     $plain = appointments_open_booking($db->query("SELECT * FROM {$prefix}appointments_bookings WHERE eventtype_id={$event} AND start_utc='{$time}'")->fetch_assoc());
     $plainRecord = Attribution::decode($plain['attribution'] ?? null);

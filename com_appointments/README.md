@@ -223,10 +223,15 @@ booking carries its own origin to Close:
   site), `direct` (a visit without referrer or campaign; its landing page is the first page of the
   visit) and `unknown` (no origin record, or a campaign link, that is any `utm_` parameter or click
   ID, that none of these rules recognises and that came without a referring site, such as
-  `utm_source=messe` from a flyer, `utm_campaign` alone or `fbclid` alone). The lead field receives the value set
+  `utm_source=messe` from a flyer, `utm_campaign` alone or `fbclid` alone) and `caller` (a caller
+  opened the booking page in Close: the link carries `utm_source=close&utm_medium=caller`, or the
+  referrer is `app.close.com`, see [Booking link for callers in Close](#booking-link-for-callers-in-close)). The lead field receives the value set
   for the channel in "Values of the origin channels" (JSON, for example
   `{"google": "Google search", "unknown": "Not determinable"}`), else the channel's name in the
-  site's default language. An unknown origin is set on new Leads only.
+  site's default language. An unknown origin is set on new Leads only. A choices field that has no
+  such choice (for example after an update added the channel `caller`) never blocks the transfer: the
+  value is left out and logged, and the Note names the channel all the same. Add the choice in Close
+  or map the channel to an existing one.
 - **Note:** the booking Note lists origin channel, referring website, landing page and the five
   campaign values ("UTM source", "UTM medium", …), also on an existing Lead, so the origin of every
   single booking stays visible in Close. A value that is not known is shown as `–`. The Custom
@@ -1994,22 +1999,31 @@ marketing question without it. Browsers usually send only the origin of another 
 session ends with Joomla's session lifetime: a visitor who books after it has expired is recorded
 as a direct visit with the booking page.
 
-**Where it is shown.** The whole record to the host only: on the booking in the administrator,
+**The channel** sums the record up: Google, Bing, LinkedIn, e-mail, another website, direct, a
+caller from Close, or not determinable. The rules are those of the
+[origin channel](#campaign-parameters-of-the-bookings-origin) for the last campaign visit. It is
+derived from the stored record when it is shown and not stored itself, so an update migrates
+nothing: a booking without a record shows `–`, and any other one the channel its record supports.
+It is an indication, not proof: anybody can change the parameters of a link.
+
+**Where it is shown.** The channel in the column **Channel** of the booking list and as the first
+line of the origin on the booking. The whole record to the host only: on the booking in the administrator,
 in the bookings CSV export (every field a column of its own, see
 [Booking administration and system checks](#booking-administration-and-system-checks)), in the
 formal privacy export and, without personal data, in the campaign statistics.
 
-**Mails and calendar entries show only the campaign name.** The `{attribution}` line of the host mails
+**Mails and calendar entries show only the channel and the campaign name.** The `{attribution}` line of the host mails
 (the `host_*` and the content `calendar_*` defaults: confirmation, approval, change, cancellation and
 the reminders, see [Email templates](#email-templates)) and the DESCRIPTION of the host's calendar
-entry show «Campaign: name» with `utm_campaign` of the last campaign visit, else of the first, and
-nothing else of the origin: no IP address, device, browser, operating system, User-Agent, browser
-language, referrer, landing or booking page, click ID or page count. Without a campaign there is no
-line at all. The reason: mails and calendar entries are copies outside the website. They are neither
+entry show «Channel: name» (a name from the fixed list above) and, with a campaign, «Campaign: name»
+with `utm_campaign` of the last campaign visit, else of the first, and nothing else of the origin: no IP address, device, browser, operating system, User-Agent, browser
+language, referrer, landing or booking page, click ID or page count. Without a stored origin
+there is no line at all. The copy of a booking in a target calendar (internet calendars), which every
+user of that calendar can read, shows neither of them. The reason: mails and calendar entries are copies outside the website. They are neither
 encrypted nor anonymised after the retention period (for example 30 days) like the booking, so they
 must not carry what the privacy notice promises to keep only encrypted and for that period. The
 rendering is in the code, not in the template text: an edited template cannot show more than the
-campaign name either. Never in a mail to the booking person or a guest or on a page of the booking
+channel and the campaign name either. Never in a mail to the booking person or a guest or on a page of the booking
 person.
 
 **Close receives only the origin summary, and only when a profile asks for it.** With the profile
@@ -2379,7 +2393,7 @@ empty, so a telephone appointment shows no empty location:
 | `{event_title}`, `{description}`, `{location_text}`, `{location_type}` | The event type |
 | `{location}` | The location text of the event type; a telephone appointment without one names the kind of call («Phone call, you will be called» for the invitee, «Telephone: host calls invitee» for host and guests). The same text is the `LOCATION` of the invitation |
 | `{field_answers}` | Every answer to the custom fields as «Field: answer» lines in the order of the form, an empty answer as «no answer»; in mails to the booking person and the host, empty for guests. A line holding only this placeholder disappears when there are no answers |
-| `{attribution}` | «Campaign: name» with the campaign name of the booking (`utm_campaign` of the last campaign visit, else of the first) and nothing else of its [origin](#origin-of-bookings-campaign-attribution); filled only in mails to the host (the `host_*` and content `calendar_*` defaults use it), empty in every other mail and without a campaign. A line holding only this placeholder disappears when it is empty. An edited site template does not get it by itself: add the line where it should appear |
+| `{attribution}` | «Channel: name» with the channel of the booking and, with a campaign, a second line «Campaign: name» (`utm_campaign` of the last campaign visit, else of the first), and nothing else of its [origin](#origin-of-bookings-campaign-attribution); filled only in mails to the host (the `host_*` and content `calendar_*` defaults use it), empty in every other mail and without a stored origin. A line holding only this placeholder disappears when it is empty. An edited site template does not get it by itself: add the line where it should appear |
 | `{invitee_time}` | The start in the booking person's zone with the zone, «2026-11-24 08:00 (America/New_York)», when it differs from the host's zone (used by the `host_*` defaults), otherwise empty |
 | `{host_name}`, `{host_email}` | The host |
 | `{invitee_name}` | Full name of the booking person ("first last"), unchanged since earlier versions |
@@ -2486,7 +2500,9 @@ the administrator. The help page, section «Permissions», explains every permis
 another account access. Filters combine event type, state
 (including pending `0`), an inclusive UTC start-date range and a search in the invitee's full,
 first and last name and email address. The list sorts by start (default, latest first) or by last
-name, then first name. The CSV has the columns `invitee_name`, `invitee_first_name` and
+name, then first name. The column **Channel** names how the booking came about
+(see [Origin of bookings](#origin-of-bookings-campaign-attribution)); it is read from the encrypted
+record and can neither be sorted nor filtered. The CSV has the columns `invitee_name`, `invitee_first_name` and
 `invitee_last_name`, and the booking detail shows first and last name. CSV export
 requires a token-protected POST and uses a consistent database snapshot with bounded read batches.
 Its columns include contacts, guest addresses and raw custom answers, then `eventtype_id`,
@@ -2626,6 +2642,23 @@ How it works (`media/com_appointments/js/booking.js`):
 
 If the sending system does not URL-encode the values, a value containing `&` or `#` (a company
 name, for example) ends there. Check a test email before the first campaign.
+
+#### Booking link for callers in Close
+
+When a member of the team books for a customer on the telephone, through a link in Close
+(Integration Link), the link carries a mark in its query, before the `#`:
+
+```text
+https://www.example.com/booking?utm_source=close&utm_medium=caller#first_name=…
+```
+
+An address that already has a `?` takes the mark with `&`. With **Origin of bookings** on, the
+booking then has the channel `caller` («Caller from Close»), whatever else that link carries. Both
+parameters are needed and case does not matter. Without the mark a caller is only recognised when the
+browser reports `app.close.com` as referrer, which is not always the case: any other such booking
+counts as direct. Never put the mark into a link customers receive, such as the email template above.
+
+The channel does not name the caller, and the mark is not proof: anybody can change a link.
 
 ### Schedules
 

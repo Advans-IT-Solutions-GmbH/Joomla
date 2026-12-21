@@ -875,7 +875,26 @@ final class Attribution
     }
 
     /** The origin channels of {@see self::origin()}, in this order. */
-    public const CHANNELS = ['google', 'bing', 'linkedin', 'direct', 'email', 'other_website', 'unknown'];
+    public const CHANNELS = ['google', 'bing', 'linkedin', 'direct', 'email', 'other_website', 'unknown', 'caller'];
+
+    /** The name of each channel, written out for the language lint. */
+    public const CHANNEL_TEXTS = [
+        'google' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_GOOGLE',
+        'bing' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_BING',
+        'linkedin' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_LINKEDIN',
+        'direct' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_DIRECT',
+        'email' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_EMAIL',
+        'other_website' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_OTHER_WEBSITE',
+        'unknown' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_UNKNOWN',
+        'caller' => 'COM_APPOINTMENTS_CLOSE_ORIGIN_CALLER',
+    ];
+
+    /** The mark of the booking link a caller opens in Close: `utm_source=close&utm_medium=caller`. */
+    private const CALLER_SOURCE = 'close';
+    private const CALLER_MEDIUM = 'caller';
+
+    /** The host of the Close application, the referrer of a link opened there. */
+    private const CALLER_HOST = 'app.close.com';
 
     /**
      * The origin of a booking for a CRM, taken from the same visit as {@see self::utm()}: the channel
@@ -883,7 +902,11 @@ final class Attribution
      * parameter) and the landing page as its path only (never the query). Without a campaign or
      * referring visit the channel is `direct` and the landing page is the first page of the visit;
      * without an origin record, or for a campaign link (any campaign parameter or click ID) that no rule
-     * recognises and that came without a referring site, it is `unknown`. Domain and path pass {@see self::campaignValue()} with
+     * recognises and that came without a referring site, it is `unknown`. `caller` is a booking page a
+     * caller opened in Close: the link carries the mark {@see self::CALLER_SOURCE} with
+     * {@see self::CALLER_MEDIUM}, which wins over every other rule, or, without a mark any other rule
+     * recognises, the visit came from {@see self::CALLER_HOST}. Anybody can write the mark into a link: it
+     * tells how the page was opened, not who opened it. Domain and path pass {@see self::campaignValue()} with
      * at most 255 characters, so an e-mail address or telephone number in them is never sent, encoded or not.
      *
      * @param   array<string, mixed>|null  $record
@@ -931,7 +954,9 @@ final class Attribution
         $medium = $text('utm_medium');
         $has = static fn (array $names): bool => array_filter($names, static fn (string $name): bool => ($parameters[$name] ?? '') !== '') !== [];
 
-        if (preg_match('/e-?mail|newsletter/', $source . ' ' . $medium) === 1 || $has(['mc_cid', 'mc_eid'])
+        if ($source === self::CALLER_SOURCE && $medium === self::CALLER_MEDIUM) {
+            $channel = 'caller';
+        } elseif (preg_match('/e-?mail|newsletter/', $source . ' ' . $medium) === 1 || $has(['mc_cid', 'mc_eid'])
             || preg_match('/\A(?:mail|webmail)\.|(?:\A|\.)outlook\.(?:live|office|office365)\.com\z/', $host) === 1) {
             $channel = 'email';
         } elseif ($has(['gclid', 'gbraid', 'wbraid']) || str_contains($source, 'google') || preg_match('/(?:\A|\.)google\.[a-z.]{2,10}\z/', $host) === 1) {
@@ -940,6 +965,8 @@ final class Attribution
             $channel = 'bing';
         } elseif ($has(['li_fat_id']) || str_contains($source, 'linkedin') || preg_match('/(?:\A|\.)(?:linkedin\.com|lnkd\.in)\z/', $host) === 1) {
             $channel = 'linkedin';
+        } elseif ($host === self::CALLER_HOST) {
+            $channel = 'caller';
         } elseif ($host !== '') {
             $channel = 'other_website';
         } elseif ($has(self::PARAMETERS)) {
@@ -956,9 +983,21 @@ final class Attribution
     }
 
     /**
-     * Labelled lines for the host (booking page in the administrator, host mail): language key
-     * translated with $translate, value. Empty values are left out, and the last touch while it
-     * is the first one.
+     * The translated name of the channel a booking came through ({@see self::origin()}, the last
+     * campaign visit), '' without an origin record: a booking made while the recording was off, or an
+     * erased one, claims no channel.
+     *
+     * @param   array<string, mixed>|null  $record
+     */
+    public static function channelName(?array $record, callable $translate): string
+    {
+        return $record === null ? '' : (string) $translate(self::CHANNEL_TEXTS[self::origin($record)['channel']]);
+    }
+
+    /**
+     * Labelled lines for the host (booking page in the administrator): language key translated with
+     * $translate, value. The channel comes first. Empty values are left out, and the last touch while
+     * it is the first one.
      *
      * @param   array<string, mixed>|null  $record
      *
@@ -971,6 +1010,7 @@ final class Attribution
         }
 
         $rows = [
+            ['COM_APPOINTMENTS_ATTRIBUTION_CHANNEL', self::channelName($record, $translate)],
             ['COM_APPOINTMENTS_ATTRIBUTION_FIRST_SEEN', ($record['first_seen_utc'] ?? '') === '' ? '' : $record['first_seen_utc'] . ' UTC'],
             ['COM_APPOINTMENTS_ATTRIBUTION_LANDING', $record['landing_url'] ?? ''],
             ['COM_APPOINTMENTS_ATTRIBUTION_LANDING_IP', $record['landing_ip'] ?? ''],
@@ -1045,8 +1085,9 @@ final class Attribution
 
     /**
      * What a mail and the calendar entry of the host show of the origin (the {attribution} block
-     * and the entry's DESCRIPTION): one line with the campaign name ({@see self::campaignName()}),
-     * nothing else, and '' without a campaign, so no label remains. Mails and calendar entries
+     * and the entry's DESCRIPTION): one line with the channel ({@see self::channelName()}, a name from
+     * a fixed list) and, with a campaign, one with its name ({@see self::campaignName()}), nothing
+     * else, and '' without an origin record, so no label remains. Mails and calendar entries
      * are copies outside the website: they are neither encrypted nor anonymised with the booking,
      * so they never carry addresses, the device, referrers or pages. The full record is shown in
      * the administrator only. $labelFormat is the label format of the mail (`%s:`).
@@ -1055,15 +1096,17 @@ final class Attribution
      */
     public static function text(?array $record, callable $translate, string $labelFormat): string
     {
-        $campaign = self::campaignName($record);
+        $labelFormat = str_contains($labelFormat, '%s') ? $labelFormat : '%s:';
+        $lines = [];
 
-        if ($campaign === '') {
-            return '';
+        foreach (['COM_APPOINTMENTS_ATTRIBUTION_CHANNEL' => self::channelName($record, $translate),
+            'COM_APPOINTMENTS_ATTRIBUTION_CAMPAIGN' => self::campaignName($record)] as $key => $value) {
+            if ($value !== '') {
+                $lines[] = sprintf($labelFormat, $translate($key)) . ' ' . $value;
+            }
         }
 
-        $labelFormat = str_contains($labelFormat, '%s') ? $labelFormat : '%s:';
-
-        return sprintf($labelFormat, $translate('COM_APPOINTMENTS_ATTRIBUTION_CAMPAIGN')) . ' ' . $campaign;
+        return implode("\n", $lines);
     }
 
     /** An IP address as text, '' for anything else. */
