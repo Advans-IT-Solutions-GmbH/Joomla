@@ -947,8 +947,8 @@ final class Attribution
         }
 
         $parameters = \is_array($touch['parameters'] ?? null) ? array_change_key_case($touch['parameters']) : [];
-        $host = strtolower(self::clean($touch['referrer_host'] ?? '', 255));
-        $host = str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+        $exactHost = strtolower(self::clean($touch['referrer_host'] ?? '', 255));
+        $host = str_starts_with($exactHost, 'www.') ? substr($exactHost, 4) : $exactHost;
         $text = static fn (string $name): string => strtolower(self::clean($parameters[$name] ?? ''));
         $source = $text('utm_source');
         $medium = $text('utm_medium');
@@ -965,7 +965,7 @@ final class Attribution
             $channel = 'bing';
         } elseif ($has(['li_fat_id']) || str_contains($source, 'linkedin') || preg_match('/(?:\A|\.)(?:linkedin\.com|lnkd\.in)\z/', $host) === 1) {
             $channel = 'linkedin';
-        } elseif ($host === self::CALLER_HOST) {
+        } elseif ($exactHost === self::CALLER_HOST) {
             $channel = 'caller';
         } elseif ($host !== '') {
             $channel = 'other_website';

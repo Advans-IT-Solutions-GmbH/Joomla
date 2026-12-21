@@ -356,7 +356,7 @@ try {
         'After a booking the session holds no capture data: the next booking starts from its own booking page');
 
     // A caller opens the booking page from Close: with the mark in the link and no referrer, or with the referrer alone.
-    foreach (['mark' => ['13:00:00', '&utm_source=close&utm_medium=caller', []], 'referrer' => ['16:00:00', '', ['Referer: https://app.close.com/']]]
+    foreach (['mark' => ['09:00:00', '&utm_source=close&utm_medium=caller', []], 'referrer' => ['16:00:00', '', ['Referer: https://app.close.com/']]]
         as $how => [$at, $suffix, $headers]) {
         $caller = new AppointmentsHttp($base, 'attribution-caller-' . $how);
         $caller->headers = [...$headers, 'User-Agent: ' . $agent];

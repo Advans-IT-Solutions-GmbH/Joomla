@@ -853,6 +853,7 @@ final class AttributionTest extends TestCase
         self::assertSame('email', $channel($visit('/book?utm_source=close&utm_medium=email')));
         self::assertSame('other_website', $channel($visit('/book', 'https://www.close.com/')));
         self::assertSame('other_website', $channel($visit('/book', 'https://app.close.com.example.org/')));
+        self::assertSame('other_website', $channel($visit('/book', 'https://www.app.close.com/')));
         self::assertSame('direct', $channel($visit('/book')), 'A visit without any mark is not guessed');
 
         // The mark belongs to the last visit: an earlier campaign of the same browser does not hide it.
