@@ -155,6 +155,13 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     private ?array $productRows = null;
 
     /**
+     * Whether the installed shop router keeps a category without a menu item
+     * of its own in the query (J2Commerce 6.7.1 and later), once a probe of
+     * routerCategoryQuery() decided it. Null while undecided.
+     */
+    private ?bool $routerKeepsCategory = null;
+
+    /**
      * Memoised #__menu.params, keyed by menu item id.
      *
      * @var array<int, Registry>
@@ -1059,7 +1066,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             if ($menuItem !== null) {
                 if ($suffix !== '' && !isset($menuItem->rootCategory)) {
-                    $keptQuery = $this->routerCategoryQuery($id, (int) $menuItem->id);
+                    $keptQuery = $this->routerCategoryQuery($id, (int) $menuItem->id, $pageLanguage, $shopMenus);
                 }
 
                 // Below another product list menu item the last segment is
@@ -1073,8 +1080,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
                 $prefix   = $this->getLanguageSef($this->resolveUrlLanguage((string) $menuItem->language, $parentLanguage, $language));
                 $basePath = trim(((int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/')) . '/' . ($keptQuery === '' ? $suffix : ''), '/');
-            } elseif ($parentIsProductList && ($keptQuery = $this->routerCategoryQuery($id, $parentId)) !== '') {
-                $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
+            } elseif (
+                $parentIsProductList
+                && ($destination === null || isset($destination['fallback']))
+                && ($keptQuery = $this->routerCategoryQuery($id, $parentId, $pageLanguage, $shopMenus)) !== ''
+            ) {
+                $prefix  = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
                 $basePath = trim(!empty($parent->home) ? '' : rtrim($parent->path ?? '', '/'), '/');
             } else {
                 $path = $this->relativeCategoryPath((object) ['catid' => $id]);
@@ -1109,9 +1120,9 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 'browserNav' => $parent->browserNav,
                 'priority'   => $params->get('category_priority', '0.7'),
                 'changefreq' => $params->get('category_changefreq', 'weekly'),
-                'link'       => $keptQuery === ''
-                    ? rtrim(Uri::root(), '/') . '/' . $prefix . $basePath
-                    : rtrim(rtrim(Uri::root(), '/') . '/' . $prefix . $basePath, '/') . '?' . $keptQuery,
+                // An empty base path keeps the slash after the language prefix
+                // or the site root, as Joomla builds it ('/de/?view=…').
+                'link'       => rtrim(Uri::root(), '/') . '/' . $prefix . $basePath . ($keptQuery !== '' ? '?' . $keptQuery : ''),
                 'expandible' => false,
             ]);
         }
@@ -1128,16 +1139,39 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * (`<menu>/<subcategory>`). Since 6.7.1 (#2934) it keeps the category in
      * the query instead (`<menu>?view=products&catid=<id>`), and the shop
      * uses that address as the canonical link of the page. Both answer, so
-     * the router is asked, once per category, which one it builds. Outside
-     * the site application, without SEF URLs or when the router fails, the
-     * path form stays.
+     * the installed router is asked which one it builds.
+     *
+     * Only called once categoryDestination() found no menu item of the
+     * category and no category list menu item for it in the page language.
+     * The router looks menu items up in the language of the sitemap request,
+     * so its answer for this category only counts when that is the page
+     * language, or when no such menu item exists in any language. The answer
+     * is about the router version, the same for every category: a query once
+     * seen stands for the rest of the walk, a path only when the category has
+     * no such menu item in any language. Without a usable answer, outside the
+     * site application, without SEF URLs or when the router fails, the path
+     * form stays.
+     *
+     * @param array{products: array<int, object[]>, categories: object[]} $menus as returned by shopMenuItems()
      */
-    private function routerCategoryQuery(int $catid, int $itemId): string
+    private function routerCategoryQuery(int $catid, int $itemId, ?string $pageLanguage, array $menus): string
     {
+        $query = http_build_query(['view' => 'products', 'catid' => $catid], '', '&', PHP_QUERY_RFC3986);
+
+        if ($this->routerKeepsCategory !== null) {
+            return $this->routerKeepsCategory ? $query : '';
+        }
+
         try {
             $app = Factory::getApplication();
 
             if (!$app->isClient('site') || !$app->get('sef')) {
+                return '';
+            }
+
+            $menuFree = $this->categoryWithoutMenu($catid, $menus);
+
+            if (!$menuFree && $pageLanguage !== null && $pageLanguage !== $app->getLanguage()->getTag()) {
                 return '';
             }
 
@@ -1149,16 +1183,53 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
 
         $vars = $uri->getQuery(true);
-
-        // The router kept no catid, or it left the component itself in the
-        // query: then it built no address below a menu item.
-        if ((int) ($vars['catid'] ?? 0) !== $catid || isset($vars['option'])) {
-            return '';
-        }
-
         unset($vars['Itemid'], $vars['lang']);
 
-        return http_build_query($vars, '', '&', PHP_QUERY_RFC3986);
+        // Kept exactly the category below the menu item: the query form.
+        if ($vars == ['view' => 'products', 'catid' => (string) $catid]) {
+            $this->routerKeepsCategory = true;
+
+            return $query;
+        }
+
+        if ($vars === [] && $menuFree) {
+            $this->routerKeepsCategory = false;
+        }
+
+        return '';
+    }
+
+    /**
+     * Whether no published menu item in any language addresses the category
+     * before the menu rules do: no product list of exactly the category and
+     * no category list rooted at the category, at one of its parents or at no
+     * category.
+     *
+     * @param array{products: array<int, object[]>, categories: object[]} $menus as returned by shopMenuItems()
+     */
+    private function categoryWithoutMenu(int $catid, array $menus): bool
+    {
+        if (($menus['products'][$catid] ?? []) !== []) {
+            return false;
+        }
+
+        $path = $this->categoryPath($catid);
+
+        foreach ($menus['categories'] as $menu) {
+            $root = (int) $menu->rootCategory;
+
+            if ($root <= 1 || $root === $catid) {
+                return false;
+            }
+
+            $rootPath = $this->categoryPath($root);
+
+            if ($rootPath !== '' && str_starts_with($path, $rootPath . '/')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

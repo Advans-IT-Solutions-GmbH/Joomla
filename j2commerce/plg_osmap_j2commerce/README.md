@@ -322,10 +322,15 @@ A category gets a node when all of this holds:
   below a product list menu item for a category without a menu item of its
   own: it keeps the category in the query
   (`<menu path>?view=products&catid=<id>`) and names that address as the
-  canonical link of the page. The plugin asks the shop router, per category,
-  which of the two addresses it builds, and lists that one. Outside the site
-  application (for example from the command line) and with SEF URLs off it
-  keeps the path form.
+  canonical link of the page. The plugin asks the installed shop router which
+  of the two addresses it builds and lists that one. The router looks menu
+  items up in the language of the sitemap request, so its answer counts only
+  for a category page in that language or for a category that no menu item
+  in any language addresses; the answer then holds for the whole walk.
+  Without such an answer, outside the site application (for example from the
+  command line) and with SEF URLs off the plugin keeps the path form. On the
+  home menu item the query follows the slash after the language prefix
+  (`/de/?view=products&catid=<id>`), as Joomla builds it.
 - Below a product list menu item a product in the category above with the
   alias of a category takes the path address in the shop. Such a category gets
   no node, unless the shop addresses it in the query form above.
