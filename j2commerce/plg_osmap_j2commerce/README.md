@@ -45,7 +45,8 @@ stacks (Joomla 5 + J2Store/J2Commerce 4 and Joomla 6 + J2Commerce 6):
   category page the option **Include category pages** adds: HTTP 200 without a
   redirect, the expected product on the page, a canonical link that points at
   the page itself, and the same address the shop redirects the plain category
-  link to.
+  link to (or, when the plain link answers itself because Joomla redirects only
+  to addresses without a query, the address its canonical link names).
 
 ## Description
 
@@ -317,9 +318,17 @@ A category gets a node when all of this holds:
   *categories only*, whatever products the category itself holds. With the
   language filter on, a subcategory in another language than the page does not
   count, nor does anything below it, because the shop does not show its card.
+- Since J2Commerce 6.7.1 the shop router no longer appends the category path
+  below a product list menu item for a category without a menu item of its
+  own: it keeps the category in the query
+  (`<menu path>?view=products&catid=<id>`) and names that address as the
+  canonical link of the page. The plugin asks the shop router, per category,
+  which of the two addresses it builds, and lists that one. Outside the site
+  application (for example from the command line) and with SEF URLs off it
+  keeps the path form.
 - Below a product list menu item a product in the category above with the
-  alias of a category takes that address in the shop. Such a category gets no
-  node.
+  alias of a category takes the path address in the shop. Such a category gets
+  no node, unless the shop addresses it in the query form above.
 - With the language filter enabled, the category's language is *All* or the
   language of the menu item.
 

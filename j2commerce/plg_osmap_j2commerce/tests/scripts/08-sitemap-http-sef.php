@@ -529,13 +529,20 @@ class SitemapHttpSefTest
 
             $shop     = $root . $prefix . '/osmapcat-shop';
             $expected = [
-                'a'  => $shop . '/osmapcat-a',
-                'b'  => $shop . '/osmapcat-b',
-                'b1' => $shop . '/osmapcat-b/osmapcat-b1',
+                'a'  => $this->shopCategoryAddress($shop, '/osmapcat-a', $cat['a']),
+                'b'  => $this->shopCategoryAddress($shop, '/osmapcat-b', $cat['b']),
+                'b1' => $this->shopCategoryAddress($shop, '/osmapcat-b/osmapcat-b1', $cat['b1']),
             ];
             // What each category page has to list: its own product, or the one
             // of its subcategory within the shop's default depth.
             $lists = ['a' => $titles['a'], 'b' => $titles['b1'], 'b1' => $titles['b1']];
+
+            // A shop that keeps the category in the query gives "Osmapcat
+            // Clash" an address of its own, which no product alias can take.
+            if (str_contains($expected['a'], '?')) {
+                $expected['clash'] = $shop . '?view=products&catid=' . $cat['clash'];
+                $lists['clash']    = $titles['clash'];
+            }
 
             $sitemapWith = function (?int $value) use ($plugin): array {
                 $params = json_decode((string) $plugin->params, true) ?: [];
@@ -574,7 +581,7 @@ class SitemapHttpSefTest
 
             $this->test('Option off: sitemap identical to the sitemap without the option', fn () => $off === $missing && $off !== []);
 
-            $this->test('Option on: exactly the three category pages are added, everything else is unchanged and in the same order', function () use ($on, $off, $expected) {
+            $this->test('Option on: exactly the expected category pages are added, everything else is unchanged and in the same order', function () use ($on, $off, $expected) {
                 return array_values(array_diff($on, $expected)) === $off
                     && array_values(array_intersect($on, $expected)) === array_values($expected);
             });
@@ -621,7 +628,13 @@ class SitemapHttpSefTest
             });
 
             $this->test('Competing product list menu item: the other category pages keep their address', function () use ($competing, $expected) {
-                return in_array($expected['b'], $competing, true) && in_array($expected['b1'], $competing, true);
+                foreach ($expected as $key => $url) {
+                    if ($key !== 'a' && !in_array($url, $competing, true)) {
+                        return false;
+                    }
+                }
+
+                return true;
             });
 
             $this->assertCategoryPage('Category a under its own menu item', $direct, $titles['a'], $cat['a'], $prefix, $root);
@@ -633,8 +646,9 @@ class SitemapHttpSefTest
             $this->seed($seeded, '#__menu', 'id', $menuItem('osmapcat-other', 'osmapcat-branch', $option . '&view=products&catid=' . $cat['b']));
             $rebuildMenu();
 
-            $nested = $sitemapWith(1);
-            $branch = $root . $prefix . '/osmapcat-branch';
+            $nested   = $sitemapWith(1);
+            $branch   = $root . $prefix . '/osmapcat-branch';
+            $branchB1 = $this->shopCategoryAddress($branch, '/osmapcat-b1', $cat['b1']);
 
             echo "    sitemap with the product list menu item of a parent category:\n";
             foreach ($this->findUrls($nested, 'osmapcat-') as $url) {
@@ -645,12 +659,12 @@ class SitemapHttpSefTest
                 return count(array_keys($nested, $branch, true)) === 1 && !in_array($expected['b'], $nested, true);
             });
 
-            $this->test('Product list menu item of a parent category: the category below is listed under it, once', function () use ($nested, $branch, $expected) {
-                return count(array_keys($nested, $branch . '/osmapcat-b1', true)) === 1 && !in_array($expected['b1'], $nested, true);
+            $this->test('Product list menu item of a parent category: the category below is listed under it, once', function () use ($nested, $branchB1, $expected) {
+                return count(array_keys($nested, $branchB1, true)) === 1 && !in_array($expected['b1'], $nested, true);
             });
 
             $this->assertCategoryPage('Category b under its own menu item', $branch, $titles['b1'], $cat['b'], $prefix, $root);
-            $this->assertCategoryPage('Category b1 below the menu item of its parent category', $branch . '/osmapcat-b1', $titles['b1'], $cat['b1'], $prefix, $root);
+            $this->assertCategoryPage('Category b1 below the menu item of its parent category', $branchB1, $titles['b1'], $cat['b1'], $prefix, $root);
         } catch (\Throwable $e) {
             $this->test('Category page fixture: ' . $e->getMessage(), fn () => false);
         } finally {
@@ -698,11 +712,7 @@ class SitemapHttpSefTest
             return $found;
         });
 
-        $canonical = null;
-        if (preg_match('#<link[^>]+rel=["\']canonical["\'][^>]*>#i', $response['body'], $tag)
-            && preg_match('#href=["\']([^"\']+)["\']#i', $tag[0], $href)) {
-            $canonical = html_entity_decode($href[1], ENT_QUOTES, 'UTF-8');
-        }
+        $canonical = $this->canonicalOf($response['body']);
         echo "    (canonical: " . ($canonical ?? 'none') . ")\n";
 
         $this->test("{$label}: a canonical link, when present, points at the page itself", function () use ($canonical, $url) {
@@ -711,9 +721,13 @@ class SitemapHttpSefTest
 
         // The shop's own address: the plain link of the category, followed
         // until the shop answers. With enforced SEF URLs Joomla redirects it to
-        // the address the shop router builds.
+        // the address the shop router builds, but only when that address has
+        // no query (plg_system_sef, enforceSEF()). Where the plain link
+        // answers itself, the canonical link of that page names the address
+        // the shop leads to.
         $own  = $root . '/index.php?option=com_j2commerce&view=products&catid=' . $catid . '&lang=' . ltrim($prefix, '/');
         $hops = [];
+        $step = null;
 
         for ($i = 0; $i < 5; $i++) {
             $step   = $this->httpResponse($own);
@@ -725,11 +739,43 @@ class SitemapHttpSefTest
 
             $own = str_starts_with($step['location'], 'http') ? $step['location'] : $root . '/' . ltrim($step['location'], '/');
         }
-        echo "    (shop's own address: " . implode(' -> ', $hops) . ")\n";
 
-        $this->test("{$label}: it is the address the shop itself leads to", function () use ($own, $url) {
-            return rtrim($own, '/') === $url;
+        $ownCanonical = $step !== null && $step['status'] === 200 ? $this->canonicalOf($step['body']) : null;
+        echo "    (shop's own address: " . implode(' -> ', $hops)
+            . ($ownCanonical !== null ? ", canonical {$ownCanonical}" : '') . ")\n";
+
+        $this->test("{$label}: it is the address the shop itself leads to", function () use ($own, $ownCanonical, $url) {
+            return rtrim($own, '/') === $url || ($ownCanonical !== null && rtrim($ownCanonical, '/') === $url);
         });
+    }
+
+    /**
+     * The canonical link of a page, or null when it has none.
+     */
+    private function canonicalOf(string $body): ?string
+    {
+        if (preg_match('#<link[^>]+rel=["\']canonical["\'][^>]*>#i', $body, $tag)
+            && preg_match('#href=["\']([^"\']+)["\']#i', $tag[0], $href)) {
+            return html_entity_decode($href[1], ENT_QUOTES, 'UTF-8');
+        }
+
+        return null;
+    }
+
+    /**
+     * The address the shop gives the product list of a category below a
+     * product list menu item. Up to J2Commerce 6.7.0 that is the menu address
+     * with the category path appended; since 6.7.1 the router keeps a
+     * category without a menu item of its own in the query and names
+     * `<menu>?view=products&catid=<id>` as the canonical link of the path
+     * address. The path address is asked which of the two it is.
+     */
+    private function shopCategoryAddress(string $menuUrl, string $path, int $catid): string
+    {
+        $query     = $menuUrl . '?view=products&catid=' . $catid;
+        $canonical = $this->canonicalOf($this->httpResponse($menuUrl . $path)['body']);
+
+        return $canonical !== null && rtrim($canonical, '/') === $query ? $query : $menuUrl . $path;
     }
 
     /**

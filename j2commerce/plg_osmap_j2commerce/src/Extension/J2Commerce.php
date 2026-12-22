@@ -16,6 +16,7 @@ use Joomla\CMS\Access\Access;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
+use Joomla\CMS\Router\SiteRouter;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseAwareTrait;
 use Joomla\Database\DatabaseInterface;
@@ -1051,18 +1052,30 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 continue;
             }
 
+            // The query the address keeps when the shop router builds no
+            // category path below a product list menu item, see
+            // routerCategoryQuery().
+            $keptQuery = '';
+
             if ($menuItem !== null) {
+                if ($suffix !== '' && !isset($menuItem->rootCategory)) {
+                    $keptQuery = $this->routerCategoryQuery($id, (int) $menuItem->id);
+                }
+
                 // Below another product list menu item the last segment is
                 // read as a product of the category above first, as below.
                 if (
-                    $suffix !== '' && !isset($menuItem->rootCategory)
+                    $keptQuery === '' && $suffix !== '' && !isset($menuItem->rootCategory)
                     && $aliasTaken((int) $category->parent_id, basename($suffix))
                 ) {
                     continue;
                 }
 
                 $prefix   = $this->getLanguageSef($this->resolveUrlLanguage((string) $menuItem->language, $parentLanguage, $language));
-                $basePath = trim(((int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/')) . '/' . $suffix, '/');
+                $basePath = trim(((int) $menuItem->home === 1 ? '' : trim((string) $menuItem->path, '/')) . '/' . ($keptQuery === '' ? $suffix : ''), '/');
+            } elseif ($parentIsProductList && ($keptQuery = $this->routerCategoryQuery($id, $parentId)) !== '') {
+                $prefix   = $this->getLanguageSef($this->resolveUrlLanguage($parentLanguage, $language));
+                $basePath = trim(!empty($parent->home) ? '' : rtrim($parent->path ?? '', '/'), '/');
             } else {
                 $path = $this->relativeCategoryPath((object) ['catid' => $id]);
 
@@ -1096,10 +1109,56 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 'browserNav' => $parent->browserNav,
                 'priority'   => $params->get('category_priority', '0.7'),
                 'changefreq' => $params->get('category_changefreq', 'weekly'),
-                'link'       => rtrim(Uri::root(), '/') . '/' . $prefix . $basePath,
+                'link'       => $keptQuery === ''
+                    ? rtrim(Uri::root(), '/') . '/' . $prefix . $basePath
+                    : rtrim(rtrim(Uri::root(), '/') . '/' . $prefix . $basePath, '/') . '?' . $keptQuery,
                 'expandible' => false,
             ]);
         }
+    }
+
+    /**
+     * The query string the shop router leaves on the address of the product
+     * list of a category below a product list menu item, or '' when it builds
+     * a path for it.
+     *
+     * Up to J2Commerce 6.7.0 the router left a category without a menu item
+     * of its own to Joomla's menu rules, which append the category path to
+     * the product list menu item of the nearest parent category
+     * (`<menu>/<subcategory>`). Since 6.7.1 (#2934) it keeps the category in
+     * the query instead (`<menu>?view=products&catid=<id>`), and the shop
+     * uses that address as the canonical link of the page. Both answer, so
+     * the router is asked, once per category, which one it builds. Outside
+     * the site application, without SEF URLs or when the router fails, the
+     * path form stays.
+     */
+    private function routerCategoryQuery(int $catid, int $itemId): string
+    {
+        try {
+            $app = Factory::getApplication();
+
+            if (!$app->isClient('site') || !$app->get('sef')) {
+                return '';
+            }
+
+            $uri = Factory::getContainer()->get(SiteRouter::class)->build(
+                'index.php?option=com_j2commerce&view=products&catid=' . $catid . ($itemId > 0 ? '&Itemid=' . $itemId : '')
+            );
+        } catch (\Throwable $e) {
+            return '';
+        }
+
+        $vars = $uri->getQuery(true);
+
+        // The router kept no catid, or it left the component itself in the
+        // query: then it built no address below a menu item.
+        if ((int) ($vars['catid'] ?? 0) !== $catid || isset($vars['option'])) {
+            return '';
+        }
+
+        unset($vars['Itemid'], $vars['lang']);
+
+        return http_build_query($vars, '', '&', PHP_QUERY_RFC3986);
     }
 
     /**
