@@ -1145,10 +1145,10 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      * category and no category list menu item for it in the page language.
      * The router looks menu items up in the language of the sitemap request,
      * so its answer for this category only counts when that is the page
-     * language, or when no such menu item exists in any language. The answer
-     * is about the router version, the same for every category: a query once
-     * seen stands for the rest of the walk, a path only when the category has
-     * no such menu item in any language. Without a usable answer, outside the
+     * language, or when no such menu item exists in any language. For such
+     * uncovered categories the answer is about the router version, so the
+     * first one is kept for the other uncovered categories of the walk. A
+     * covered category is always asked itself. Without a usable answer, outside the
      * site application, without SEF URLs or when the router fails, the path
      * form stays.
      *
@@ -1156,9 +1156,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
      */
     private function routerCategoryQuery(int $catid, int $itemId, ?string $pageLanguage, array $menus): string
     {
-        $query = http_build_query(['view' => 'products', 'catid' => $catid], '', '&', PHP_QUERY_RFC3986);
+        $query    = http_build_query(['view' => 'products', 'catid' => $catid], '', '&', PHP_QUERY_RFC3986);
+        $menuFree = $this->categoryWithoutMenu($catid, $menus);
 
-        if ($this->routerKeepsCategory !== null) {
+        // The cached answer holds only for a category no menu item covers:
+        // for a covered one the router may still consume the catid.
+        if ($menuFree && $this->routerKeepsCategory !== null) {
             return $this->routerKeepsCategory ? $query : '';
         }
 
@@ -1168,8 +1171,6 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             if (!$app->isClient('site') || !$app->get('sef')) {
                 return '';
             }
-
-            $menuFree = $this->categoryWithoutMenu($catid, $menus);
 
             if (!$menuFree && $pageLanguage !== null && $pageLanguage !== $app->getLanguage()->getTag()) {
                 return '';

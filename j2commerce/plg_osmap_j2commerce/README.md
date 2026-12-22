@@ -326,7 +326,9 @@ A category gets a node when all of this holds:
   of the two addresses it builds and lists that one. The router looks menu
   items up in the language of the sitemap request, so its answer counts only
   for a category page in that language or for a category that no menu item
-  in any language addresses; the answer then holds for the whole walk.
+  in any language addresses. The answer for such an uncovered category holds
+  for the other uncovered categories of the walk; a covered category is always
+  asked itself.
   Without such an answer, outside the site application (for example from the
   command line) and with SEF URLs off the plugin keeps the path form. On the
   home menu item the query follows the slash after the language prefix
