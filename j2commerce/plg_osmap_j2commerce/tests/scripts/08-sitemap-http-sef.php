@@ -723,8 +723,14 @@ class SitemapHttpSefTest
         // until the shop answers. With enforced SEF URLs Joomla redirects it to
         // the address the shop router builds, but only when that address has
         // no query (plg_system_sef, enforceSEF()). Where the plain link
-        // answers itself, the canonical link of that page names the address
-        // the shop leads to.
+        // answers itself (J2Commerce 6.7.1 and later), the canonical link of
+        // that page names the address the shop leads to. That page does not
+        // pick a menu item of exactly the category or of a nearer parent
+        // category, though: its canonical link stays on the first product
+        // list menu item with the category in the query. A listed address on
+        // such a menu item counts when that canonical link names the same
+        // category, and the listed address itself is its own canonical link
+        // (checked above).
         $own  = $root . '/index.php?option=com_j2commerce&view=products&catid=' . $catid . '&lang=' . ltrim($prefix, '/');
         $hops = [];
         $step = null;
@@ -744,8 +750,19 @@ class SitemapHttpSefTest
         echo "    (shop's own address: " . implode(' -> ', $hops)
             . ($ownCanonical !== null ? ", canonical {$ownCanonical}" : '') . ")\n";
 
-        $this->test("{$label}: it is the address the shop itself leads to", function () use ($own, $ownCanonical, $url) {
-            return rtrim($own, '/') === $url || ($ownCanonical !== null && rtrim($ownCanonical, '/') === $url);
+        $sameCategory = false;
+        if (
+            $ownCanonical !== null && $canonical !== null && rtrim($canonical, '/') === $url
+            && str_contains($own, 'option=com_j2commerce')
+        ) {
+            parse_str((string) parse_url($ownCanonical, PHP_URL_QUERY), $ownVars);
+            $sameCategory = ($ownVars['view'] ?? '') === 'products' && (int) ($ownVars['catid'] ?? 0) === $catid;
+        }
+
+        $this->test("{$label}: it is the address the shop itself leads to", function () use ($own, $ownCanonical, $url, $sameCategory) {
+            return rtrim($own, '/') === $url
+                || ($ownCanonical !== null && rtrim($ownCanonical, '/') === $url)
+                || $sameCategory;
         });
     }
 

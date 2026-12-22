@@ -45,8 +45,10 @@ stacks (Joomla 5 + J2Store/J2Commerce 4 and Joomla 6 + J2Commerce 6):
   category page the option **Include category pages** adds: HTTP 200 without a
   redirect, the expected product on the page, a canonical link that points at
   the page itself, and the same address the shop redirects the plain category
-  link to (or, when the plain link answers itself because Joomla redirects only
-  to addresses without a query, the address its canonical link names).
+  link to. Since J2Commerce 6.7.1 the plain link answers itself, because Joomla
+  redirects only to addresses without a query: then its canonical link has to
+  name the listed address, or, for an address on a menu item of the category
+  or of a nearer parent category, at least the same category.
 
 ## Description
 

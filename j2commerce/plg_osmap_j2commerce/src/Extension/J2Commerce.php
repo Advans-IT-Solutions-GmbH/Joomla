@@ -1183,7 +1183,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             return '';
         }
 
-        $vars = $uri->getQuery(true);
+        parse_str((string) $uri->getQuery(), $vars);
         unset($vars['Itemid'], $vars['lang']);
 
         // Kept exactly the category below the menu item: the query form.
