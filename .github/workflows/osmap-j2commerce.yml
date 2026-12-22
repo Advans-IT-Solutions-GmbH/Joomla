@@ -155,7 +155,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.1'
       - name: Check PHP syntax
@@ -173,7 +173,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.3'
       - name: Lint language files
@@ -321,7 +321,7 @@ jobs:
           name: extension-package
           path: j2commerce/plg_osmap_j2commerce/tests/
       - name: Setup PHP for J2Commerce build
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.3'
           extensions: zip
@@ -405,7 +405,7 @@ jobs:
           name: extension-package
           path: j2commerce/plg_osmap_j2commerce/tests/
       - name: Setup PHP for J2Commerce build
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.3'
           extensions: zip
@@ -553,7 +553,7 @@ jobs:
           name: extension-package
           path: j2commerce/plg_osmap_j2commerce/tests/
       - name: Setup PHP for J2Commerce build
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.3'
           extensions: zip
@@ -663,7 +663,7 @@ jobs:
           (cd /tmp/previous/j2commerce/plg_osmap_j2commerce && chmod +x build.sh && ./build.sh)
           cp /tmp/previous/j2commerce/plg_osmap_j2commerce/plg_osmap_j2commerce_*.zip j2commerce/plg_osmap_j2commerce/tests/extension.zip
       - name: Setup PHP for J2Commerce build
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.3'
           extensions: zip
