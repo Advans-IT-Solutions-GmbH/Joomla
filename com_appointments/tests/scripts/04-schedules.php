@@ -141,7 +141,7 @@ class ScheduleAdminTest
             // filled from the rule table, not only written to it.
             $html = $this->get('/administrator/index.php?option=com_appointments&task=schedule.edit&id=' . $scheduleId);
 
-            return strpos($html, '10:00') !== false && strpos($html, '2026-12-24') !== false;
+            return strpos($html, '10:00') !== false && $this->overrideDatesIn($html) === ['2026-12-24'];
         });
 
         $this->test('A schedule containing a closed day saves unchanged from the edit form', function () use ($scheduleId) {
@@ -173,6 +173,11 @@ class ScheduleAdminTest
         // then read as midnight UTC and shown to an operator in a negative
         // offset as the 23rd, which they would save on the next edit. The zone
         // is restored before anything else runs.
+        //
+        // Only the override field is read, never the whole page: the page also
+        // carries today's date in the schedule's own zone (data-today of the
+        // «hide past dates» switch), which is 2026-12-23 for a whole day and,
+        // for Europe/Zurich, already from 23:00 UTC on 2026-12-22.
         try {
             if (!$this->useZoneForAdmin('America/New_York')) {
                 echo "✗ Could not set the time zone of the administrator account\n";
@@ -183,8 +188,8 @@ class ScheduleAdminTest
                         '/administrator/index.php?option=com_appointments&task=schedule.edit&id=' . $scheduleId
                     );
 
-                    return strpos($html, '2026-12-24') !== false
-                        && strpos($html, '2026-12-23') === false;
+                    return $this->lastStatus === 200
+                        && $this->overrideDatesIn($html) === ['2026-12-24'];
                 });
             }
         } finally {
@@ -672,6 +677,42 @@ class ScheduleAdminTest
         $row = $result ? $result->fetch_assoc() : null;
 
         return $row ? (int) $row['id'] : 0;
+    }
+
+    /**
+     * The dates the override fields of the edit form show, in form order.
+     *
+     * Each field is read twice: the value the operator sees and the
+     * data-alt-value the calendar script keeps. A field whose two disagree is
+     * returned as both, so a comparison with the expected list fails.
+     *
+     * @return string[]
+     */
+    private function overrideDatesIn(string $html): array
+    {
+        $document = new \DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+
+        try {
+            $document->loadHTML($html);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+
+        $xpath = new \DOMXPath($document);
+        $dates = [];
+
+        foreach ($xpath->query('//form[@id="schedule-form"]//input[contains(@name, "[specific_date]")][not(ancestor::template)]') as $field) {
+            $value = $field->getAttribute('value');
+            $dates[] = $value;
+
+            if ($field->hasAttribute('data-alt-value') && $field->getAttribute('data-alt-value') !== $value) {
+                $dates[] = $field->getAttribute('data-alt-value');
+            }
+        }
+
+        return $dates;
     }
 
     private function fieldsFromEditForm(string $html): array
