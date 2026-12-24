@@ -1714,6 +1714,265 @@ class PluginEmitTest
 
     // -------------------------------------------------------------------------
 
+    /**
+     * A plugin whose site router answers from a queue: each entry is the
+     * address (path and query) the router builds, or a \Throwable it throws.
+     * The calls are counted. Category paths and the languages of each
+     * category chain come from fixtures, the request language is pinned and
+     * the router counts as usable unless $usable is false.
+     *
+     * @param array<int, string>   $paths     category path by id
+     * @param array<int, string[]> $languages languages of category and ancestors by id
+     */
+    private function makeRouterPlugin(array $paths, array $languages = [], string $requestLanguage = 'en-GB', bool $usable = true): object
+    {
+        $plugin = new class (['params' => new Registry([])]) extends \Advans\Plugin\Osmap\J2Commerce\Extension\J2Commerce {
+            /** @var array<int, string|\Throwable> */
+            public array $answers = [];
+            public int $calls = 0;
+            /** @var string[] */
+            public array $urls = [];
+            /** @var array<int, string> */
+            public array $fixturePaths = [];
+            /** @var array<int, string[]> */
+            public array $fixtureLanguages = [];
+            public string $fixtureRequestLanguage = 'en-GB';
+            public bool $fixtureUsable = true;
+
+            protected function buildSiteRoute(string $url): Uri
+            {
+                $this->calls++;
+                $this->urls[] = $url;
+                $answer       = array_shift($this->answers) ?? '';
+
+                if ($answer instanceof \Throwable) {
+                    throw $answer;
+                }
+
+                return new Uri($answer);
+            }
+
+            protected function siteRouterUsable(): bool
+            {
+                return $this->fixtureUsable;
+            }
+
+            protected function requestLanguage(): string
+            {
+                return $this->fixtureRequestLanguage;
+            }
+
+            protected function categoryPath(int $catid): string
+            {
+                return $this->fixturePaths[$catid] ?? '';
+            }
+
+            protected function categoryLanguages(int $catid): array
+            {
+                return $this->fixtureLanguages[$catid] ?? ['*'];
+            }
+        };
+        $plugin->setDatabase($this->db);
+        $plugin->fixturePaths           = $paths;
+        $plugin->fixtureLanguages       = $languages;
+        $plugin->fixtureRequestLanguage = $requestLanguage;
+        $plugin->fixtureUsable          = $usable;
+
+        return $plugin;
+    }
+
+    /**
+     * routerCategoryQuery(): when the query form (J2Commerce 6.7.1) is used,
+     * when the path form (6.7.0) stays, and which answers are kept.
+     */
+    private function testRouterCategoryQuery(): void
+    {
+        echo "\n--- routerCategoryQuery(): query form only below the menu item passed in, answers kept ---\n";
+
+        $method = new \ReflectionMethod(self::MAIN_CLASS, 'routerCategoryQuery');
+        $ask    = static fn (object $plugin, int $catid, int $itemId, string $menuPath, ?string $pageLanguage, array $menus): string
+            => $method->invoke($plugin, $catid, $itemId, $menuPath, $pageLanguage, $menus);
+
+        // 40 = shop (product list menu item 501, path shop-menu), 41..44 below it.
+        $paths   = [40 => 'shop', 41 => 'shop/a', 42 => 'shop/b', 43 => 'shop/c', 44 => 'shop/d'];
+        $noMenus = ['products' => [40 => [(object) ['id' => 501, 'language' => '*']]], 'categories' => []];
+        $base    = rtrim((string) Uri::base(true), '/');
+        $built   = static fn (string $route, string $query = ''): string
+            => $base . '/index.php/' . $route . ($query !== '' ? '?' . $query : '');
+        $keep    = static fn (int $catid): string => 'view=products&catid=' . $catid . '&Itemid=501';
+
+        $this->test('6.7.1: catid kept below the menu item passed in → query form', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu', $keep(41))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === 'view=products&catid=41'
+                && $plugin->urls === ['index.php?option=com_j2commerce&view=products&catid=41&Itemid=501'];
+        });
+
+        $this->test('6.7.0: router builds the category path → path form (unchanged)', function () use ($ask, $paths, $noMenus, $built) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu/a')];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === '';
+        });
+
+        $this->test('catid kept but below another menu item → path form', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('other-menu', $keep(41))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === '';
+        });
+
+        $this->test('catid kept below a longer path than the menu item → path form', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu/a', $keep(41))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === '';
+        });
+
+        $this->test('Home menu item: catid kept at the site root → query form', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('', $keep(41))];
+
+            return $ask($plugin, 41, 501, '', null, $noMenus) === 'view=products&catid=41';
+        });
+
+        $this->test('Home menu item: catid kept below another menu item → path form', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu', $keep(41))];
+
+            return $ask($plugin, 41, 501, '', null, $noMenus) === '';
+        });
+
+        $sef = (string) $this->db->setQuery(
+            $this->db->getQuery(true)
+                ->select($this->db->quoteName('sef'))
+                ->from($this->db->quoteName('#__languages'))
+                ->where($this->db->quoteName('published') . ' = 1')
+                ->where($this->db->quoteName('sef') . " <> ''")
+                ->setLimit(1)
+        )->loadResult();
+
+        if ($sef !== '') {
+            $this->test('Language prefix before the menu path → query form', function () use ($ask, $paths, $noMenus, $built, $keep, $sef) {
+                $plugin          = $this->makeRouterPlugin($paths);
+                $plugin->answers = [$built($sef . '/shop-menu', $keep(41))];
+
+                return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === 'view=products&catid=41';
+            });
+        }
+
+        $this->test('Positive answer kept for the next uncovered category (one router call)', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu', $keep(41))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === 'view=products&catid=41'
+                && $ask($plugin, 42, 501, 'shop-menu', null, $noMenus) === 'view=products&catid=42'
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Path form answer kept: the next uncovered category is not asked', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu/a'), $built('shop-menu', $keep(42))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === ''
+                && $ask($plugin, 42, 501, 'shop-menu', null, $noMenus) === ''
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Wrong menu path kept as negative: the next uncovered category is not asked', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('other-menu', $keep(41)), $built('shop-menu', $keep(42))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === ''
+                && $ask($plugin, 42, 501, 'shop-menu', null, $noMenus) === ''
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Other query kept as negative: the next uncovered category is not asked', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu', $keep(41) . '&limitstart=0'), $built('shop-menu', $keep(42))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === ''
+                && $ask($plugin, 42, 501, 'shop-menu', null, $noMenus) === ''
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Router failure kept as negative: no second router call', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [new \RuntimeException('router down'), $built('shop-menu', $keep(42))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === ''
+                && $ask($plugin, 42, 501, 'shop-menu', null, $noMenus) === ''
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Router not usable (no SEF / not site): path form, router not asked', function () use ($ask, $paths, $noMenus) {
+            $plugin = $this->makeRouterPlugin($paths, [], 'en-GB', false);
+
+            return $ask($plugin, 41, 501, 'shop-menu', null, $noMenus) === ''
+                && $ask($plugin, 42, 501, 'shop-menu', null, $noMenus) === ''
+                && $plugin->calls === 0;
+        });
+
+        // 43 is covered by a category list menu item rooted at it.
+        $covered = $noMenus;
+        $covered['categories'][] = (object) ['id' => 601, 'language' => '*', 'rootCategory' => 43];
+
+        $this->test('Covered category: asked itself, its answer kept for it alone', function () use ($ask, $paths, $covered, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu/c'), $built('shop-menu', $keep(41))];
+
+            return $ask($plugin, 43, 501, 'shop-menu', null, $covered) === ''
+                && $ask($plugin, 43, 501, 'shop-menu', null, $covered) === ''
+                && $plugin->calls === 1
+                && $ask($plugin, 41, 501, 'shop-menu', null, $covered) === 'view=products&catid=41'
+                && $plugin->calls === 2;
+        });
+
+        // Language filter on: page language de-CH, request language en-GB.
+        // 44 is covered only by an en-GB menu item; for de-CH it is uncovered.
+        $foreign = $noMenus;
+        $foreign['categories'][] = (object) ['id' => 602, 'language' => 'en-GB', 'rootCategory' => 44];
+
+        $this->test('Other page language, category covered only in the request language: not asked before a version answer', function () use ($ask, $paths, $foreign) {
+            $plugin = $this->makeRouterPlugin($paths);
+
+            return $ask($plugin, 44, 501, 'shop-menu', 'de-CH', $foreign) === '' && $plugin->calls === 0;
+        });
+
+        $this->test('Other page language: version answer from an askable category applies to it', function () use ($ask, $paths, $foreign, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu', $keep(41))];
+
+            return $ask($plugin, 41, 501, 'shop-menu', 'de-CH', $foreign) === 'view=products&catid=41'
+                && $ask($plugin, 44, 501, 'shop-menu', 'de-CH', $foreign) === 'view=products&catid=44'
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Category in the page language, hidden in the request language: not asked, no version answer', function () use ($ask, $paths, $noMenus, $built, $keep) {
+            $plugin          = $this->makeRouterPlugin($paths, [42 => ['*', 'de-CH']]);
+            $plugin->answers = [$built('shop-menu/a')];
+
+            return $ask($plugin, 42, 501, 'shop-menu', 'de-CH', $noMenus) === ''
+                && $plugin->calls === 0
+                && $ask($plugin, 41, 501, 'shop-menu', 'de-CH', $noMenus) === ''
+                && $plugin->calls === 1;
+        });
+
+        $this->test('Same page and request language, category covered in another language only: version answer applies', function () use ($ask, $paths, $built, $keep) {
+            $menus = ['products' => [44 => [(object) ['id' => 503, 'language' => 'de-CH']]], 'categories' => []];
+            $plugin          = $this->makeRouterPlugin($paths);
+            $plugin->answers = [$built('shop-menu', $keep(44))];
+
+            return $ask($plugin, 44, 501, 'shop-menu', 'en-GB', $menus) === 'view=products&catid=44'
+                && $ask($plugin, 41, 501, 'shop-menu', 'en-GB', $menus) === 'view=products&catid=41'
+                && $plugin->calls === 1;
+        });
+    }
+
+    // -------------------------------------------------------------------------
+
     public function run(): bool
     {
         echo "=== Plugin Emit Tests ===\n";
@@ -1727,6 +1986,7 @@ class PluginEmitTest
         $this->testCategoryPath();
         $this->testWildcardLanguage();
         $this->testCategoryNodes();
+        $this->testRouterCategoryQuery();
         $this->testJ2CommerceNewFullList();
 
         echo "\n=== Plugin Emit Test Summary ===\n";

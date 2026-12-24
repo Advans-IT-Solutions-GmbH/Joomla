@@ -325,14 +325,33 @@ A category gets a node when all of this holds:
   own: it keeps the category in the query
   (`<menu path>?view=products&catid=<id>`) and names that address as the
   canonical link of the page. The plugin asks the installed shop router which
-  of the two addresses it builds and lists that one. The router looks menu
-  items up in the language of the sitemap request, so its answer counts only
-  for a category page in that language or for a category that no menu item
-  in any language addresses. The answer for such an uncovered category holds
-  for the other uncovered categories of the walk; a covered category is always
-  asked itself.
+  of the two addresses it builds and lists that one. The query form counts
+  only when the router keeps exactly the category in the query and builds the
+  path of the same menu item; when it picks another menu item, the path form
+  stays.
+  With the language filter on, the router sees only the menu items and
+  categories for all languages and in the language of the sitemap request.
+  Its answer for a category therefore counts for a category page in that
+  language whose category and parent categories are shown in it. For a
+  category that no menu item in the language of its page addresses, the
+  router builds the same kind of address whatever the category, so the
+  answer is about the shop version: it comes from the first such category the
+  router can also be asked about in the request language, and holds,
+  positive or negative, for the other such categories of the sitemap request,
+  including those in other languages and those with a menu item only in
+  another language. A category with a menu item in the language of its page
+  is asked itself.
+  Known limit: a category page in another language than the sitemap request
+  that the router cannot be asked about there (a menu item addresses it in
+  the request language, or the category is not shown in it) keeps the path
+  form until an earlier category of the same request gave the answer above.
+  Asking the router in the page language would mean switching the language
+  of the running request, which the router, Joomla's menu and the category
+  tree read and cache, so the plugin does not do it. The path address still
+  leads to the category page.
   Without such an answer, outside the site application (for example from the
-  command line) and with SEF URLs off the plugin keeps the path form. On the
+  command line), with SEF URLs off and when the router fails the plugin keeps
+  the path form; a failure counts as a negative answer. On the
   home menu item the query follows the slash after the language prefix
   (`/de/?view=products&catid=<id>`), as Joomla builds it.
 - Below a product list menu item a product in the category above with the
